@@ -166,6 +166,11 @@ def _validate_payload(type_: str, payload: dict | None, source_refs: list[str]) 
     if type_ == "errata":
         if not isinstance(payload, dict):
             return "Error: errata requires a payload dict {contradiction, excerpts, candidate, rationale}"
+        if not source_refs:
+            return (
+                "Error: errata requires at least one source_ref (both sides of the "
+                "contradiction — a contradiction card without provenance cannot be reviewed)"
+            )
         for k in ("contradiction", "candidate", "rationale"):
             if not str(payload.get(k) or "").strip():
                 return f"Error: errata payload requires a non-empty '{k}' field"

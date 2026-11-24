@@ -184,6 +184,20 @@ def test_errata_single_excerpt_rejected_zero_disk(vault_dir, ledger_conn):
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
+def test_errata_missing_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
+    """审计 #15（2026-11-24）：errata 曾是唯一不查 source_refs 的动词——
+    「缺 refs 会被工具直接拒绝」在两角色 prompt 里是假陈述。补齐写入口校验。"""
+    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, "errata",
+                {"contradiction": "c",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
+                              {"path": "notes/b.md", "quote": "q2"}],
+                 "candidate": "k", "rationale": "r"},
+                source_refs=[])
+    assert "at least one source_ref" in out
+    _zero_disk(vault_dir, ledger_conn, *before)
+
+
 def test_errata_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
     tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir, "errata", None)
