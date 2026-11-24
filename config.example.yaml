@@ -41,6 +41,8 @@ ai:
 # v2 法律层（LLM 角色）：tools 必须显式声明（无 fail-open 默认）；tools 含 propose
 # 必须配 verbs；propose 与 write_doc 不得同持（ADR-0004 分界线）。executor 角色豁免。
 background_agents:
+  # 角色 = 索引维护 + 冗余观察（bgagent 通道无删除权、白名单无移动权，v2 法律层；
+  # 合并/搬动 = 人的动作，角色只产「建议合并/移动」清单）
   - name: "笔记整理"
     alias: notes-organizer
     enabled: true
@@ -80,7 +82,7 @@ background_agents:
   #   budget_max_proposals: 5
   #   tools: [read_doc, search_docs, list_files, recent_changes,
   #           get_related_docs, recall_stats, propose]   # 读×6 + propose；不持 write_doc（分界线）
-  #   verbs: [entity_index, relatedness, summary, errata]   # propose 动词白名单（v2.2：v2a 配入 errata）
+  #   verbs: [entity_index, relatedness, summary]   # propose 动词白名单（errata 归矛盾批注 proofreader——角色分工见 consolidator.md）
   #   trigger:
   #     events: [create]
   #     arm_count: 3

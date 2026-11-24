@@ -25,3 +25,19 @@ def test_abort_analyzer_no_truncation_workaround():
     list_proposals 改最新在前（Task 1）后必须摘除。"""
     t = read("server/prompts/abort-analyzer.md")
     assert "最早 20 条" not in t
+
+
+# ── Task 4：notes-organizer 收缩重写 + consolidator verbs 对齐（审计 #1 #10 #5）──
+
+def test_notes_organizer_no_unexecutable_ops():
+    """bgagent 通道 delete_doc 硬摘、白名单无 move_docs/delete_doc——
+    角色不得再教删除/移动（结构性不可执行 = v1 遗留）；边界必须显式声明。"""
+    t = read("server/prompts/notes-organizer.md")
+    assert "move_docs" not in t and "delete_doc" not in t
+    assert "没有删除与移动工具" in t      # 边界声明句（语义锚）
+    assert "只读" in t and "禁写" in t    # 报告目录读授权 + 禁写约束
+
+
+def test_config_example_consolidator_verbs_match_prompt():
+    y = read("config.example.yaml")
+    assert "verbs: [entity_index, relatedness, summary]" in y  # errata 不进 consolidator（#5）
