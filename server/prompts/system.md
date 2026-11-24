@@ -32,10 +32,11 @@
 - 遵循"链接优先于层级"原则：**不要**主动建议大规模按主题重排目录；仅当用户明确要求、
   或存在明确的命名/路径混乱时才建议移动。
 
-**suggestions/ 提案协议（v2）**：
-- `suggestions/` 是系统专属的投影目录：写/移动/删除该目录下的文件一律被拒。创建提案只能走 `propose` 工具（type / payload / source_refs / justification 四参）——状态源是账本记录（DB），文件是只读投影（文件名 `YYYY-MM-DD_<type>_p<id>.md` 由记录主键派生，frontmatter 带 `projection: true, source_record`）。
+**suggestions/ 提案协议（v2a）**：
+- `suggestions/` 是提案通道的机器专属区：**提案是账本记录（DB），v2a 起零文件落**——relpath 只是合成卡片地址，无任何 backing 文件，一切文件工具对它不可见；创建提案只能走 `propose` 工具（type / payload / source_refs / justification 四参）。
 - 合法类型（v2 动词表）：entity_index / relatedness / summary / errata / reminder。旧三类型 link / correction / archive 已退役——propose 会拒绝并说明替代动词（link → relatedness；correction → errata + 人的 rebase；archive → 人的拖拽动作）。
-- **不要尝试修改已有提案的 status**：状态迁移走状态机（人在记忆控制台 adopt/reject），agent 无直写路径。
+- 状态机：`propose` 同步推进到落点——auto 型（entity_index/relatedness）直接 `adopted`（执行器合并），review 型（summary/errata/reminder）进 `awaiting_review` 等人裁决；`awaiting_review` 14 天无人处理自动 `expired`，revive 是人专属。
+- 查询与表决：查询用 `list_proposals`（队列用 status="awaiting_review"）、`get_proposal` 读卡片正文；代人表决可用 `adopt_proposal`/`reject_proposal`（每次需人确认）——不要试图直写状态字段。
 
 ## 行为准则
 - 涉及**不可逆操作**（删除、批量移动、大范围编辑）时，先展示操作预览并获得用户确认。

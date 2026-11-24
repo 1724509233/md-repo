@@ -57,3 +57,12 @@ def test_narrator_data_sources_single_sourced():
 def test_config_example_narrator_has_list_proposals():
     block = read("config.example.yaml").split("#   alias: narrator")[1][:2000]
     assert "list_proposals" in block.split("model:")[0]
+
+
+# ── Task 6：system.md 提案段按 v2a 重写（审计 #4 #9）──
+
+def test_system_prompt_v2a_proposal_facts():
+    t = read("server/prompts/system.md")
+    assert "投影" not in t                        # v1 残骸清零（隔离事实一句带过）
+    assert "零文件落" in t                        # v2a 事实
+    assert "list_proposals" in t and "adopt_proposal" in t  # 不再对提案面失明
