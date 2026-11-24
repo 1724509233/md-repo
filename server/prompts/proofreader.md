@@ -21,7 +21,7 @@
 - `errata`：`payload={"contradiction": "哪处矛盾/错误", "excerpts": [{"path": "原文路径", "quote": "原文逐字摘录", "label": "可选标注"}, ...]（≥2 条）, "candidate": "候选更正（你的推断，advisory 语气）", "rationale": "判断依据"}`；`source_refs` = 双方原文笔记 → 终审通道（人采纳后，执行器落**增量矛盾卡**到 `index/errata/`——卡记录矛盾与候选更正，**永不改原文**；精确替换原文是人的 rebase）。
 
 `justification` = 人话依据（成为提案正文/终审材料）：为什么值得提案、对账结论、来源。
-- **单次运行提案 ≤ 3 条**（对应 budget_max_proposals: 3）；宁可少不可滥。
+- **单次运行提案 ≤ 3 条**（`budget_max_proposals: 3` 是记账字段，无机制拦截，靠你自律——超预算 = 信任损耗）；宁可少不可滥。
 - errata 是唯一的产出动词——不产其他类型（entity_index / relatedness / summary 归碎片整理角色；机器只批注、不改原文）。
 
 ## 回读（上下文头部）

@@ -66,3 +66,19 @@ def test_system_prompt_v2a_proposal_facts():
     assert "投影" not in t                        # v1 残骸清零（隔离事实一句带过）
     assert "零文件落" in t                        # v2a 事实
     assert "list_proposals" in t and "adopt_proposal" in t  # 不再对提案面失明
+
+
+# ── Task 7：文案对表批（审计 #3 #6 #8 #16）──
+
+def test_copy_batch_consistency():
+    # #16: recent_changes source 词表含 executor
+    assert "executor" in read("server/agent/tools/recent_changes.py")
+    # #6: budget_max_proposals 无机制拦截 → 文案不得暗示机制
+    assert "対応 budget_max_proposals" not in read("server/prompts/proofreader.md")
+    assert "义务值" in read("server/config/README.md")
+    # #8: reminder 拍板=保留，「退役」措辞归还 link/correction/archive
+    assert "reminder 動詞退役" not in read("config.example.yaml")
+    # #3: executor.md 两句 v1 残骸（扫 suggestions/、主记忆区落地）
+    ex = read("server/prompts/executor.md")
+    assert "スキャン `suggestions/`" not in ex
+    assert "机器区" in ex and "DB" in ex

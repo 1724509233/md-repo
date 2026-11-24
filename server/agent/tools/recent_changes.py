@@ -9,10 +9,10 @@ from .tool import Tool, ToolContext, _check_optional_path
 
 
 class RecentChangesArgs(BaseModel):
-    """Query the vault change log. Shows who modified what and when (agent/web/watchdog/mcp). All params optional."""
+    """Query the vault change log. Shows who modified what and when (agent/web/watchdog/mcp/executor/<bgagent-alias>). All params optional."""
     path: str | None = Field(default=None, description="Filter by document path: exact path, or directory prefix (e.g. 'test2' matches test2 itself and everything under test2/)")
     since: str | None = Field(default=None, description='Time filter: "5m", "1h", "2d", or ISO timestamp')
-    source: str | None = Field(default=None, description="Filter by source: agent/web/watchdog/mcp")
+    source: str | None = Field(default=None, description="Filter by source: agent/web/watchdog/mcp/executor/<bgagent-alias>")
     limit: int = Field(default=20, description="Max results")
 
     @field_validator("path")
