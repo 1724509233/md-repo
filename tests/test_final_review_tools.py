@@ -1,11 +1,12 @@
 """v2a⑤ 协同终审四工具：与控制台同 decide 单路径 + 红线三条（不变量 9）。"""
 import json
+import time
 
 from server.agent.tools import TOOL_REGISTRY
 from server.agent.tools.adopt_proposal import AdoptProposalArgs
 from server.agent.tools.reject_proposal import RejectProposalArgs
 from server.agent.tools.get_proposal import GetProposalArgs, GetProposalTool
-from server.agent.tools.list_proposals import ListProposalsTool
+from server.agent.tools.list_proposals import ListProposalsArgs, ListProposalsTool
 from server.agent.tools.tool import ToolContext
 from server.services import proposals
 
@@ -56,3 +57,60 @@ def test_get_proposal_carries_attribution(ledger_conn, vault_dir):
     data = json.loads(out)
     assert data["justification"]["text"] == "请采纳此总结"
     assert data["justification"]["by"] == "consolidator"
+
+
+# ── list_proposals 升级（审计 #13）：since / 最新在前 / by_status 摘要 ──
+
+def _lctx(ledger_conn, vault_dir):
+    return ToolContext(vault_dir=vault_dir, write_source="agent", run_id="",
+                       verbs=None, ledger_conn=ledger_conn)
+
+
+def _seed_backlog(ledger_conn, vault_dir, n_old=2, n_recent=22):
+    """n_old 条造旧（10 天前），n_recent 条近期（now-60s 起每分钟递增一条，
+    最后一条时间最大 = 全库最新）。"""
+    now = time.time()
+    for _ in range(n_old):
+        proposals.create(ledger_conn, vault_dir, "reminder", actor="consolidator",
+                         run_id="old", source_refs=["个人记忆.md"],
+                         justification="old", payload={"body": "b"},
+                         now=now - 10 * 86400)
+    ids = []
+    for i in range(n_recent):
+        rec = proposals.create(ledger_conn, vault_dir, "reminder", actor="consolidator",
+                               run_id="new", source_refs=["个人记忆.md"],
+                               justification="new", payload={"body": "b"},
+                               now=now - 60 * (n_recent - i))
+        ids.append(rec["id"])
+    return ids  # ids[-1] = 全库 created_at 最新
+
+
+def test_list_proposals_since_and_newest_first(ledger_conn, vault_dir):
+    """核心回归：积压超 20 时，无过滤/带 since 返回的前 20 条必须是最新 20 条。"""
+    ids = _seed_backlog(ledger_conn, vault_dir)
+    ctx = _lctx(ledger_conn, vault_dir)
+    out = ListProposalsTool()._execute(
+        ListProposalsArgs(status=None, type=None, actor=None, since="24h"), ctx)
+    assert "by_status=" in out
+    head = out.split(" — ")[0]
+    items = json.loads(head)
+    assert len(items) == 20  # 截断仍在，但保新弃旧
+    assert {it["id"] for it in items} == set(ids[-20:])
+    assert items[0]["id"] == ids[-1]  # 最新在前，恰不被截掉
+
+
+def test_list_proposals_since_malformed_rejected(ledger_conn, vault_dir):
+    _seed_backlog(ledger_conn, vault_dir, n_old=0, n_recent=1)
+    ctx = _lctx(ledger_conn, vault_dir)
+    out = ListProposalsTool()._execute(
+        ListProposalsArgs(status=None, type=None, actor=None, since="24hh"), ctx)
+    assert out.startswith("Error:")
+
+
+def test_list_proposals_empty_shape(ledger_conn, vault_dir):
+    """空结果形状：空列表 + by_status 摘要在场，不崩不吞。"""
+    ctx = _lctx(ledger_conn, vault_dir)
+    out = ListProposalsTool()._execute(
+        ListProposalsArgs(status="awaiting_review", type=None, actor=None, since=None), ctx)
+    assert out.startswith("[]")
+    assert "by_status=" in out

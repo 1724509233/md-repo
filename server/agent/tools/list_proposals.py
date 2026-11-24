@@ -17,10 +17,10 @@ from .tool import Tool, ToolContext
 
 
 class ListProposalsArgs(BaseModel):
-    """List proposal records (read-only; filter by status/type/actor)."""
+    """读提案通道账本（只读）。按日期/状态/类型/actor 过滤；返回最新在前（最新必在窗内），附 by_status 全量计数摘要。查「待我处理」用 status="awaiting_review"。"""
     status: str | None = Field(
         default=None,
-        description="Filter by status: pending | processing | adopted | awaiting_review | rejected | expired | merged | failed",
+        description='按状态过滤：awaiting_review=待人工裁决队列（查积压看它）；adopted=已采纳（执行器合并或免审直采），无需再处理；pending/processing 是瞬态——propose 同步推进，查询恒空；rejected/expired/failed=已关闭',
     )
     type: str | None = Field(
         default=None,
@@ -29,6 +29,10 @@ class ListProposalsArgs(BaseModel):
     actor: str | None = Field(
         default=None,
         description="Filter by the actor that produced the record (e.g. a background-agent alias)",
+    )
+    since: str | None = Field(
+        default=None,
+        description='时间过滤："5m"/"1h"/"2d" 或 ISO 日期（如 "2026-11-24"），只返回该时刻之后创建的记录',
     )
 
 
@@ -44,20 +48,39 @@ class ListProposalsTool(Tool):
         if conn is None:
             return "Error: proposal database unavailable (server DB not initialized)"
 
-        status = args.status
-        if isinstance(status, str) and (status.strip().lower() == "none" or status.strip() == ""):
-            status = None
+        def _clean(v: str | None) -> str | None:
+            if isinstance(v, str) and (v.strip().lower() == "none" or v.strip() == ""):
+                return None
+            return v
+
+        status = _clean(args.status)
+        type_ = _clean(args.type)
+        actor = _clean(args.actor)
+        since_raw = _clean(args.since)
+
+        since_ts = 0.0
+        if since_raw is not None:
+            from ..validate import parse_since
+            since_ts = parse_since(since_raw)
+            if not since_ts:
+                return (f"Error: bad since '{since_raw}' — use \"5m\"/\"1h\"/\"2d\" "
+                        f"or an ISO date like \"2026-11-24\"")
+
         recs = scan(conn, status)
-        type_ = args.type
-        if isinstance(type_, str) and (type_.strip().lower() == "none" or type_.strip() == ""):
-            type_ = None
-        actor = args.actor
-        if isinstance(actor, str) and (actor.strip().lower() == "none" or actor.strip() == ""):
-            actor = None
         if type_ is not None:
             recs = [r for r in recs if r["type"] == type_]
         if actor is not None:
             recs = [r for r in recs if r["actor"] == actor]
+        if since_ts:
+            recs = [r for r in recs if r["created_at"] >= since_ts]
+
+        # 审计 #13：最新在前——积压超窗时保新弃旧（旧序截掉头部恰好丢最新）。
+        recs = sorted(recs, key=lambda r: (r["created_at"], r["id"]), reverse=True)
+
+        # by_status 摘要按过滤后全集（截断前）计数——一次调用给全貌。
+        by_status: dict[str, int] = {}
+        for r in recs:
+            by_status[r["status"]] = by_status.get(r["status"], 0) + 1
 
         items = [
             {
@@ -69,7 +92,8 @@ class ListProposalsTool(Tool):
             for r in recs[:20]
         ]
         out = json.dumps(items, ensure_ascii=False)
+        out += f" — by_status={json.dumps(by_status, ensure_ascii=False)}"
         if len(recs) > 20:
-            out += f" — {len(recs)} total, showing first 20"
+            out += f" — {len(recs)} total, showing first 20 by newest"
         ctx.last_meta = {"count": len(recs)}
         return out
