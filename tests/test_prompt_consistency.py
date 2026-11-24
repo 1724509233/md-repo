@@ -41,3 +41,19 @@ def test_notes_organizer_no_unexecutable_ops():
 def test_config_example_consolidator_verbs_match_prompt():
     y = read("config.example.yaml")
     assert "verbs: [entity_index, relatedness, summary]" in y  # errata 不进 consolidator（#5）
+
+
+# ── Task 5：narrator 数据源统一（审计 #2 #11 #12）──
+
+def test_narrator_data_sources_single_sourced():
+    """:13 曾指向永不会注入的「回读」、:24 曾让账本报账本里没有的积压数——
+    统一为 list_proposals（积压/失败）+ recent_changes（落地动作）双单源。"""
+    t = read("server/prompts/narrator.md")
+    assert t.count("回读") <= 1          # 只允许一处「不注入回读」澄清
+    assert "list_proposals" in t         # 积压数据源 = 工具
+    assert "index/reports/sentinel" in t  # 哨兵报告路径约定在场（#12）
+
+
+def test_config_example_narrator_has_list_proposals():
+    block = read("config.example.yaml").split("#   alias: narrator")[1][:2000]
+    assert "list_proposals" in block.split("model:")[0]

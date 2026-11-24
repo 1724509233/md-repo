@@ -185,7 +185,7 @@ background_agents:
 #   budget_runs_per_day: 1
 #   budget_max_proposals: 0
 #   tools: [read_doc, search_docs, list_files, recent_changes,
-#           get_related_docs, recall_stats, write_doc]   # 读×6 + write_doc（报告通道）；不持 propose
+#           get_related_docs, recall_stats, list_proposals, write_doc]   # 读×7 + write_doc（报告通道）；不持 propose；list_proposals = 积压/失败计数单源
 #   model:
 #     provider: openai
 #     model_id: qwen2.5:14b
