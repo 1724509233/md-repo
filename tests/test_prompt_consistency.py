@@ -74,11 +74,20 @@ def test_copy_batch_consistency():
     # #16: recent_changes source 词表含 executor
     assert "executor" in read("server/agent/tools/recent_changes.py")
     # #6: budget_max_proposals 无机制拦截 → 文案不得暗示机制
-    assert "対応 budget_max_proposals" not in read("server/prompts/proofreader.md")
+    assert "对应 budget_max_proposals" not in read("server/prompts/proofreader.md")
     assert "义务值" in read("server/config/README.md")
     # #8: reminder 拍板=保留，「退役」措辞归还 link/correction/archive
-    assert "reminder 動詞退役" not in read("config.example.yaml")
-    # #3: executor.md 两句 v1 残骸（扫 suggestions/、主记忆区落地）
+    assert "reminder 动词退役" not in read("config.example.yaml")
+    # #3: executor.md v1 残骸（扫描 suggestions/、主记忆区落地）——禁字+正向锚
     ex = read("server/prompts/executor.md")
-    assert "スキャン `suggestions/`" not in ex
-    assert "机器区" in ex and "DB" in ex
+    assert "扫描" not in ex
+    assert "从提案账本" in ex and "机器区" in ex and "DB" in ex
+    # #3 计数事实：reminder 无 handler，共四个
+    assert "四个类型 handler" in ex
+
+
+def test_notes_organizer_report_path_matches_registry():
+    """report_dir 缺省解算 = <target_dir>/.reports/<alias>（bgagent.py:308），
+    notes-organizer 的报告实际在 notes/.reports/ 下——路径钉。"""
+    t = read("server/prompts/notes-organizer.md")
+    assert "notes/.reports/notes-organizer/" in t
