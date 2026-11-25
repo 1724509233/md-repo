@@ -377,6 +377,19 @@ def title(record: dict) -> str:
     return refs[0] if refs else (record.get("type") or "")
 
 
+def display_title(record: dict) -> str:
+    """Human-facing short title for queue cards and the co-review reminder:
+    the card relpath's stem (``suggestions/<stem>.md`` → ``<stem>``), falling
+    back to the type when the relpath is empty. Distinct from ``title()``
+    (the source-ref pointer) — the proposals page never shows a bare ref
+    path as a heading. True stored titles remain open (todo: title column).
+    """
+    stem = (record.get("relpath") or "").split("/")[-1]
+    if stem.endswith(".md"):
+        stem = stem[:-3]
+    return stem or (record.get("type") or "")
+
+
 def list_trails(ledger_conn, index_conn, items: list[dict]) -> list[list[dict]]:
     """Per-item trails (newest first) for the proposals list.
 

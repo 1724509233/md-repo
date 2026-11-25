@@ -92,7 +92,8 @@ def register(app, ctx) -> None:
                 "reversible": p["type"] in proposals.AUTO_TYPES,
                 "source_refs": p["source_refs"],
                 "reject_reason": p["reject_reason"], "merged_at": p["merged_at"],
-                "title": proposals.title(p), "created": created_iso,
+                "title": proposals.title(p), "short_title": proposals.display_title(p),
+                "created": created_iso,
                 "age_days": age_days,
             })
 
@@ -218,6 +219,7 @@ def register(app, ctx) -> None:
         if rec is None:
             raise HTTPException(status_code=404, detail="proposal not found")
         return {
+            "id": rec["id"],
             "relpath": rec["relpath"], "type": rec["type"],
             "status": rec["status"], "actor": rec["actor"],
             "run_id": rec["run_id"], "payload": rec["payload"],
@@ -225,6 +227,7 @@ def register(app, ctx) -> None:
             "source_refs": rec["source_refs"],
             "reject_reason": rec["reject_reason"],
             "merged_at": rec["merged_at"],
+            "short_title": proposals.display_title(rec),
             "created": datetime.fromtimestamp(rec["created_at"]).strftime("%Y-%m-%d"),
             "updated": datetime.fromtimestamp(rec["updated_at"]).strftime("%Y-%m-%d"),
         }

@@ -79,6 +79,29 @@ def test_list_shape_sort_age(client, vault_dir, ledger_conn):
     assert old_item["age_days"] == 5
 
 
+def test_short_title_unit_rule():
+    # display_title = relpath 去 suggestions/ 前缀与 .md 后缀；空回退 type。
+    assert proposals.display_title(
+        {"relpath": "suggestions/同步通道术语勘误.md", "type": "errata"}
+    ) == "同步通道术语勘误"
+    assert proposals.display_title(
+        {"relpath": "suggestions/2026-01-01_summary_p14.md", "type": "summary"}
+    ) == "2026-01-01_summary_p14"
+    assert proposals.display_title({"relpath": "", "type": "errata"}) == "errata"
+
+
+def test_short_title_and_id_in_payloads(client, vault_dir, ledger_conn):
+    rec = _create(vault_dir, ledger_conn, type="summary")
+    stem = rec["relpath"].removeprefix("suggestions/").removesuffix(".md")
+    items = client.get("/api/memory/proposals").json()["proposals"]
+    it = next(i for i in items if i["relpath"] == rec["relpath"])
+    assert it["short_title"] == stem
+    d = client.get(f"/api/memory/proposals/{rec['relpath']}").json()
+    assert d["short_title"] == stem
+    # Task 7（问管家投递）依赖：detail 暴露数值 id。
+    assert d["id"] == rec["id"]
+
+
 def test_list_empty_when_no_records(client, vault_dir, ledger_conn):
     # Nothing in the proposals table (and no suggestions/ dir either).
     assert not (vault_dir / "suggestions").is_dir()
