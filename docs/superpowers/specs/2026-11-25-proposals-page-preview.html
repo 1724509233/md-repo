@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>提案独立页 — 设计预览 · md-vault</title>
+<!--
+  提案独立页 静态预览稿（评审用 mockup，非应用代码，不接线）
+  spec 2026-11-25-proposals-page（升格拍板：提案三面从设置浮窗内嵌 → 一级页面）。
+  组织方式沿 2026-11-22-immersive-shell-preview.html / 2026-11-23-immersive-search-page-preview.html 先例；
+  token 与语汇逐字取自 server/templates/style.css :root（纸墨「书房」tokens）。
+  决策底座：state.view='proposals'，hash 深链 #prop / #prop/{relpath}；
+  报告面不归本页（归监控页），本页纯提案；≤860 移动态保持 console-shell 堆栈式现状不动（S8 仅示意）。
+  技术栈：Vue3 CDN SPA + Tailwind Play CDN——本稿引 Play CDN 作语法基准（实装语言），
+  核心视觉全部走本页内联 <style>（离线可看；CDN 断网不影响目检）。
+  给实现者的三句话：
+  ① 队列 320px ⇄ ~112px 迷你卡片列的「左滑让位不收起」过渡全程只动 transform（宽度零变化 → 详情列零 reflow，
+     卡内滚动位置原样保留）；两态同一条 flex 列，禁第二实例。
+  ② 浮层四件套（筛选 popover / L1 预览浮卡 / 1120 档来源列浮层 / 驳回理由浮层）全部对号入壳层 z 序表
+     （50 下拉带 / 90 confirm 带 / 100 toast），且每个 toggle 入口都要登记进对应外点守卫的豁免链
+     （AGENTS 红线 2026-11-23：旗标写入点漏登记 = 「点开又秒关」零报错病）。
+  ③ 采纳 = 单键即发 + 有限撤销 toast，页面无二次确认弹窗；「问管家」只填输入框不自动发送；
+     注入给模型的 system reminder 是 meta 单行（#id · 类型 · 发起人 · 短标题 · source_refs paths），全文不注入。
+-->
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  /* Tailwind Play CDN 语法基准（实装同款配置形）：纸墨 tokens 注册为 theme.colors。
+     本稿核心组件全走内联 <style>（家族惯例：预览离线可看），Tailwind 工具类仅作布局辅料与「实装语言」声明。 */
+  if (window.tailwind) tailwind.config = {
+    theme: { extend: { colors: {
+      paper: '#F4EFE6', ink: '#211D18', inksoft: '#6E655A',
+      brass: '#9A6B32', line: '#D8CFBF', surface: '#FBF8F2',
+    } } },
+  };
+</script>
+<style>
+/* ================================================================
+   纸墨「书房」tokens（与 server/templates/style.css :root 逐字一致）
+   ================================================================ */
+:root {
+  color-scheme: light;
+  --paper: #F4EFE6;   /* 底色，暖纸白 */
+  --ink: #211D18;     /* 主文字，深墨 */
+  --ink-soft: #6E655A;/* 次要文字，灰墨 */
+  --brass: #9A6B32;   /* 唯一强调色，黄铜 */
+  --line: #D8CFBF;    /* 分隔线，浅木色 */
+  --surface: #FBF8F2; /* 卡片/面板，比底色亮一档 */
+  --st-error: #ef4444;
+  --destructive: #b91c1c;
+  --ok: #059669;      /* merged 点色（style.css .spill.merged::before 同值） */
+  /* 字体链（style.css 同名栈；预览稿不引外部字体，靠系统回退） */
+  --serif: 'Source Serif 4', Georgia, 'Songti SC', 'Noto Serif CJK SC', 'SimSun', serif;
+  --ui: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --mono: ui-monospace, Consolas, 'JetBrains Mono', monospace;
+  /* 预览衬底（非应用内容） */
+  --pv-mat: color-mix(in srgb, var(--line) 45%, var(--paper));
+  /* 本页骨架 token */
+  --q-w: 320px;     /* 队列列 */
+  --minic-w: 112px; /* 让位态迷你卡片列（评审改判：原 64 图标 rail → 决策清单第 11 条 ~110px 档） */
+  --src-w: 380px; /* ≥1280 来源列（1120 档改浮层，见 S6） */
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--pv-mat); color: var(--ink);
+  font-family: var(--ui); font-size: 16px; line-height: 1.75;
+  padding: 20px 20px 110px; /* 底部预留固定 dock 空间 */
+}
+button { font: inherit; color: inherit; }
+a { color: inherit; }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--brass); border-radius: 6px; }
+
+/* ---------- 预览页头 + 场景/宽度切换工具条（评审稿工具条 · 非界面） ---------- */
+.pv-head { max-width: 1400px; margin: 0 auto 18px; }
+.pv-title { font-family: var(--serif); font-size: 19px; font-weight: 600; margin: 0 0 4px; }
+.pv-sub { font-size: 12.5px; color: var(--ink-soft); margin: 0; }
+.pv-sub code, .pv-cap code, .note code, .pv-spec code { font-family: var(--mono); font-size: .85em; background: color-mix(in srgb, var(--brass) 8%, transparent); color: color-mix(in srgb, var(--brass) 85%, var(--ink)); padding: .05em .35em; border-radius: 4px; }
+.segbar {
+  /* 评审工具条 = 底部悬浮 dock（评审件是浮层，按家系语义带影；应用界面零阴影纪律不受影响） */
+  position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 200; max-width: calc(100vw - 24px);
+  display: flex; flex-wrap: nowrap; justify-content: center; align-items: center; gap: 4px;
+  overflow-x: auto; scrollbar-width: none;
+  padding: 7px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(33,29,24,.18);
+}
+.segbar .tag {
+  font-size: 10.5px; letter-spacing: .08em; color: var(--ink-soft);
+  border: 1px dashed color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 999px; padding: 2px 10px; margin-right: 6px; white-space: nowrap;
+}
+.segbar .tag.w { margin-left: 18px; }
+.segb {
+  height: 30px; padding: 0 14px; border-radius: 999px; cursor: pointer;
+  font-size: 12.5px; font-weight: 500; color: var(--ink-soft);
+  background: transparent; border: 1px solid transparent;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.segb:hover { background: color-mix(in srgb, var(--brass) 8%, transparent); color: var(--ink); }
+.segb.on { background: var(--brass); border-color: var(--brass); color: var(--paper); }
+.segb:disabled { opacity: .38; cursor: not-allowed; }
+.segb:disabled:hover { background: transparent; color: var(--ink-soft); }
+.scene { display: none; max-width: 1400px; margin: 0 auto; }
+.scene.show { display: block; }
+.pv-cap { font-size: 12px; color: var(--ink-soft); margin: 0 2px 10px; line-height: 1.7; }
+.pv-cap b { font-weight: 600; color: var(--ink); }
+.pv-cap .hot { color: var(--brass); font-weight: 600; }
+/* 场景批注（编号灰小字，评审用，不混进界面文案） */
+.notes { list-style: none; margin: 12px 2px 0; padding: 0; }
+.notes li { font-size: 12px; color: var(--ink-soft); line-height: 1.7; padding: 2px 0; }
+.notes li b { color: var(--ink); font-weight: 600; }
+.m {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 15px; height: 15px; padding: 0 3px; margin-right: 5px; vertical-align: 1px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ink-soft) 50%, transparent);
+  font-size: 10px; line-height: 1; color: color-mix(in srgb, var(--ink-soft) 90%, transparent);
+}
+
+/* ---------- 应用屏框 ---------- */
+.stage { margin: 0 auto; transition: max-width .25s ease; }
+.stage.w1400 { max-width: 1400px; }
+.stage.w1120 { max-width: 1120px; }
+.stage.w1800 { max-width: 1800px; } /* 仅 S8 双机位 */
+.app {
+  background: var(--paper); border: 1px solid var(--line); border-radius: 12px;
+  overflow: hidden; display: flex; height: 780px; position: relative; width: 100%;
+}
+
+/* ---------- 队列列（列表态 320px，in-flow） ---------- */
+.qcol {
+  width: var(--q-w); flex-shrink: 0; display: flex; flex-direction: column; min-width: 0;
+  background: var(--surface); border-right: 1px solid var(--line); position: relative; z-index: 10;
+}
+.p-head {
+  height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px;
+  border-bottom: 1px solid var(--line); background: var(--surface); position: relative;
+}
+.p-head .picon { width: 15px; height: 15px; color: var(--brass); display: flex; }
+.p-head .picon svg { width: 100%; height: 100%; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.p-head .ptitle { font-size: 13px; font-weight: 600; letter-spacing: .02em; color: var(--ink); }
+.p-head .pcount { font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.p-head .pacts { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.ibtn {
+  width: 26px; height: 26px; border-radius: 7px; border: none; background: transparent; color: var(--ink-soft);
+  display: flex; align-items: center; justify-content: center; cursor: pointer; position: relative;
+  transition: background-color .15s ease, color .15s ease;
+}
+.ibtn:hover { background: color-mix(in srgb, var(--brass) 10%, transparent); color: var(--ink); }
+.ibtn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ibtn.on { background: color-mix(in srgb, var(--brass) 14%, transparent); color: var(--brass); }
+/* 搜索行（标题模糊搜索） */
+.q-search { padding: 10px 12px 8px; flex-shrink: 0; }
+.q-search .inwrap { position: relative; }
+.q-search svg.si {
+  position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+  width: 13px; height: 13px; stroke: var(--ink-soft); fill: none; stroke-width: 1.8; stroke-linecap: round;
+}
+.q-search input {
+  width: 100%; height: 32px; padding: 0 34px 0 30px;
+  font-family: var(--ui); font-size: 12.5px; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--line); border-radius: 8px;
+}
+.q-search input::placeholder { color: var(--ink-soft); opacity: .7; }
+.q-search .kbd {
+  position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+  font-family: var(--mono); font-size: 9.5px; color: color-mix(in srgb, var(--ink-soft) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent); border-radius: 5px; padding: 0 5px;
+}
+/* 筛选摘要行（chip 激活态；点开 = S5 popover） */
+.q-fchips { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 10px; flex-shrink: 0; }
+.fchip {
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  font-family: var(--mono); font-size: 10px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--ink) 3%, transparent); color: var(--ink-soft);
+  transition: border-color .15s ease, color .15s ease;
+}
+.fchip.on { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); background: color-mix(in srgb, var(--brass) 9%, transparent); color: var(--brass); }
+.fchip .x { font-size: 9px; opacity: .8; }
+.q-list { flex: 1; overflow-y: auto; min-height: 0; padding: 2px 12px 16px; }
+/* 两行卡（feed 家族 .f-card/.f-meta/.f-title 升级：发起人 + 类型图标 + 状态徽标 + 短标题 + 时间） */
+.pcard {
+  display: block; width: 100%; text-align: left; cursor: pointer; font-family: var(--ui);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.pcard + .pcard { margin-top: 8px; }
+.pcard:hover { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); background: color-mix(in srgb, var(--brass) 5%, var(--surface)); }
+.pcard.sel { border-color: color-mix(in srgb, var(--brass) 55%, var(--line)); background: color-mix(in srgb, var(--brass) 8%, var(--surface)); }
+.f-meta { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.f-meta .f-time { margin-left: auto; flex-shrink: 0; font-family: var(--mono); font-size: 9.5px; color: color-mix(in srgb, var(--ink-soft) 85%, transparent); font-variant-numeric: tabular-nums; }
+.f-meta .actor { font-family: var(--mono); font-size: 9.5px; color: color-mix(in srgb, var(--ink-soft) 80%, transparent); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-title { font-family: var(--serif); font-size: 13.5px; font-weight: 600; color: var(--ink); line-height: 1.45; margin-top: 5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* 类型 chip（图标复用 MemoryConsole.TYPE_ICONS 同形） */
+.tchip {
+  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  font-family: var(--mono); font-size: 10px; color: var(--ink-soft);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  padding: 1px 7px; border-radius: 999px; white-space: nowrap;
+}
+.tchip svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* 状态徽标（pill 家族 .spill 语法，中文文案；色点口径同 style.css .spill::before） */
+.spill {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; margin-left: auto;
+  font-family: var(--ui); font-size: 10.5px; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink-soft); white-space: nowrap;
+}
+.spill::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--ink-soft) 55%, transparent); flex-shrink: 0; }
+.spill.st-awaiting { background: color-mix(in srgb, var(--brass) 10%, transparent); border-color: color-mix(in srgb, var(--brass) 35%, var(--line)); color: var(--brass); }
+.spill.st-awaiting::before { background: var(--brass); animation: softPulse 2.2s ease-in-out infinite; }
+.spill.st-pending  { color: var(--ink-soft); } /* 待确认 = 灰态（agent 确认流挂起，页内不放第二组按钮） */
+.spill.st-land    { background: color-mix(in srgb, var(--brass) 10%, transparent); border-color: color-mix(in srgb, var(--brass) 35%, var(--line)); color: var(--brass); }
+.spill.st-land::before { background: var(--brass); }
+.spill.st-ok::before { background: var(--ok); }
+.spill.st-no::before { background: var(--st-error); }
+@keyframes softPulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+/* ---------- 迷你卡片列（点卡后队列「左滑让位不收起」：320 → ~112 迷你卡列，transform 零 reflow；
+   原 64px 图标 rail 已由评审改判为 ~110px 档（决策清单第 11 条）） ---------- */
+.pcol {
+  width: var(--minic-w); flex-shrink: 0; display: none; flex-direction: column;
+  background: var(--surface); border-right: 1px solid var(--line);
+  position: relative; z-index: 10;
+}
+.scene.show[data-open="1"] .qcol { display: none; }
+.scene.show[data-open="1"] .pcol { display: flex; }
+.plist { flex: 1; overflow-y: auto; min-height: 0; padding: 10px 8px 12px; }
+/* 迷你卡 = 类型小图标 + 状态色点 / 短标题单行截断 / 时间小字（hover title 出全名） */
+.minit {
+  display: block; width: 100%; text-align: left; cursor: pointer; position: relative;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px 6px;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.minit + .minit { margin-top: 7px; }
+.minit:hover { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); background: color-mix(in srgb, var(--brass) 5%, var(--paper)); }
+.minit.on { border-color: color-mix(in srgb, var(--brass) 55%, var(--line)); background: color-mix(in srgb, var(--brass) 8%, var(--paper)); }
+.minit.on::before {
+  content: ''; position: absolute; left: -9px; top: 8px; bottom: 8px;
+  width: 3px; border-radius: 0 3px 3px 0; background: var(--brass);
+}
+.minit .mtop { display: flex; align-items: center; gap: 5px; }
+.minit .mic { width: 13px; height: 13px; flex-shrink: 0; stroke: var(--ink-soft); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.minit .mdot { width: 7px; height: 7px; border-radius: 999px; margin-left: auto; flex-shrink: 0; background: color-mix(in srgb, var(--ink-soft) 55%, transparent); }
+.minit .mttl { display: block; margin-top: 4px; font-family: var(--serif); font-size: 11.5px; font-weight: 600; line-height: 1.4; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.minit .mtime { display: block; margin-top: 2px; font-family: var(--mono); font-size: 9px; color: color-mix(in srgb, var(--ink-soft) 70%, transparent); font-variant-numeric: tabular-nums; }
+/* 色点 = 状态色（徽标 .spill::before 色家族同口径：黄铜=待审 / 灰=待确认 / 淡黄铜=待落地 / 绿=已落地 / 红=已驳回） */
+.minit.st-wait .mdot { background: var(--brass); }
+.minit.st-pend .mdot { background: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
+.minit.st-land .mdot { background: color-mix(in srgb, var(--brass) 55%, transparent); }
+.minit.st-ok   .mdot { background: var(--ok); }
+.minit.st-no   .mdot { background: color-mix(in srgb, var(--st-error) 75%, transparent); }
+/* 键位提示（低调一行，迷你卡列底部 / 队列底部共用） */
+.khint {
+  margin-top: auto; flex-shrink: 0; width: 100%; text-align: center;
+  font-family: var(--mono); font-size: 9.5px; line-height: 1.9;
+  color: color-mix(in srgb, var(--ink-soft) 62%, transparent);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); padding: 8px 4px 2px;
+}
+.khint b { font-weight: 600; color: color-mix(in srgb, var(--ink-soft) 85%, transparent); }
+
+/* ---------- 详情列 ---------- */
+.dcol { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--paper); }
+/* 动作区 = 屏底悬浮胶囊（全场景定稿） */
+.abar {
+  flex-shrink: 0; position: relative; z-index: 30; min-height: 52px;
+  display: flex; align-items: center; gap: 8px; padding: 10px 18px;
+  background: var(--paper); border-bottom: 1px solid var(--line);
+}
+.abar .meta { font-size: 12px; color: var(--ink-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.abar .meta b { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--brass); }
+.abar .meta .status-chip, .d-meta .status-chip { color: var(--brass); }
+.abar .acts { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+/* 动作区 = 屏底居中悬浮胶囊（评审 dock 同视觉家族，全场景定稿）——页内浮件带影，body 从其下穿过 */
+.abar {
+  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+  min-height: 0; gap: 14px; padding: 8px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(33,29,24,.18);
+}
+.d-scroll { padding-bottom: 76px; }
+.act {
+  height: 30px; padding: 0 14px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft);
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.act svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.act:hover { color: var(--ink); border-color: color-mix(in srgb, var(--brass) 40%, var(--line)); }
+.act-adopt { background: var(--brass); border-color: var(--brass); color: var(--paper); }
+.act-adopt:hover { background: color-mix(in srgb, var(--brass) 88%, var(--ink)); color: var(--paper); }
+.act-reject { color: color-mix(in srgb, var(--destructive) 78%, var(--ink-soft)); }
+.act-reject:hover { border-color: color-mix(in srgb, var(--destructive) 45%, var(--line)); color: var(--destructive); }
+.d-scroll { flex: 1; overflow-y: auto; min-height: 0; }
+.dwrap { max-width: 720px; margin: 0 auto; padding: 18px 26px 48px; } /* 文本列居中，与其他单页（文档预览/首页）同一口径 */
+.d-title { font-family: var(--serif); font-size: 23px; font-weight: 700; line-height: 1.4; margin: 14px 0 8px; }
+.d-meta { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 10px; }
+.d-meta .id { color: var(--brass); }
+.d-meta .status-chip { color: var(--brass); }
+/* 分节头（mc- 卡头语言降档） */
+.sec-h {
+  display: flex; align-items: center; gap: 8px; margin: 24px 2px 10px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .1em; color: var(--ink-soft);
+}
+.sec-h::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--line) 75%, transparent); }
+.sec-h .hint { letter-spacing: 0; text-transform: none; font-weight: 400; font-size: 10px; color: color-mix(in srgb, var(--ink-soft) 65%, transparent); font-family: var(--mono); }
+.sec-h .car { width: 11px; height: 11px; stroke: color-mix(in srgb, var(--ink-soft) 60%, transparent); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s ease; }
+.sec-h.open .car { transform: rotate(90deg); }
+.sec-h.clickable { cursor: pointer; user-select: none; }
+.sec-h.clickable:hover { color: var(--ink); }
+/* 说明（justification）与正文摘录 */
+.para { font-family: var(--serif); font-size: 15px; line-height: 1.85; color: var(--ink); margin: .65rem 0; }
+.para blockquote { border-left: 3px solid var(--brass); padding-left: 1rem; margin: 1rem 0; color: var(--ink-soft); font-style: italic; }
+.excerpt { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; font-family: var(--serif); font-size: 14.5px; line-height: 1.85; }
+.excerpt p { margin: .5rem 0; }
+.excerpt .old { color: color-mix(in srgb, var(--destructive) 70%, var(--ink)); border-bottom: 1.5px solid color-mix(in srgb, var(--st-error) 45%, transparent); }
+.excerpt .new { background: color-mix(in srgb, var(--brass) 12%, transparent); border-radius: 3px; padding: 0 3px; font-weight: 600; }
+.excerpt .loc { font-family: var(--mono); font-size: 10.5px; color: color-mix(in srgb, var(--ink-soft) 75%, transparent); margin: 10px 0 0; font-style: normal; }
+/* 来源 chips（L1/L2/L3 三级入口的载体） */
+.src-row { display: flex; flex-wrap: wrap; gap: 7px; padding: 2px 0 0; }
+.src-chip {
+  display: inline-flex; align-items: center; gap: 5px; cursor: pointer; max-width: 100%;
+  font-family: var(--mono); font-size: 10.5px; padding: 3px 10px 3px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--ink) 3%, transparent); color: var(--ink);
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.src-chip:hover { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); background: color-mix(in srgb, var(--brass) 6%, transparent); }
+.src-chip.active { border-color: var(--brass); background: color-mix(in srgb, var(--brass) 10%, transparent); color: var(--brass); }
+.src-chip svg { width: 11px; height: 11px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.src-chip .anc { color: color-mix(in srgb, var(--ink-soft) 80%, transparent); }
+.src-note { font-size: 10.5px; color: color-mix(in srgb, var(--ink-soft) 65%, transparent); margin: 9px 2px 0; }
+/* 轨迹折叠段（t 键开合；in-details，不另开浮层） */
+.trail { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.trail .log { padding: 4px 14px 10px; }
+.trail .line { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; font-family: var(--mono); font-size: 10.5px; color: var(--ink-soft); }
+.trail .line .seq { min-width: 20px; color: color-mix(in srgb, var(--ink-soft) 60%, transparent); }
+.trail .line .op { color: var(--brass); min-width: 56px; flex-shrink: 0; }
+.trail .line .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trail.closed .log { display: none; }
+
+/* ---------- L1 预览浮卡（hover chip 定格） ---------- */
+.pv-card {
+  position: absolute; z-index: 50; width: 336px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 18px 44px -16px rgba(33,29,24,.34), 0 3px 10px rgba(33,29,24,.10);
+  padding: 12px 14px 11px;
+}
+.pv-card .hd { font-family: var(--mono); font-size: 10.5px; color: var(--ink-soft); margin-bottom: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-card .hd b { color: var(--brass); font-weight: 600; }
+.pv-card .segx {
+  font-family: var(--serif); font-size: 13px; line-height: 1.8; color: var(--ink);
+  background: color-mix(in srgb, var(--brass) 8%, transparent);
+  border-left: 2px solid var(--brass); border-radius: 0 6px 6px 0; padding: 8px 11px;
+}
+.pv-card .segx mark { background: color-mix(in srgb, var(--brass) 12%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.pv-card .ft { margin-top: 7px; font-size: 10px; color: color-mix(in srgb, var(--ink-soft) 70%, transparent); }
+
+/* ---------- 来源列（≥1280 第三列 / 1120 浮层） ---------- */
+.srccol {
+  width: var(--src-w); flex-shrink: 0; display: flex; flex-direction: column; min-width: 0;
+  background: var(--surface); border-left: 1px solid var(--line); position: relative; z-index: 10;
+}
+.srcbody { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 18px 40px; }
+.srcbody .doc-title { font-family: var(--serif); font-size: 18px; font-weight: 700; line-height: 1.45; margin: 6px 0 4px; }
+.srcbody .doc-path { font-family: var(--mono); font-size: 10.5px; color: var(--ink-soft); margin-bottom: 14px; }
+.spara { font-family: var(--serif); font-size: 13.5px; line-height: 1.85; color: var(--ink); margin: .6rem 0; }
+.spara.hi {
+  background: color-mix(in srgb, var(--brass) 8%, transparent);
+  border-left: 2px solid var(--brass); border-radius: 0 6px 6px 0; padding: 8px 12px;
+}
+.spara.hi mark { background: color-mix(in srgb, var(--brass) 12%, transparent); color: inherit; border-radius: 3px; }
+.sanch { font-family: var(--mono); font-size: 10px; color: var(--brass); margin: 18px 2px 4px; }
+/* 1120 档：来源列 → 浮层（压详情右半，带拖拽握把） */
+.float {
+  position: absolute; top: 0; bottom: 0; right: 0; z-index: 50; width: 52%;
+  background: var(--surface); border-left: 1px solid var(--line); border-radius: 12px 0 0 12px;
+  box-shadow: -26px 0 64px -22px rgba(33,29,24,.32), -8px 0 18px -8px rgba(33,29,24,.16);
+  display: flex; flex-direction: column; min-width: 0;
+}
+.float .drag {
+  position: absolute; left: -7px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 52px; border-radius: 7px; cursor: col-resize;
+  background: var(--surface); border: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: -2px 0 10px -4px rgba(33,29,24,.28);
+}
+.float .drag::before {
+  content: ''; width: 2px; height: 26px; border-radius: 2px;
+  background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--ink-soft) 60%, transparent) 0 3px, transparent 3px 6px);
+}
+/* 1120 档 AI 握把让位（互斥示意：虚线幽灵位） */
+.ghost-grip {
+  position: absolute; right: -20px; top: 50%; transform: translateY(-50%); z-index: 40;
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 1.5px dashed color-mix(in srgb, var(--ink-soft) 55%, transparent);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 9px; color: color-mix(in srgb, var(--ink-soft) 75%, transparent); text-align: center; line-height: 1.3;
+}
+/* ---------- 筛选 popover（队列头「元数据筛选」展开态，S5） ---------- */
+.fpop {
+  position: absolute; left: 10px; right: 10px; top: 96px; z-index: 50;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 18px 44px -16px rgba(33,29,24,.30), 0 3px 10px rgba(33,29,24,.10);
+  padding: 13px 14px 12px;
+}
+.fpop .fg { margin-bottom: 12px; }
+.fpop .fg:last-of-type { margin-bottom: 6px; }
+.fpop .fg-t { font-size: 10px; font-weight: 600; letter-spacing: .09em; color: var(--ink-soft); margin-bottom: 7px; display: flex; align-items: center; gap: 8px; }
+.fpop .fg-t::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--line) 75%, transparent); }
+.fpop .fg-c { display: flex; flex-wrap: wrap; gap: 5px; }
+.fpop .foot { display: flex; align-items: center; gap: 8px; border-top: 1px dashed color-mix(in srgb, var(--line) 85%, transparent); padding-top: 9px; }
+.fpop .foot .cnt { font-family: var(--mono); font-size: 10px; color: color-mix(in srgb, var(--ink-soft) 75%, transparent); margin-right: auto; }
+.fpop .foot .reset { border: none; background: transparent; cursor: pointer; font-size: 11.5px; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; }
+.fpop .foot .reset:hover { color: var(--ink); }
+.fpop .foot .done { height: 26px; padding: 0 14px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 500; border: 1px solid var(--brass); background: var(--brass); color: var(--paper); }
+
+/* ---------- 驳回理由浮层（✗/x 触发；confirm 90 层带，textarea 自动聚焦） ---------- */
+.rsn-bg { position: absolute; inset: 0; z-index: 89; background: rgba(33,29,24,.32); }
+.rsn {
+  position: absolute; z-index: 90; left: 50%; top: 42%; transform: translate(-50%,-50%);
+  width: 420px; max-width: 86%; background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(33,29,24,.35); padding: 18px 20px 16px;
+}
+.rsn .t { font-family: var(--serif); font-size: 15.5px; font-weight: 600; margin: 0 0 4px; }
+.rsn .sub { font-size: 11.5px; color: var(--ink-soft); margin: 0 0 12px; }
+.rsn textarea {
+  width: 100%; height: 92px; resize: none; padding: 9px 12px;
+  font-family: var(--ui); font-size: 13px; line-height: 1.7; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--brass); border-radius: 9px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brass) 25%, transparent);
+}
+.rsn .req { font-size: 10.5px; color: color-mix(in srgb, var(--destructive) 80%, var(--ink-soft)); margin-top: 6px; }
+.rsn .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 13px; }
+.rsn .cancel { height: 30px; padding: 0 14px; border-radius: 8px; cursor: pointer; font-size: 12.5px; border: 1px solid var(--line); background: transparent; color: var(--ink-soft); }
+.rsn .confirm { height: 30px; padding: 0 16px; border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 500; border: 1px solid var(--destructive); background: var(--destructive); color: #fff; }
+.rsn .ime { position: absolute; left: 20px; bottom: -22px; font-family: var(--mono); font-size: 9.5px; color: color-mix(in srgb, var(--ink-soft) 70%, transparent); }
+
+/* ---------- 采纳 toast（单键即发 + 有限撤销；toast.js z-100 现值同层） ---------- */
+.toast {
+  position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 100;
+  display: flex; align-items: center; gap: 10px;
+  background: var(--ink); color: var(--paper); border-radius: 10px; padding: 9px 14px;
+  box-shadow: 0 16px 40px -12px rgba(33,29,24,.5); font-size: 12.5px; white-space: nowrap;
+}
+.toast .tick { width: 15px; height: 15px; stroke: color-mix(in srgb, var(--paper) 80%, var(--ok)); fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.toast .tt { font-family: var(--serif); font-size: 13px; }
+.toast .undo { cursor: pointer; color: color-mix(in srgb, var(--paper) 92%, var(--brass)); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.toast .bar { position: absolute; left: 10px; right: 10px; bottom: 6px; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--paper) 25%, transparent); overflow: hidden; }
+.toast .bar i { display: block; height: 100%; width: 62%; background: color-mix(in srgb, var(--paper) 70%, transparent); border-radius: 2px; }
+
+/* ---------- AI 共审面板（右缘握把常驻 → 展开 360px；chatwin 45 层带同族语法） ---------- */
+.aicol {
+  width: 360px; flex-shrink: 0; display: none; flex-direction: column; min-width: 0;
+  background: var(--surface); border-left: 1px solid var(--line); position: relative;
+}
+.scene.show[data-ai="1"] .aicol { display: flex; }
+.ai-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.ai-brand {
+  width: 28px; height: 28px; border-radius: 9999px; flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--brass) 40%, var(--line));
+  background: color-mix(in srgb, var(--brass) 8%, transparent); color: var(--brass);
+  display: flex; align-items: center; justify-content: center;
+}
+.ai-brand svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ai-name { font-size: 13px; font-weight: 600; }
+.ai-acts { margin-left: auto; display: flex; gap: 4px; }
+/* reminder meta 单行示意（批注件：虚线框 + mono 行 —— 注入面只此一语，全文不注入） */
+.remind {
+  margin: 10px 12px 0; border: 1px dashed color-mix(in srgb, var(--brass) 45%, var(--line));
+  border-radius: 9px; background: color-mix(in srgb, var(--brass) 4%, transparent);
+  padding: 8px 11px 7px; position: relative;
+}
+.remind .rl { font-size: 9.5px; letter-spacing: .06em; color: var(--brass); margin-bottom: 3px; }
+.remind .code { font-family: var(--mono); font-size: 10px; line-height: 1.7; color: var(--ink-soft); word-break: break-all; }
+.msgs { flex: 1; overflow-y: auto; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 88%; border-radius: 12px; padding: 8px 12px; font-family: var(--serif); font-size: 13.5px; line-height: 1.7; }
+.msg-user { align-self: flex-end; background: color-mix(in srgb, var(--brass) 12%, transparent); color: var(--ink); }
+.msg-ai { align-self: flex-start; background: var(--paper); color: var(--ink); border: 1px solid var(--line); }
+.ai-foot { flex-shrink: 0; padding: 10px 12px 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: flex-end; }
+.ai-in {
+  flex: 1; min-height: 38px; padding: 8px 11px; font-family: var(--ui); font-size: 12.5px; line-height: 1.6;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 9px; color: var(--ink);
+}
+.ai-in .caret { display: inline-block; width: 1px; height: 13px; background: var(--brass); vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.ai-send {
+  width: 38px; height: 38px; border-radius: 9px; border: none; cursor: pointer; flex-shrink: 0;
+  background: var(--brass); color: var(--paper); display: flex; align-items: center; justify-content: center;
+}
+.ai-send svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* 右缘握把（常驻示意；40 层带） */
+.grip {
+  position: absolute; right: -20px; top: 50%; transform: translateY(-50%); z-index: 40;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: color-mix(in srgb, var(--brass) 82%, var(--ink));
+  box-shadow: 0 4px 12px -4px rgba(33,29,24,.35), inset 0 0 0 1px color-mix(in srgb, var(--paper) 16%, transparent);
+}
+.grip svg {
+  position: absolute; top: 50%; left: 4px; transform: translateY(-50%);
+  width: 14px; height: 14px; fill: none;
+  stroke: color-mix(in srgb, var(--paper) 92%, transparent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* ---------- 主区空态（列表态右侧未选卡） ---------- */
+.empty { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--ink-soft); }
+.empty .ring2 { width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; }
+.empty .ring2 svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.empty .t1 { font-size: 13px; }
+.empty .t2 { font-size: 11.5px; color: color-mix(in srgb, var(--ink-soft) 70%, transparent); }
+
+/* ---------- ≤860 移动堆栈式（S8 双机位示意 · 现状保留） ---------- */
+.phones { display: flex; gap: 28px; justify-content: center; align-items: stretch; height: 100%; padding: 22px 18px 26px; }
+.phone {
+  width: 300px; background: var(--paper); border: 1px solid var(--line); border-radius: 18px;
+  overflow: hidden; display: flex; flex-direction: column; position: relative;
+  box-shadow: 0 14px 36px -14px rgba(33,29,24,.28);
+}
+.phone .mstatus { height: 26px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: 9px; color: color-mix(in srgb, var(--ink-soft) 70%, transparent); border-bottom: 1px dashed color-mix(in srgb, var(--line) 70%, transparent); }
+.phone .p-head { height: 44px; }
+.phone .c-scroll { flex: 1; overflow-y: auto; min-height: 0; padding: 4px 10px 14px; }
+.phone .d-head { padding: 12px 14px 4px; }
+.phone .d-chips { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+.phone .d-title { font-family: var(--serif); font-size: 16px; font-weight: 700; line-height: 1.4; margin: 4px 0 2px; }
+.phone .m-actions { flex-shrink: 0; display: flex; gap: 8px; padding: 10px 12px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.phone .m-actions .act { flex: 1; justify-content: center; }
+.back-btn { width: 26px; height: 26px; border-radius: 7px; border: none; background: transparent; color: var(--ink-soft); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.back-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.stack-note { width: 190px; align-self: center; font-size: 11.5px; color: var(--ink-soft); line-height: 1.7; }
+.stack-note b { color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .spill.st-awaiting::before { animation: none; }
+  .ai-in .caret { animation: none; }
+  .stage { transition: none; }
+}
+</style>
+</head>
+<body>
+<nav class="segbar" aria-label="场景切换">
+  <span class="tag">评审工具条 · 非界面 · 键 1–8 切景</span>
+  <button class="segb on" type="button" data-go="1">S1 列表态</button>
+  <button class="segb" type="button" data-go="2">S2 打开态</button>
+  <button class="segb" type="button" data-go="3">S3 预览浮卡</button>
+  <button class="segb" type="button" data-go="4">S4 驳回+toast</button>
+  <button class="segb" type="button" data-go="5">S5 筛选</button>
+  <button class="segb" type="button" data-go="6">S6 1120 档</button>
+  <button class="segb" type="button" data-go="7">S7 AI 共审</button>
+  <button class="segb" type="button" data-go="8">S8 移动态</button>
+  <button class="segb" type="button" data-go="0" id="info-btn" title="设计说明 / spec 条款备忘">ℹ︎ 说明</button>
+</nav>
+
+<!-- ════════════════════ S1 · 列表态（≥1280，无顶栏，入口全在页外）════════════════════ -->
+<section class="scene show" data-scene="1">
+  <p class="pv-cap"><b>S1 · 列表态（1440 帧）</b> —— <b>本页无顶栏</b>：沉浸式壳重构（T4）已把桌面顶栏删净，提案页不再加回——顶界就是队列列与空态自己。入口全在页外：首页 G4 待办行「去提案」直达 <code>#prop</code>（旧「去记忆控制台 →」落点同批退役）、FAB 扇弧「记忆」子钮常驻（徽标=待审+failed）。左列 <span class="hot">320px 队列</span>：元数据筛选 chip（类型/发起人/状态，点开见 S5）+ 标题模糊搜索 + 两行卡（状态徽标 / 类型图标 / 发起人 / 时间 / 短标题）。右侧未选卡为空态——<span class="hot">空态不做诱导性推荐</span>，只交代点卡后的行为。底部一行低调键位提示。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>来路（画外，不在本帧界面内）</b>：首页 G4 行「3 条记忆提案，等您拿主意」点击 → <code>#prop</code>；桌面唯一持久入口 = FAB 扇弧「记忆」子钮（徽标 = 待审+failed），本页挂载即高亮它。<b>顶栏回归已否</b>——页面自身零头部，队列列的「提案 6」眉题是列头、非全页顶栏。</li>
+    <li><span class="m">2</span><b>卡片字段</b>：行1 = 类型图标 chip · 发起人（mono 弱色）· 状态徽标 · 时间（mono 静稳数字）；行2 = 短标题（衬线两行 clamp）。终态卡（落地/驳回）整卡淡显 <code>opacity:.82</code>，与 feed 家族 <code>.f-term</code> 同口径。</li>
+    <li><span class="m">3</span><b>键位提示</b>低调一行，不做帮助浮层；<code>?</code> 才出帮助。IME composing 时全部单键让位。</li>
+  </ul>
+  <div class="stage w1400">
+    <div class="app" style="flex-direction:column">
+      <div style="display:flex; flex:1; min-height:0">
+      <aside class="qcol">
+        <div class="p-head">
+          <span class="picon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 11 14.8 7.2M8.2 13l6.6 3.8"/></svg></span>
+          <span class="ptitle">提案</span><span class="pcount">6</span>
+          <span class="pacts">
+            <button class="ibtn" type="button" title="筛选（f）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4-2v-4Z"/></svg></button>
+          </span>
+        </div>
+        <div class="q-search"><div class="inwrap">
+          <svg class="si" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.2"/><path d="m10 10 3.4 3.4"/></svg>
+          <input type="text" placeholder="搜标题…" aria-label="按标题搜索提案"><span class="kbd">/</span>
+        </div></div>
+        <div class="q-fchips">
+          <button class="fchip" type="button">类型 · 全部</button>
+          <button class="fchip" type="button">发起人 · 全部</button>
+          <button class="fchip" type="button">状态 · 待审为主</button>
+        </div>
+        <div class="q-list">
+          <button class="pcard" type="button">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>勘误</span><span class="actor">bgagent</span><span class="spill st-awaiting">待审</span><span class="f-time">今天 09:12</span></div>
+            <div class="f-title">同步通道「三方择级」术语勘误</div>
+          </button>
+          <button class="pcard" type="button">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg>摘要</span><span class="actor">consolidator</span><span class="spill st-awaiting">待审</span><span class="f-time">今天 06:30</span></div>
+            <div class="f-title">沉浸式壳设计文档归档摘要</div>
+          </button>
+          <button class="pcard" type="button">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>词条</span><span class="actor">mcp:mac</span><span class="spill st-awaiting">待审</span><span class="f-time">昨天 22:41</span></div>
+            <div class="f-title">「同步通道」概念词条入库</div>
+          </button>
+          <button class="pcard" type="button">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg>摘要</span><span class="actor">bgagent</span><span class="spill st-pending">待确认</span><span class="f-time">昨天 15:03</span></div>
+            <div class="f-title">检索页文案评审回流摘要</div>
+          </button>
+          <button class="pcard" type="button" style="opacity:.82">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>勘误</span><span class="actor">consolidator</span><span class="spill st-ok">已落地</span><span class="f-time">11-23</span></div>
+            <div class="f-title">回收站分流文档路径勘误</div>
+          </button>
+          <button class="pcard" type="button" style="opacity:.82">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg>摘要</span><span class="actor">bgagent</span><span class="spill st-no">已驳回</span><span class="f-time">11-22</span></div>
+            <div class="f-title">周报代拟提案</div>
+          </button>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡 · <b>a</b> 采纳 · <b>x</b> 驳回 · <b>t</b> 轨迹 · <b>f</b> 筛选 · <b>?</b> 帮助</div>
+      </aside>
+      <div class="main empty">
+        <span class="ring2"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 11 14.8 7.2M8.2 13l6.6 3.8"/></svg></span>
+        <p class="t1">队列里点一条，详情在右侧展开</p>
+        <p class="t2">列表不会收起——它滑成一列迷你卡片，随时换卡</p>
+        <div class="grip" title="管家（右缘握把常驻，点开/⌥ 展开 360px AI 共审面板）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.3"/></svg></div>
+      </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ════════════════════ S2 · 打开态三列（≥1280：迷你卡片列 112 + 详情 + 来源列 380）════════════════════ -->
+<section class="scene" data-scene="2" data-open="1">
+  <p class="pv-cap"><b>S2 · 打开态三列（1440 帧）</b> —— 点卡后队列<span class="hot">「左滑让位不收起」</span>：320px 列滑成 ~112px 迷你卡片列（类型小图标 + 状态色点 + 短标题单行截断 + 时间小字，当前卡高亮，hover 出完整 title），<b>宽度零变化、详情列零 reflow、列表滚动位置原样保留</b>。详情 = 正文从标题直起 + meta 行 + 说明（justification）+ 正文摘录 + 来源 + 轨迹折叠，<b>动作悬浮胶囊</b>贴屏底居中（仅 ✓ 采纳 · ✗ 驳回 · ⌥ 问管家 三钮，状态不重复播报；本景试点）。来源列与详情并置渲染、滚至锚点段高亮。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>让位机制</b>：同一列两态（320 ⇄ 112），切换只走 <code>transform: translateX()</code> + 面板自身宽度一次性切换（沿 console-shell「瞬时宽切换 + 面入场」纪律，禁宽度逐帧过渡）；迷你卡状态色点 = 状态浓缩编码（黄铜=待审 / 灰=待确认 / 淡黄铜=待落地 / 绿=已落地 / 红=已驳回）。</li>
+    <li><span class="m">2</span><b>回到列表</b>：再点当前焦点迷你卡 → 滑回 320（toggle 语义，判断性发挥，见回报）。</li>
+    <li><span class="m">3</span><b>动作悬浮胶囊</b>（全场景定稿样式）：详情面零头部、正文从标题直起；动作区 = 屏底居中悬浮胶囊（仅三钮——状态徽标队列卡上已在，胶囊不重复播报），正文从其下穿过、滚动区预留净空。<span class="hot">先读后判，动作在读流终点</span>；驳回理由浮层从胶囊上方开、采纳 toast 同缘衔接。<b>浮件纪律</b>：胶囊是页内浮件——按「阴影 = 浮层」语法带影，z 层号待 spec 对号入座（候选：与 toast 同缘的页内控制带）；这是全页唯一带影控件，in-flow 零影纪律不破。<b>采纳 = 单键即发</b>（无二次确认弹窗，撤销走 toast，见 S4）。</li>
+    <li><span class="m">4</span><b>来源列</b> ≥1280 为第三列（in-flow 380px，1024–1279 改浮层见 S6）；chip 与列内高亮段联动（chip active 态）。</li>
+    <li><span class="m">5</span><b>轨迹</b>为详情内折叠段（<code>t</code> 键开合），不另开浮层。</li>
+    <li><span class="m">6</span><b>z 层序</b>：迷你卡片列/来源列 = in-flow 列（同 dock 10 层带）；本页不新增常驻层。</li>
+  </ul>
+  <div class="stage w1400">
+    <div class="app">
+      <aside class="pcol">
+        <div class="plist">
+          <button class="minit on st-wait" type="button" title="#142 · 勘误 · bgagent · 同步通道「三方择级」术语勘误 · 待审 · 今天 09:12"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">三方择级术语勘误</span><span class="mtime">今天 09:12</span></button>
+          <button class="minit st-wait" type="button" title="#141 · 摘要 · consolidator · 沉浸式壳设计文档归档摘要 · 待审 · 今天 06:30"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">沉浸式壳归档摘要</span><span class="mtime">今天 06:30</span></button>
+          <button class="minit st-wait" type="button" title="#140 · 词条 · mcp:mac · 「同步通道」概念词条入库 · 待审 · 昨天 22:41"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="mdot"></span></span><span class="mttl">同步通道词条入库</span><span class="mtime">昨天 22:41</span></button>
+          <button class="minit st-pend" type="button" title="#139 · 摘要 · bgagent · 检索页文案评审回流摘要 · 待确认（agent 审提案挂起） · 昨天 15:03"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">检索页文案回流</span><span class="mtime">昨天 15:03</span></button>
+          <button class="minit st-ok" type="button" title="#138 · 勘误 · consolidator · 回收站分流文档路径勘误 · 已落地 · 11-23"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">回收站分流路径勘误</span><span class="mtime">11-23</span></button>
+          <button class="minit st-no" type="button" title="#137 · 摘要 · bgagent · 周报代拟提案 · 已驳回 · 11-22"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">周报代拟提案</span><span class="mtime">11-22</span></button>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡<br><b>a</b> 采 · <b>x</b> 驳<br><b>t</b> 轨迹 · <b>f</b> 筛选<br><b>?</b> 帮助</div>
+      </aside>
+      <div class="dcol">
+        <div class="abar">
+          <span class="acts">
+            <button class="act act-adopt" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>采纳</button>
+            <button class="act act-reject" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回</button>
+            <button class="act" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg>问管家</button>
+          </span>
+        </div>
+        <div class="d-scroll">
+          <div class="dwrap">
+            <h1 class="d-title">同步通道「三方择级」术语勘误</h1>
+            <div class="d-meta">
+              <span class="id">#142</span><span>类型 · 勘误</span><span>发起人 · bgagent</span><span>发起 · 今天 09:12</span>
+            </div>
+            <div class="sec-h">说明</div>
+            <p class="para">《同步通道设计说明》正文里同一件事出现两个名字：概述段写「三方对比分类」，小节标题与两处链接锚写「三方择级」。术语漂移会让跨文档引用（回收站文档、同步通道 spec）各引一头。</p>
+            <p class="para">本勘误把正文统一为 <strong>「三方择级」</strong>：它是择级顺序的承重术语（非一致守卫先于「本地未动」判定），保留一处「三方对比」作首次出现的解释语，锚点不迁、零死链。</p>
+            <div class="sec-h">正文摘录</div>
+            <div class="excerpt">
+              <p>…分类的基准不是「上次扫描」，而是上次双方确认一致的哈希。择级顺序是承重的：<span class="old">三方对比分类</span><span class="new">三方择级</span>必须先于「本地未动」判定评估，颠倒顺序会让冲突从入口复活…</p>
+              <p class="loc">projects/md-repo/specs/同步通道设计说明.md · L37–41</p>
+            </div>
+            <div class="sec-h">来源<span class="hint">hover 预览 · 点开并置 · ⌘click 跳文档</span></div>
+            <div class="src-row">
+              <button class="src-chip active" type="button" title="projects/md-repo/specs/同步通道设计说明.md"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>同步通道设计说明.md<span class="anc">· #三方择级</span></button>
+              <button class="src-chip" type="button" title="projects/md-repo/specs/回收站与恢复.md"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>回收站与恢复.md<span class="anc">· #删除分流</span></button>
+              <button class="src-chip" type="button" title="docs/superpowers/specs/2026-11-16-sync-lane-baseline.md"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>2026-11-16-sync-lane-baseline.md<span class="anc">· #三层择级</span></button>
+            </div>
+            <p class="src-note">三级来源：L1 hover chip → 锚点段预览浮卡（S3）；L2 chip 点开 → 右侧来源列并置渲染、滚至锚点段高亮（本帧）；L3 ⌘click → 跳普通文档页。</p>
+            <div class="sec-h open clickable"><svg class="car" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>变更轨迹<span class="hint">t 键开合 · 4 步</span></div>
+            <div class="trail">
+              <div class="log">
+                <div class="line"><span class="seq">1</span><span class="op">create</span><span class="msg">bgagent 建提案 · awaiting_review</span></div>
+                <div class="line"><span class="seq">2</span><span class="op">check</span><span class="msg">source_refs ×3 存活校验通过</span></div>
+                <div class="line"><span class="seq">3</span><span class="op">remind</span><span class="msg">meta 单行已入 agent 上下文（全文未注入）</span></div>
+                <div class="line"><span class="seq">4</span><span class="op">—</span><span class="msg">等人审</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="srccol">
+        <div class="p-head">
+          <span class="picon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/></svg></span>
+          <span class="ptitle">同步通道设计说明.md</span>
+          <span class="pacts"><button class="ibtn" type="button" title="收起来源列"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button></span>
+        </div>
+        <div class="srcbody">
+          <div class="doc-path">projects/md-repo/specs/</div>
+          <div class="doc-title">同步通道设计说明</div>
+          <p class="spara" style="opacity:.5">…同步的每一次往返都走同一条通道：客户端上报本地清单，服务器按三方对比分类，再分别处理上传、下载与冲突…</p>
+          <p class="spara" style="opacity:.5">…分类的基准不是「上次扫描」，而是上次双方确认一致的哈希…</p>
+          <div class="sanch"># 三方择级</div>
+          <p class="spara hi">…择级顺序是承重的：<mark>三方择级</mark>必须先于「本地未动」判定评估，颠倒顺序会让冲突从入口复活。本页其余小节与两处跨文档引用均用此名…</p>
+          <p class="spara" style="opacity:.5">…冲突副本 saved as {stem}.conflict-{device}…</p>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ S3 · L1 预览浮卡（hover 态定格）════════════════════ -->
+<section class="scene" data-scene="3" data-open="1">
+  <p class="pv-cap"><b>S3 · L1 预览浮卡（hover 态定格）</b> —— 来源列收起时，鼠标停在来源 chip 上约 150ms，chip 上方浮出<span class="hot">锚点段预览浮卡</span>（高亮命中段，黄铜底 + 左缘条）。浮卡零请求：锚段摘要是提案记录随详情预载的字段。移开即收；<b>chip 点开 = L2</b>（开来源列并置，即 S2）。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>z 层序</b>：预览浮卡 = 下拉 50 层带（通知/目录/关联浮层同带）；不出屏：左缘贴 chip，右溢自动翻左。</li>
+    <li><span class="m">2</span><b>hover 延时</b> 150ms 进入 / 0ms 离开浮卡本体（指针移进浮卡不收起——浮卡是 chip 的 hover 延续区）；触屏无 hover，L1 自动跳过，点按直接落 L2。</li>
+    <li><span class="m">3</span><b>外点守卫</b>：浮卡无 toggle 旗标（纯 hover），无需登记豁免链；<b>L2 来源列的 toggle（chip）与收起钮</b>要进外点豁免链——见 S6。</li>
+  </ul>
+  <div class="stage w1400">
+    <div class="app">
+      <aside class="pcol">
+        <div class="plist">
+          <button class="minit on st-wait" type="button" title="#142 · 勘误 · bgagent · 同步通道「三方择级」术语勘误 · 待审 · 今天 09:12"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">三方择级术语勘误</span><span class="mtime">今天 09:12</span></button>
+          <button class="minit st-wait" type="button" title="#141 · 摘要 · consolidator · 沉浸式壳设计文档归档摘要 · 待审 · 今天 06:30"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">沉浸式壳归档摘要</span><span class="mtime">今天 06:30</span></button>
+          <button class="minit st-wait" type="button" title="#140 · 词条 · mcp:mac · 「同步通道」概念词条入库 · 待审 · 昨天 22:41"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="mdot"></span></span><span class="mttl">同步通道词条入库</span><span class="mtime">昨天 22:41</span></button>
+          <button class="minit st-pend" type="button" title="#139 · 摘要 · bgagent · 检索页文案评审回流摘要 · 待确认 · 昨天 15:03"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">检索页文案回流</span><span class="mtime">昨天 15:03</span></button>
+          <button class="minit st-ok" type="button" title="#138 · 勘误 · consolidator · 回收站分流文档路径勘误 · 已落地 · 11-23"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">回收站分流路径勘误</span><span class="mtime">11-23</span></button>
+          <button class="minit st-no" type="button" title="#137 · 摘要 · bgagent · 周报代拟提案 · 已驳回 · 11-22"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">周报代拟提案</span><span class="mtime">11-22</span></button>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡<br><b>a</b> 采 · <b>x</b> 驳<br><b>t</b> 轨迹 · <b>f</b> 筛选<br><b>?</b> 帮助</div>
+      </aside>
+      <div class="dcol">
+        <div class="abar">
+          <span class="acts">
+            <button class="act act-adopt" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>采纳</button>
+            <button class="act act-reject" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回</button>
+            <button class="act" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg>问管家</button>
+          </span>
+        </div>
+        <div class="d-scroll">
+          <div class="dwrap" style="position:relative">
+            <h1 class="d-title">同步通道「三方择级」术语勘误</h1>
+            <div class="d-meta">
+              <span class="id">#142</span><span>类型 · 勘误</span><span>发起人 · bgagent</span><span>发起 · 今天 09:12</span>
+            </div>
+            <div class="sec-h">说明</div>
+            <p class="para">《同步通道设计说明》正文里同一件事出现两个名字：概述段写「三方对比分类」，小节标题与两处链接锚写「三方择级」。本勘误把正文统一为 <strong>「三方择级」</strong>，锚点不迁、零死链。</p>
+            <div class="sec-h">来源<span class="hint">L1：hover 即预览（本帧定格）</span></div>
+            <div class="src-row">
+              <button class="src-chip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>同步通道设计说明.md<span class="anc">· #三方择级</span></button>
+              <button class="src-chip active" type="button" style="border-color:var(--brass);background:color-mix(in srgb, var(--brass) 6%, transparent)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>回收站与恢复.md<span class="anc">· #删除分流</span></button>
+              <button class="src-chip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>2026-11-16-sync-lane-baseline.md<span class="anc">· #三层择级</span></button>
+            </div>
+            <!-- L1 预览浮卡（hover 定格；实装 fixed 定位跟随 chip） -->
+            <div class="pv-card" style="left:196px; bottom:-126px">
+              <div class="hd">回收站与恢复.md · <b># 删除分流</b></div>
+              <div class="segx">…删文档分两条路走：您亲手删的，先进<mark>回收站</mark>，静静留着等一声招呼；机器自己腾挪的，不进回收站，只在改动前留一份底。两条路都在删除那一刻记下<mark>内容指纹</mark>——日后真要找回，才知道落回去的那份和您删掉的是不是同一个…</div>
+              <div class="ft">L1 预览 · 点 chip = 并置渲染（L2）· ⌘click = 跳文档（L3）</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ════════════════════ S4 · 驳回理由浮层 + 采纳 toast 同景 ════════════════════ -->
+<section class="scene" data-scene="4" data-open="1">
+  <p class="pv-cap"><b>S4 · 驳回浮层 + 采纳 toast（同景展示，实装各自独立）</b> —— <span class="hot">采纳 = 单键即发，页面零二次确认</span>：toast 带有限撤销（倒计时条 = 剩余撤销窗口，走完即终态入轨迹）。驳回走理由浮层：textarea 自动聚焦、<span class="hot">理由必填</span>、取消 / 确认驳回；这是本页唯一的中断路径。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>z 层序</b>：背衬 89 / 驳回浮层 90（confirm 同带）/ toast 100（toast.js 现值）——三者在壳层序表上各有对号位，不与本页其它浮层互踩。</li>
+    <li><span class="m">2</span><b>键盘</b>：驳回浮层打开时 <code>Esc</code> 取消、<code>⌘/Ctrl+Enter</code> 确认；<b>IME composing 期间 Esc 不触发取消</b>（<code>isComposing</code> 守卫，中文输入法候选框优先）；<code>a/x/j/k</code> 等单键全让位。</li>
+    <li><span class="m">3</span><b>撤销语义</b>：toast 撤销 = 状态机回拨（adopted → awaiting_review），执行器尚未动手才给撤销钮；倒计时条走完撤销钮淡出，不报错。</li>
+  </ul>
+  <div class="stage w1400">
+    <div class="app">
+      <aside class="pcol">
+        <div class="plist">
+          <button class="minit st-land" type="button" title="#142 · 勘误 · bgagent · 同步通道「三方择级」术语勘误 · 已采纳（待落地） · 今天 09:12"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">三方择级术语勘误</span><span class="mtime">今天 09:12</span></button>
+          <button class="minit on st-wait" type="button" title="#141 · 摘要 · consolidator · 沉浸式壳设计文档归档摘要 · 待审（焦点在此，正要驳回） · 今天 06:30"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">沉浸式壳归档摘要</span><span class="mtime">今天 06:30</span></button>
+          <button class="minit st-wait" type="button" title="#140 · 词条 · mcp:mac · 「同步通道」概念词条入库 · 待审 · 昨天 22:41"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="mdot"></span></span><span class="mttl">同步通道词条入库</span><span class="mtime">昨天 22:41</span></button>
+          <button class="minit st-pend" type="button" title="#139 · 摘要 · bgagent · 检索页文案评审回流摘要 · 待确认 · 昨天 15:03"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">检索页文案回流</span><span class="mtime">昨天 15:03</span></button>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡<br><b>a</b> 采 · <b>x</b> 驳<br><b>t</b> 轨迹 · <b>f</b> 筛选<br><b>?</b> 帮助</div>
+      </aside>
+      <div class="dcol">
+        <div class="abar">
+          <span class="acts">
+            <button class="act act-adopt" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>采纳</button>
+            <button class="act act-reject" type="button" style="border-color:color-mix(in srgb, var(--destructive) 45%, var(--line));color:var(--destructive)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回</button>
+            <button class="act" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg>问管家</button>
+          </span>
+        </div>
+        <div class="d-scroll">
+          <div class="dwrap">
+            <h1 class="d-title">沉浸式壳设计文档归档摘要</h1>
+            <div class="d-meta"><span class="id">#141</span><span>类型 · 摘要</span><span>发起人 · consolidator</span><span>发起 · 今天 06:30</span></div>
+            <div class="sec-h">说明</div>
+            <p class="para">把 11-22 沉浸式壳 spec 的九场景收拢为一页归档摘要，落 <code>review/</code>；原文不动……（详情其余结构与 S2 同，略）</p>
+          </div>
+        </div>
+      </div>
+      <!-- 驳回理由浮层（x 键或 ✗ 钮触发） -->
+      <div class="rsn-bg"></div>
+      <div class="rsn" role="dialog" aria-modal="true" aria-label="驳回理由">
+        <p class="t">驳回这条提案</p>
+        <p class="sub">#141 · 沉浸式壳设计文档归档摘要 · consolidator</p>
+        <textarea aria-label="驳回理由（必填）">归档摘要与 spec 原文重叠太多——先把「场景 4 三栏全开」的取舍写回 spec 再说。</textarea>
+        <p class="req">理由必填 · 会写入提案轨迹并对发起 agent 可见</p>
+        <div class="foot">
+          <span class="ime" style="position:static;margin-right:auto">中文输入中 Esc 只退候选框，不关本层</span>
+          <button class="cancel" type="button">取消</button>
+          <button class="confirm" type="button">确认驳回</button>
+        </div>
+      </div>
+      <!-- 采纳 toast（另一条提案 #142 刚被单键采纳） -->
+      <div class="toast" role="status">
+        <svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>
+        <span class="tt">已采纳「同步通道「三方择级」术语勘误」</span>
+        <span class="undo">撤销（8s）</span>
+        <span class="bar"><i></i></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ S5 · 筛选 popover 展开态 ════════════════════ -->
+<section class="scene" data-scene="5">
+  <p class="pv-cap"><b>S5 · 筛选 popover（1440 帧）</b> —— 队列头筛选钮或 <span class="hot"><code>f</code> 键</span>唤开：类型 / 发起人 / 状态三组 chips，多选即时生效（本地过滤零请求）；激活项回显为队列头摘要 chips（「类型 · 勘误」…）。<b>报告面不归本页</b>——状态组没有「报告」档。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>外点守卫豁免链（AGENTS 2026-11-23 红线）</b>：toggle 入口共四处——筛选钮、<code>f</code> 键、三个摘要 chips——全部要带 <code>data-prop-filter-toggle</code> 并登记进同一个 document click 守卫的豁免链；漏一个 = 「点开又秒关、零报错」。</li>
+    <li><span class="m">2</span><b>z 层序</b>：popover = 下拉 50 层带；锚定队列列内（left/right 内缩 10px），不悬出列外。</li>
+    <li><span class="m">3</span><b>计数口径</b>：页脚「N 条件 · 显示 M/6」只给判断用数字，不解释机制。</li>
+  </ul>
+  <div class="stage w1400">
+    <div class="app">
+      <aside class="qcol">
+        <div class="p-head">
+          <span class="picon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 11 14.8 7.2M8.2 13l6.6 3.8"/></svg></span>
+          <span class="ptitle">提案</span><span class="pcount">2/6</span>
+          <span class="pacts"><button class="ibtn on" type="button" title="筛选（f）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4-2v-4Z"/></svg></button></span>
+        </div>
+        <div class="q-search"><div class="inwrap">
+          <svg class="si" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.2"/><path d="m10 10 3.4 3.4"/></svg>
+          <input type="text" placeholder="搜标题…" aria-label="按标题搜索提案"><span class="kbd">/</span>
+        </div></div>
+        <div class="q-fchips">
+          <button class="fchip on" type="button">勘误<span class="x">×</span></button>
+          <button class="fchip on" type="button">bgagent<span class="x">×</span></button>
+          <button class="fchip" type="button">状态 · 全部</button>
+        </div>
+        <div class="q-list" style="opacity:.45">
+          <button class="pcard" type="button">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>勘误</span><span class="actor">bgagent</span><span class="spill st-awaiting">待审</span><span class="f-time">今天 09:12</span></div>
+            <div class="f-title">同步通道「三方择级」术语勘误</div>
+          </button>
+          <button class="pcard" type="button" style="opacity:.82">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>勘误</span><span class="actor">bgagent</span><span class="spill st-no">已驳回</span><span class="f-time">11-20</span></div>
+            <div class="f-title">检索页顶线槽行距勘误</div>
+          </button>
+        </div>
+        <!-- 筛选 popover -->
+        <div class="fpop" role="dialog" aria-label="筛选提案">
+          <div class="fg">
+            <div class="fg-t">类型</div>
+            <div class="fg-c">
+              <button class="fchip on" type="button">勘误</button><button class="fchip" type="button">摘要</button><button class="fchip" type="button">词条</button>
+            </div>
+          </div>
+          <div class="fg">
+            <div class="fg-t">发起人</div>
+            <div class="fg-c">
+              <button class="fchip on" type="button">bgagent</button><button class="fchip" type="button">consolidator</button><button class="fchip" type="button">mcp:mac</button>
+            </div>
+          </div>
+          <div class="fg">
+            <div class="fg-t">状态</div>
+            <div class="fg-c">
+              <button class="fchip" type="button">待审</button><button class="fchip" type="button">待确认</button><button class="fchip" type="button">待落地</button><button class="fchip" type="button">已落地</button><button class="fchip" type="button">已驳回</button>
+            </div>
+          </div>
+          <div class="foot">
+            <span class="cnt">2 条件 · 显示 2/6</span>
+            <button class="reset" type="button">重置</button>
+            <button class="done" type="button">完成</button>
+          </div>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡 · <b>a</b> 采纳 · <b>x</b> 驳回 · <b>t</b> 轨迹 · <b>f</b> 筛选 · <b>?</b> 帮助</div>
+      </aside>
+      <div class="main empty" style="opacity:.55">
+        <span class="ring2"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 11 14.8 7.2M8.2 13l6.6 3.8"/></svg></span>
+        <p class="t1">筛选只动队列，不动详情</p>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ════════════════════ S6 · 1120 档：来源列浮层 + AI 握把让位 ════════════════════ -->
+<section class="scene" data-scene="6" data-open="1">
+  <p class="pv-cap"><b>S6 · 1024–1279 档（1120 帧）</b> —— 宽度不够真三列：来源列<span class="hot">改浮层压详情右半</span>（左缘拖拽握把调宽、记忆每用户），详情本体<span class="hot">零 reflow</span>（浮层不挤压）。开浮层的同屏，右缘 AI 握把自动收起——<span class="hot">右缘同带互斥</span>（虚线幽灵位 = 握把让出的位置），关浮层即回。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>z 层序</b>：来源浮层 50（下拉带，关联浮层桌面态同语法）&gt; 握把 40——但浮层开时握把直接收起（不靠层序硬压），互斥由旗标 watch 驱动、带 isDesktop 守卫。</li>
+    <li><span class="m">2</span><b>拖拽握把</b>：col-resize，宽度 clamp(360px, 56%)；拖宽时 AI 面板（若开）先让位（详情让位、来源列保底的档位纪律见回报）。</li>
+    <li><span class="m">3</span><b>外点守卫</b>：浮层 toggle 入口 = 来源 chip / 收起钮 / <code>Esc</code>，豁免链登记浮层自身 + 来源区 chips（容器级整豁免不适用——列内有其它按钮）。</li>
+  </ul>
+  <div class="stage w1120">
+    <div class="app">
+      <aside class="pcol">
+        <div class="plist">
+          <button class="minit on st-wait" type="button" title="#142 · 勘误 · bgagent · 同步通道「三方择级」术语勘误 · 待审 · 今天 09:12"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">三方择级术语勘误</span><span class="mtime">今天 09:12</span></button>
+          <button class="minit st-wait" type="button" title="#141 · 摘要 · consolidator · 沉浸式壳设计文档归档摘要 · 待审 · 今天 06:30"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">沉浸式壳归档摘要</span><span class="mtime">今天 06:30</span></button>
+          <button class="minit st-wait" type="button" title="#140 · 词条 · mcp:mac · 「同步通道」概念词条入库 · 待审 · 昨天 22:41"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="mdot"></span></span><span class="mttl">同步通道词条入库</span><span class="mtime">昨天 22:41</span></button>
+          <button class="minit st-pend" type="button" title="#139 · 摘要 · bgagent · 检索页文案评审回流摘要 · 待确认 · 昨天 15:03"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">检索页文案回流</span><span class="mtime">昨天 15:03</span></button>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡<br><b>a</b> 采 · <b>x</b> 驳<br><b>t</b> 轨迹<br><b>f</b> 筛选 · <b>?</b> 帮助</div>
+      </aside>
+      <div class="dcol">
+        <div class="abar">
+          <span class="acts">
+            <button class="act act-adopt" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>采纳</button>
+            <button class="act act-reject" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回</button>
+            <button class="act" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg>问管家</button>
+          </span>
+        </div>
+        <div class="d-scroll">
+          <div class="dwrap">
+            <h1 class="d-title">同步通道「三方择级」术语勘误</h1>
+            <div class="d-meta"><span class="id">#142</span><span>类型 · 勘误</span><span>发起人 · bgagent</span><span>发起 · 今天 09:12</span></div>
+            <div class="sec-h">说明</div>
+            <p class="para">《同步通道设计说明》正文里同一件事出现两个名字：概述段写「三方对比分类」，小节标题与两处链接锚写「三方择级」……</p>
+            <p class="para">本勘误把正文统一为 <strong>「三方择级」</strong>：它是择级顺序的承重术语，锚点不迁、零死链。</p>
+            <div class="sec-h">来源<span class="hint">点开已并置（右半浮层）</span></div>
+            <div class="src-row">
+              <button class="src-chip active" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>同步通道设计说明.md<span class="anc">· #三方择级</span></button>
+              <button class="src-chip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>回收站与恢复.md<span class="anc">· #删除分流</span></button>
+              <button class="src-chip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>2026-11-16-sync-lane-baseline.md<span class="anc">· #三层择级</span></button>
+            </div>
+            <div class="sec-h">正文摘录</div>
+            <div class="excerpt">
+              <p>…择级顺序是承重的：<span class="old">三方对比分类</span><span class="new">三方择级</span>必须先于「本地未动」判定评估…</p>
+              <p class="loc">projects/md-repo/specs/同步通道设计说明.md · L37–41</p>
+            </div>
+          </div>
+        </div>
+        <!-- 来源列 → 浮层（压详情右半，左缘拖拽握把） -->
+        <div class="float">
+          <span class="drag" title="拖拽调宽"></span>
+          <div class="p-head">
+            <span class="picon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6Z"/><path d="M14 3v4h4"/></svg></span>
+            <span class="ptitle">同步通道设计说明.md</span>
+            <span class="pacts"><button class="ibtn" type="button" title="收起来源浮层（Esc）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button></span>
+          </div>
+          <div class="srcbody">
+            <div class="doc-path">projects/md-repo/specs/</div>
+            <div class="doc-title">同步通道设计说明</div>
+            <p class="spara" style="opacity:.5">…分类的基准不是「上次扫描」，而是上次双方确认一致的哈希…</p>
+            <div class="sanch"># 三方择级</div>
+            <p class="spara hi">…择级顺序是承重的：<mark>三方择级</mark>必须先于「本地未动」判定评估，颠倒顺序会让冲突从入口复活…</p>
+          </div>
+        </div>
+        <!-- AI 握把让位（互斥示意）：浮层开 → 握把收起，虚线 = 让出的位置 -->
+        <span class="ghost-grip" style="right:calc(52% + 10px)" title="AI 握把（浮层开屏期间自动收起）">握把<br>让位</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ S7 · AI 面板展开共审态 ════════════════════ -->
+<section class="scene" data-scene="7" data-open="1" data-ai="1">
+  <p class="pv-cap"><b>S7 · AI 共审（1440 帧，「问管家」后）</b> —— 右缘握把常驻、点开/按 ⌥ 展开 360px AI 面板（本帧为 in-flow 右槽画法；实现可走 chat-slot / chatwin 同族，见批注）。<span class="hot">「问管家」= 把提案引用填进输入框，不自动发送</span>——发不发、怎么说，由人定稿。面板顶部虚线框 = <span class="hot">system reminder 注入位：meta 单行，全文不注入</span>。详情零头部（与 S2 同），动作胶囊贴屏底；「待确认」挂起态只在 chat 投影，页面不挂徽标；页面不放第二组确认按钮。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>reminder meta 单行模板</b>（评审核对用）：<code>#142 · 勘误 · bgagent · 同步通道「三方择级」术语勘误 · refs: projects/md-repo/specs/同步通道设计说明.md#三方择级, projects/md-repo/specs/回收站与恢复.md#删除分流, docs/superpowers/specs/2026-11-16-sync-lane-baseline.md#三层择级</code>——单行、定长可预算；justification 与正文摘录一字不进模型上下文。</li>
+    <li><span class="m">2</span><b>「待确认」挂起态只在 chat 里投影</b>：agent 经 chat 走既有提案确认流（确认超时自动拒，300s，config 现值）；本页不挂状态徽标——胶囊不播报状态（用户拍板：页面播报是废话）。本帧三钮的灰置/点亮仅示意「引用已填入」的按钮态。</li>
+    <li><span class="m">3</span><b>档位让位</b>：AI 面板展开时详情让位、来源列（若开）保底——详情弹性收缩、来源列 380 不动（保底），三列挤不下则来源列自动转 S6 浮层再开 AI。本帧 = 迷你卡片列 112 + 详情弹性 + AI 360（1440 下详情仍 ≥550px）。</li>
+    <li><span class="m">4</span><b>z 层序</b>：AI 面板浮窗态 = 45 带（chatwin 同族）、图钉态 = in-flow 槽（本帧画法）；握把 40 让位不叠画。</li>
+  </ul>
+  <div class="stage w1400">
+    <div class="app">
+      <aside class="pcol">
+        <div class="plist">
+          <button class="minit st-wait" type="button" title="#142 · 勘误 · bgagent · 同步通道「三方择级」术语勘误 · 待审 · 今天 09:12"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">三方择级术语勘误</span><span class="mtime">今天 09:12</span></button>
+          <button class="minit on st-pend" type="button" title="#141 · 摘要 · consolidator · 沉浸式壳设计文档归档摘要 · 待确认（agent 审提案挂起中） · 今天 06:30"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg><span class="mdot"></span></span><span class="mttl">沉浸式壳归档摘要</span><span class="mtime">今天 06:30</span></button>
+          <button class="minit st-wait" type="button" title="#140 · 词条 · mcp:mac · 「同步通道」概念词条入库 · 待审 · 昨天 22:41"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="mdot"></span></span><span class="mttl">同步通道词条入库</span><span class="mtime">昨天 22:41</span></button>
+          <button class="minit st-ok" type="button" title="#138 · 勘误 · consolidator · 回收站分流文档路径勘误 · 已落地 · 11-23"><span class="mtop"><svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg><span class="mdot"></span></span><span class="mttl">回收站分流路径勘误</span><span class="mtime">11-23</span></button>
+        </div>
+        <div class="khint"><b>j/k</b> 换卡<br><b>a</b> 采 · <b>x</b> 驳<br><b>t</b> 轨迹<br><b>f</b> 筛选 · <b>?</b> 帮助</div>
+      </aside>
+      <div class="dcol">
+        <div class="abar">
+          <span class="acts">
+            <button class="act" type="button" disabled style="opacity:.45;pointer-events:none"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>采纳</button>
+            <button class="act" type="button" disabled style="opacity:.45;pointer-events:none"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回</button>
+            <button class="act on" type="button" style="background:color-mix(in srgb, var(--brass) 12%, transparent);border-color:color-mix(in srgb, var(--brass) 40%, var(--line));color:var(--brass)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg>已填入输入框</button>
+          </span>
+        </div>
+        <div class="d-scroll">
+          <div class="dwrap">
+            <h1 class="d-title">沉浸式壳设计文档归档摘要</h1>
+            <div class="d-meta"><span class="id">#141</span><span>类型 · 摘要</span><span>发起人 · consolidator</span><span>发起 · 今天 06:30</span></div>
+            <div class="sec-h">说明</div>
+            <p class="para">把 11-22 沉浸式壳 spec 的九场景收拢为一页归档摘要，落 <code>review/</code>；原文不动，摘要只引不改。收拢动机：spec 越写越厚，入口该有一页薄纸。</p>
+            <div class="sec-h">正文摘录</div>
+            <div class="excerpt">
+              <p>…常驻侧栏退役，全局入口收敛为左下悬浮圆钮；子页抽屉悬浮覆盖、不挤压文档；摘要归摘要、详情归详情…</p>
+              <p class="loc">docs/superpowers/specs/2026-11-22-immersive-shell-design.md · 全文</p>
+            </div>
+            <div class="sec-h">来源<span class="hint">1 处</span></div>
+            <div class="src-row">
+              <button class="src-chip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>2026-11-22-immersive-shell-design.md</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="aicol">
+        <div class="ai-head">
+          <span class="ai-brand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg></span>
+          <span class="ai-name">管家共审</span>
+          <span class="ai-acts"><button class="ibtn" type="button" title="收起面板"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button></span>
+        </div>
+        <div class="remind">
+          <div class="rl">系统随本轮注入（对模型可见 · 一行 · 设计批注件）</div>
+          <div class="code">#141 · 摘要 · consolidator · 沉浸式壳设计文档归档摘要 · refs: docs/superpowers/specs/2026-11-22-immersive-shell-design.md</div>
+        </div>
+        <div class="msgs">
+          <div class="msg msg-ai">好的。要审哪条提案？点它右上角的「问管家」，或直接说编号。</div>
+        </div>
+        <div class="ai-foot">
+          <div class="ai-in">请审 #141 这条归档摘要：范围收得对不对，落 review/ 合不合归档纪律<span class="caret" aria-hidden="true"></span></div>
+          <button class="ai-send" type="button" title="发送（由你定稿）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4Z"/></svg></button>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ S8 · ≤860 移动堆栈式（现状保留）════════════════════ -->
+<section class="scene" data-scene="8">
+  <p class="pv-cap"><b>S8 · ≤860 移动态（860 帧 · 双机位示意 · 现状保留）</b> —— 移动不重做：保持现有 console-shell 堆栈式（队列面 → 详情面，面切换 <code>cFaceIn</code> 8px 位移 + 淡入，返回钮在头）。本页升格只动桌面旗标（<code>isDesktop</code> 门），<span class="hot">移动一行代码不借机改</span>；<code>#prop</code> 深链在移动同达此堆栈。键位提示、迷你卡让位、来源三列均不触达移动。</p>
+  <ul class="notes">
+    <li><span class="m">1</span><b>现状保留清单</b>：键盘视口红线（壳高走 <code>height:100%</code> 链、聚焦 <code>preventScroll</code>）、外点守卫、861 以下抽屉语义——全部沿现状，本稿不改。</li>
+    <li><span class="m">2</span><b>新字段的移动落法</b>：发起人/类型图标随 <code>.f-card</code> 两行卡自然带下来；筛选与搜索在移动头行给钮（本帧示意）。</li>
+  </ul>
+  <div class="stage w1800" style="max-width:860px">
+    <div class="phones">
+      <div class="phone">
+        <div class="mstatus">390 × 844 · 移动壳现状</div>
+        <div class="p-head">
+          <button class="back-btn" type="button" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <span class="ptitle">提案</span><span class="pcount">6</span>
+          <span class="pacts">
+            <button class="ibtn" type="button" title="搜标题"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4.2" style="stroke-width:2"/><path d="m10 10 3.4 3.4" style="stroke-width:2"/></svg></button>
+            <button class="ibtn" type="button" title="筛选"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4-2v-4Z"/></svg></button>
+          </span>
+        </div>
+        <div class="c-scroll">
+          <button class="pcard" type="button" style="margin-bottom:8px">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>勘误</span><span class="spill st-awaiting">待审</span><span class="f-time">09:12</span></div>
+            <div class="f-title">同步通道「三方择级」术语勘误</div>
+            <div class="f-meta" style="margin-top:4px"><span class="actor">bgagent</span></div>
+          </button>
+          <button class="pcard" type="button" style="margin-bottom:8px">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg>摘要</span><span class="spill st-awaiting">待审</span><span class="f-time">06:30</span></div>
+            <div class="f-title">沉浸式壳设计文档归档摘要</div>
+            <div class="f-meta" style="margin-top:4px"><span class="actor">consolidator</span></div>
+          </button>
+          <button class="pcard" type="button" style="margin-bottom:8px">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>词条</span><span class="spill st-awaiting">待审</span><span class="f-time">昨天</span></div>
+            <div class="f-title">「同步通道」概念词条入库</div>
+            <div class="f-meta" style="margin-top:4px"><span class="actor">mcp:mac</span></div>
+          </button>
+          <button class="pcard" type="button" style="opacity:.82">
+            <div class="f-meta"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h11M8 12h11M8 19h11"/><path d="M3.5 5l1 1 2-2M3.5 12l1 1 2-2M3.5 19l1 1 2-2"/></svg>摘要</span><span class="spill st-pending">待确认</span><span class="f-time">昨天</span></div>
+            <div class="f-title">检索页文案评审回流摘要</div>
+            <div class="f-meta" style="margin-top:4px"><span class="actor">bgagent</span></div>
+          </button>
+        </div>
+      </div>
+      <div class="phone">
+        <div class="mstatus">详情面 · 堆栈第二层</div>
+        <div class="p-head">
+          <button class="back-btn" type="button" title="回队列"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <span class="ptitle">提案 #142</span>
+          <span class="pacts"><span class="spill st-awaiting" style="font-size:9.5px;padding:1px 8px">待审</span></span>
+        </div>
+        <div class="d-head">
+          <div class="d-chips"><span class="tchip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>勘误</span><span class="actor" style="font-family:var(--mono);font-size:10px;color:var(--ink-soft)">bgagent · 今天 09:12</span></div>
+          <div class="d-title">同步通道「三方择级」术语勘误</div>
+        </div>
+        <div class="c-scroll">
+          <div class="sec-h" style="margin-top:12px">说明</div>
+          <p class="para" style="font-size:13.5px">正文统一为「三方择级」，锚点不迁、零死链……</p>
+          <div class="sec-h">来源<span class="hint">1</span></div>
+          <div class="src-row"><button class="src-chip" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>同步通道设计说明.md</button></div>
+        </div>
+        <div class="m-actions">
+          <button class="act act-adopt" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2.8 8.4 3.4 3.4 7-7.6"/></svg>采纳</button>
+          <button class="act act-reject" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回</button>
+          <button class="act" type="button"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.2"/></svg>问管家</button>
+        </div>
+      </div>
+      <div class="stack-note"><b>现状保留</b><br>移动态 = 现有 console-shell 堆栈式原样：不引入迷你卡片列、不引入三列、不引入键位。本页升格对移动的可见变化只有一个——入口从设置浮窗挪到大壳，其余不变。<br><br>（示意帧宽 300，非等比 390。）</div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ 评审稿备忘（不进界面）════════════════════ -->
+<details style="max-width:1400px;margin:26px auto 0;font-size:12px;color:var(--ink-soft);line-height:1.8;">
+  <summary style="cursor:pointer;font-weight:600;color:var(--ink);">设计说明 · spec 条款备忘（评审稿备注 · 不进界面正文）</summary>
+  <p class="pv-sub" style="margin:12px 0 0;"><b>提案独立页（三面从设置浮窗升格为一级页面）—— 设计预览稿</b><br>spec 2026-11-25-proposals-page · 仅供浏览器视觉评审，非应用代码 · 桌面 ≥1024px 壳视角（≥1280 按 1440 帧绘制）。<b>提案不是浮窗里的一格，是一页</b>：<code>state.view='proposals'</code>，深链 <code>#prop</code> / <code>#prop/{relpath}</code>。报告面不归本页（归监控页），本页纯提案；≤860 移动态保持 console-shell 堆栈式现状不动（S8 仅示意）。技术栈 Vue3 CDN SPA + Tailwind Play CDN；本稿已引 Play CDN 作实装语法基准，核心视觉全部内联可离线看。</p>
+  <ul style="margin:10px 0 0;padding-left:20px;">
+    <li><b>z 层序对号入座</b>（引用壳层 z 层序表：dock 10 &lt; FAB 20 &lt; 抽屉/监控 30 &lt; 握把/气泡 40 &lt; 聊天浮窗 45 &lt; 下拉 50 &lt; 桥区 54 &lt; 扇弧子钮 55 &lt; 设置浮窗 81/背衬 80/confirm 90）：迷你卡片列与 ≥1280 来源列 = in-flow 列不占层；L1 预览浮卡 / 筛选 popover / 1120 来源浮层 = <b>50</b>；驳回浮层背衬 89 / 本体 <b>90</b>（confirm 带）；采纳 toast <b>100</b>（toast.js 现值）；AI 面板浮窗态 <b>45</b>、图钉态 in-flow；AI 握把 <b>40</b>（浮层开屏时收起让位）。</li>
+    <li><b>零 reflow 纪律</b>：队列 320 ⇄ 迷你卡片列 112 让位、1120 浮层开合、来源列并置，一律 transform 或一次性宽切换 + 面入场，禁 flex-basis/width 逐帧过渡（console-shell 纪律同族）。</li>
+    <li><b>外点守卫豁免链（AGENTS 2026-11-23 红线）</b>：筛选 popover（筛选钮 / f 键 / 摘要 chips 全入口）、来源浮层（chip / 收起钮 / Esc）的 toggle 写入点必须一次改动内全部登记；实现建议统一 <code>data-prop-*-toggle</code> 属性标记。</li>
+    <li><b>IME 守卫</b>：a/x/j/k/f/t/? 单键与 Esc 全部让位 <code>isComposing</code>；驳回 textarea 聚焦走 <code>focus({preventScroll:true})</code>（移动键盘红线）。</li>
+    <li><b>文案红线自查</b>：界面正文零字段名零路径代号——#id、发起人 agent 名、文档名属用户判断需要的信息保留；「三方择级」「同步通道」为内容术语非实现元。</li>
+    <li><b>报告面边界</b>：本页无报告档（归监控页）；监控页「采纳提案」区与本队列的 adopted 在途卡分属两账（列表看当下，监控看台账）。</li>
+    <li><b>技术栈声明</b>：本稿已挂 Tailwind Play CDN（实装 SPA 同款）并将纸墨 tokens 注册进 theme.colors；核心组件仍以内联 <code>&lt;style&gt;</code> 承载（家族惯例，离线可检），实装移植进 style.css 追加块。</li>
+  </ul>
+</details>
+
+<script>
+(function () {
+  var btns = Array.prototype.slice.call(document.querySelectorAll('.segb[data-go]'));
+  var notes = document.querySelector('details');
+  function go(n) {
+    document.querySelectorAll('.scene').forEach(function (s) {
+      s.classList.toggle('show', s.dataset.scene === n);
+    });
+    btns.forEach(function (b) { b.classList.toggle('on', b.dataset.go === n); });
+    window.scrollTo({ top: 0 });
+  }
+  function showNotes() {
+    if (!notes) return;
+    notes.open = true;
+    notes.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.dataset.go === '0') { showNotes(); return; }
+      go(b.dataset.go);
+    });
+  });
+  /* 数字键 1–8 切景（评审件快捷键；输入框内打字不劫持） */
+  document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key >= '1' && e.key <= '8') go(e.key);
+  });
+})();
+</script>
+</body>
+</html>
