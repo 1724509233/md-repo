@@ -43,7 +43,7 @@
 **Interfaces:**
 - Produces: `group(parts: list[str]) -> str`——parts 为已渲染子式（`phrase`/`prefix` 输出）。1 项 ⇒ 原样返回（不包括号，保字节等价）；≥2 项 ⇒ `"(a OR b)"` 显式括号（AND 绑定紧于 OR，spec §5.1/S1）；空 ⇒ ValueError。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 # tests/test_fts_group.py
@@ -61,10 +61,10 @@ def test_group_empty_raises():
         group([])
 ```
 
-- [ ] **Step 2: 跑红** — `pytest tests/test_fts_group.py -v` ⇒ ImportError/group 未定义。
-- [ ] **Step 3: 实现**（docstring 注明 S1 括号纪律与单成员裸渲染的字节等价理由）。
-- [ ] **Step 4: 跑绿** — 同命令 PASS。
-- [ ] **Step 5: Commit** `git add server/vault/db/fts_query.py tests/test_fts_group.py && git commit -m "feat(fts): group() 组内 OR 组合子（≥2 显式括号/单成员裸渲染）"`
+- [x] **Step 2: 跑红** — `pytest tests/test_fts_group.py -v` ⇒ ImportError/group 未定义。
+- [x] **Step 3: 实现**（docstring 注明 S1 括号纪律与单成员裸渲染的字节等价理由）。
+- [x] **Step 4: 跑绿** — 同命令 PASS。
+- [x] **Step 5: Commit** `git add server/vault/db/fts_query.py tests/test_fts_group.py && git commit -m "feat(fts): group() 组内 OR 组合子（≥2 显式括号/单成员裸渲染）"`
 
 ---
 
@@ -87,7 +87,7 @@ def test_group_empty_raises():
   - `segments_sql.get_search_meta(conn, key) -> str | None` / `set_search_meta(conn, key, value) -> None`；表 `search_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)` 进 `init_segments` DDL。
   - `ensure_indexed` 门：空库重建路径成功后 `set_search_meta("tokenizer_version", TOKENIZER_VERSION)`；非空库两查之后比对 meta，不等 ⇒ `rebuild_segments_all` 后（提交后）再写 meta；`sqlite3.OperationalError` ⇒ 重读 meta，已被对端 bump 则返回，否则 raise。
 
-- [ ] **Step 1: 写失败测试（分解/口径/守卫单元）**
+- [x] **Step 1: 写失败测试（分解/口径/守卫单元）**
 
 ```python
 # tests/test_tokenize_decompose.py（单元部分）
@@ -115,10 +115,10 @@ def test_select_t3_guard():
     assert _select_t3(["搜索引擎", "搜索", "索引", "引擎"]) == ["搜索", "索引", "引擎"]  # 非 ASCII 逐字不变
 ```
 
-- [ ] **Step 2: 跑红** — `pytest tests/test_tokenize_decompose.py -v` FAIL。
-- [ ] **Step 3: 实现 segmenter（含常量注释：升级 jieba 必须 bump TOKENIZER_VERSION）与 `_query_tokens`/`_select_t3` 委托/守卫。**
-- [ ] **Step 4: 跑绿** — 单元 PASS；`pytest tests/test_recall_tiers.py tests/test_search_tokens.py -q` 既有钉家族 PASS（fixture 词面 YARA/Recalls/Plain 无分解边界，已核实）。
-- [ ] **Step 5: 写失败测试（meta 表 + 门 + 重建端到端）**
+- [x] **Step 2: 跑红** — `pytest tests/test_tokenize_decompose.py -v` FAIL。
+- [x] **Step 3: 实现 segmenter（含常量注释：升级 jieba 必须 bump TOKENIZER_VERSION）与 `_query_tokens`/`_select_t3` 委托/守卫。**
+- [x] **Step 4: 跑绿** — 单元 PASS；`pytest tests/test_recall_tiers.py tests/test_search_tokens.py -q` 既有钉家族 PASS（fixture 词面 YARA/Recalls/Plain 无分解边界，已核实）。
+- [x] **Step 5: 写失败测试（meta 表 + 门 + 重建端到端）**
 
 ```python
 def test_search_meta_roundtrip(db_conn):
@@ -144,9 +144,9 @@ def test_decompose_end_to_end_matrix_strict(tmp_path, db_conn, vault_dir):
     ...
 ```
 
-- [ ] **Step 6: 实现 indexer 门 + meta 读写 + busy 重读**（时序与降级按 Interfaces 块；重建耗时顺带打印备 Task 8 入档）。
-- [ ] **Step 7: 全量跑绿** — `pytest tests/ -q`（既有家族零修改全绿）。
-- [ ] **Step 8: Commit** `git commit -am "feat(track1): ASCII 词形归一规则双侧生效——decompose+镜像分词点+T3 守卫+tokenizer_version 门（后写序/busy 重读）"`
+- [x] **Step 6: 实现 indexer 门 + meta 读写 + busy 重读**（时序与降级按 Interfaces 块；重建耗时顺带打印备 Task 8 入档）。
+- [x] **Step 7: 全量跑绿** — `pytest tests/ -q`（既有家族零修改全绿）。
+- [x] **Step 8: Commit** `git commit -am "feat(track1): ASCII 词形归一规则双侧生效——decompose+镜像分词点+T3 守卫+tokenizer_version 门（后写序/busy 重读）"`
 
 ---
 
@@ -162,7 +162,7 @@ def test_decompose_end_to_end_matrix_strict(tmp_path, db_conn, vault_dir):
   - `parse_alias_families(text: str, warn=logger.warning) -> list[frozenset[str]]`——纯函数，spec §4.1 六条规则：族行 `- a, b[, c…]`（其余行忽略）；成员经 `tokenize_normalized` 归一后恰 1 token 否则整族忽略 + warn（**warn 文案必须含原始行文本 + 各成员归一产物**，I5）；去重后成员 <2 或 >10 ⇒ 忽略+warn；族数 >200 ⇒ 尾部忽略+warn；永不抛。
   - `load_alias_families(vault_dir: Path | str) -> tuple[frozenset[str], ...]`——读 `vault_dir/index/aliases.md`（utf-8、BOM 容忍、CRLF 归一）；文件缺失/任何 IO/解码错 ⇒ `()` + warn（含路径），永不抛。**只认这一个固定路径**（conflict 副本天然不读，Review Focus-4 钉此）。
 
-- [ ] **Step 1: 写失败测试**（每条规则一个测试）
+- [x] **Step 1: 写失败测试**（每条规则一个测试）
 
 ```python
 def test_parse_basic_and_order():
@@ -193,7 +193,7 @@ def test_load_never_raises(tmp_path):
     assert load_alias_families(tmp_path) == (frozenset({"丢链", "断链"}),)  # 只认固定路径
 ```
 
-- [ ] **Step 2: 跑红** → **Step 3: 实现** → **Step 4: 跑绿 + `pytest tests/ -q`** → **Step 5: Commit** `git commit -am "feat(track2): aliases.md 解析/装载纯函数——fail-open 全契约+warn 含原文与归一产物"`
+- [x] **Step 2: 跑红** → **Step 3: 实现** → **Step 4: 跑绿 + `pytest tests/ -q`** → **Step 5: Commit** `git commit -am "feat(track2): aliases.md 解析/装载纯函数——fail-open 全契约+warn 含原文与归一产物"`
 
 ---
 
@@ -204,7 +204,7 @@ def test_load_never_raises(tmp_path):
 
 **Interfaces:** Consumes: `conftest` 的 `vault_dir`/`db_conn`、`index_segments`、`file_ops.apply_change`、`rebuild_segments_all`。
 
-- [ ] **Step 1: 写测试**（若全绿则说明既有面成立——**绿即为交付**；红即停，spec §4.5 前提被破坏，回报而非改测试）
+- [x] **Step 1: 写测试**（若全绿则说明既有面成立——**绿即为交付**；红即停，spec §4.5 前提被破坏，回报而非改测试）
 
 ```python
 def test_aliases_md_never_segmented_incremental(vault_dir, db_conn):
@@ -221,8 +221,8 @@ def test_aliases_md_never_segmented_full_rebuild(vault_dir, db_conn):
     assert db_conn.execute("SELECT count(*) FROM segments WHERE path LIKE 'index/%'").fetchone()[0] == 0
 ```
 
-- [ ] **Step 2: 跑并确认绿；若 `apply_change` 的 action 名与现网词汇（如 `"add"`）不符，按 `file_ops.py` 实际常量对齐后复跑。**
-- [ ] **Step 3: Commit** `git commit -am "test(aliases): index/ 索引面排除回归钉（EXCLUDED_INDEX_DIRS 既有面行为证明）"`
+- [x] **Step 2: 跑并确认绿；若 `apply_change` 的 action 名与现网词汇（如 `"add"`）不符，按 `file_ops.py` 实际常量对齐后复跑。**
+- [x] **Step 3: Commit** `git commit -am "test(aliases): index/ 索引面排除回归钉（EXCLUDED_INDEX_DIRS 既有面行为证明）"`
 
 ---
 
@@ -239,7 +239,7 @@ def test_aliases_md_never_segmented_full_rebuild(vault_dir, db_conn):
   - `query_token_groups(query: str, tier: str, families: tuple = ()) -> list[list[str]]`——档位选词（现 `query_tokens` 的选词序列）后过 `expand_groups`（`preselection` = 档位选择前 `_query_tokens` 全列）。
   - `query_tokens(query, tier, *, fuzzy_keep_single_cjk=True, families=()) -> list[str]`——口径 spec §5.1a：各组 head 原序（含重复）+ 新增成员按组序去重追加。`families=()` ⇒ 逐字节等于现状（各组单成员、无追加）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 FAMS = (frozenset({"丢链", "断链"}), frozenset({"swift", "swiftui"}))
@@ -264,7 +264,7 @@ def test_query_tokens_originals_then_deduped_members():
     assert out2 == ["甲", "甲"]  # 原样含重复（§5.1a）
 ```
 
-- [ ] **Step 2: 跑红** → **Step 3: 实现** → **Step 4: 跑绿（含 `pytest tests/test_search_tokens.py -q` 零修改绿）** → **Step 5: Commit** `git commit -am "feat(expand): 展开选择层——expand_groups 全形保留(I3)+query_tokens families 扩展(§5.1a 口径)"`
+- [x] **Step 2: 跑红** → **Step 3: 实现** → **Step 4: 跑绿（含 `pytest tests/test_search_tokens.py -q` 零修改绿）** → **Step 5: Commit** `git commit -am "feat(expand): 展开选择层——expand_groups 全形保留(I3)+query_tokens families 扩展(§5.1a 口径)"`
 
 ---
 
@@ -280,7 +280,7 @@ def test_query_tokens_originals_then_deduped_members():
 
 四档构建（spec §5.2）：strict `and_expr([group([phrase(m) for m in g]) for g in groups])`；near——groups 笛卡尔积组合各 `near_expr([phrase(m)…])` 再 `or_expr`，组合数 = Σ 展开后积 >32 ⇒ **全组降回仅 head**（等价现状表达式）；单组（或全组合退化为单 phrase 项）⇒ 走既有单 token 降级路 + `group()`；relaxed——逐组 `or_expr` MATCH（`exclude_code` 照旧），`seg_tokens`/`best_seg` 键从 token 换 **组下标**，`total = len(groups)`；fuzzy——`or_expr([_fuzzy_part(m) for g in groups for m in g])`。
 
-- [ ] **Step 1: 写失败测试（表达式形态 + 覆盖 + 降级 + e2e + 路由）**
+- [x] **Step 1: 写失败测试（表达式形态 + 覆盖 + 降级 + e2e + 路由）**
 
 ```python
 def test_near_cap_degrade(...):   # 两族各 6 成员 × 组合 >32 ⇒ 表达式 == 现状 heads 表达式
@@ -294,7 +294,7 @@ def test_empty_families_all_tiers_identical(vault_dir, db_conn):
 
 （路由测试按 `tests/test_api.py` 现成 app/client fixture 形态：GET `/api/ai/search` 响应 `tokens` 首元素 = head、成员去重追加、异常降级 `[]` 路径不变。）
 
-- [ ] **Step 2: 跑红** → **Step 3: 实现四档 + 接线** → **Step 4: 全量跑绿（既有四钉家族零修改）** → **Step 5: 浏览器人工核对高亮边界（Review Focus-5），结论写入 commit 注** → **Step 6: Commit** `git commit -am "feat(expand): 四档表达式接入 families+rag_search/路由接线（near cap 32/coverage 按组/丢链 e2e）"`
+- [x] **Step 2: 跑红** → **Step 3: 实现四档 + 接线** → **Step 4: 全量跑绿（既有四钉家族零修改）** → **Step 5: 浏览器人工核对高亮边界（Review Focus-5），结论写入 commit 注** → **Step 6: Commit** `git commit -am "feat(expand): 四档表达式接入 families+rag_search/路由接线（near cap 32/coverage 按组/丢链 e2e）"`
 
 ---
 
@@ -307,8 +307,8 @@ def test_empty_families_all_tiers_identical(vault_dir, db_conn):
 **Interfaces:**
 - Produces（脚本内可测纯函数）：`normalized_shape(s) -> str`（lower + 去 `[-_ ]`）；`collect_vocab(vault_dir) -> list[tuple[str, str]]`（TAGS.md 词表行 + index/entities.md `## ` 标题 + 全库 frontmatter `title:`/首 `# ` 行 → (term, source)）；`zero_hit_queries(index_db_path) -> list[str]`（`mode=ro` 打开 `recall_queries`：`hits=0 AND traffic != 'synthetic'`）；`dead_lines(aliases_text) -> list[tuple[int, str]]`（复用 Task 3 `parse_alias_families` 的忽略判定报告死行：行号 + 原文）；`main()` 输出分组候选清单（(a) 受控面同形碰撞对；(b) 零命中词 × 受控面归一化包含/相等近碰撞）+ 死行节。全程只读（sqlite `mode=ro` URI、不写 vault）。
 
-- [ ] **Step 1: 写失败测试**（tmp vault：TAGS.md/entities.md/带零命中行的 index.db 手写 fixture + aliases.md 死行；断言候选对与死行报告）
-- [ ] **Step 2: 跑红** → **Step 3: 实现脚本** → **Step 4: 跑绿** → **Step 5: 对真实 vault 试跑一次（只读，人眼过一遍输出，候选质量备注进 commit）** → **Step 6: Commit** `git commit -am "feat(lint): alias_candidates 只读盘点——同形碰撞/零命中近碰撞/词表死行自检"`
+- [x] **Step 1: 写失败测试**（tmp vault：TAGS.md/entities.md/带零命中行的 index.db 手写 fixture + aliases.md 死行；断言候选对与死行报告）
+- [x] **Step 2: 跑红** → **Step 3: 实现脚本** → **Step 4: 跑绿** → **Step 5: 对真实 vault 试跑一次（只读，人眼过一遍输出，候选质量备注进 commit）** → **Step 6: Commit** `git commit -am "feat(lint): alias_candidates 只读盘点——同形碰撞/零命中近碰撞/词表死行自检"`
 
 ---
 
@@ -317,12 +317,12 @@ def test_empty_families_all_tiers_identical(vault_dir, db_conn):
 **Files:**
 - Modify: `docs/superpowers/plans/2026-11-25-query-alias-alignment.md`（本文件——勾验收框、贴实测数据）
 
-- [ ] **Step 1:** 停全部服务 → 起新版主服务器，记录启动日志中门重建耗时（TOKENIZER_VERSION 首 bump 触发），把 `rebuild_segments_all @真库 = X ms` 记入本文件；确认启动后 `index/%` 零 segments 行、meta == TOKENIZER_VERSION。
-- [ ] **Step 2:** 发布时序演练（Review Focus-1）：按 §3.3 顺序重启全部进程，把 runbook 步骤补进 `server/templates/README.md` 或 README 索引维护节。
-- [ ] **Step 3:** spec §8 验收清单逐条真库执行（strict：`swift`/`swift-ui`/`mac 128G`/`mac studio` 命中期望；`丢链`/`zhishi` 先在真库 `index/aliases.md` 各登记一行，重查热更秒级生效并零自命中），结果贴本文件。
-- [ ] **Step 4:** Windows 真机（如有）跑 `python scripts/alias_candidates.py` 死行自检（Review Focus-3）。
-- [ ] **Step 5:** 提交验收记录：`git commit -am "docs(plans): R1 真库验收记录（重建耗时/验收矩阵/发布时序 runbook）"`
-- [ ] **Step 6:** 下一哨兵周期核对 repeat-failure 清单 `swift`/`丢链` 消失（异步判据，不阻塞合并）。
+- [x] **Step 1:** 停全部服务 → 起新版主服务器，记录启动日志中门重建耗时（TOKENIZER_VERSION 首 bump 触发），把 `rebuild_segments_all @真库 = X ms` 记入本文件；确认启动后 `index/%` 零 segments 行、meta == TOKENIZER_VERSION。
+- [x] **Step 2:** 发布时序演练（Review Focus-1）：按 §3.3 顺序重启全部进程，把 runbook 步骤补进 `server/templates/README.md` 或 README 索引维护节。
+- [x] **Step 3:** spec §8 验收清单逐条真库执行（strict：`swift`/`swift-ui`/`mac 128G`/`mac studio` 命中期望；`丢链`/`zhishi` 先在真库 `index/aliases.md` 各登记一行，重查热更秒级生效并零自命中），结果贴本文件。
+- [ ] **Step 4:** Windows 真机（如有）跑 `python scripts/alias_candidates.py` 死行自检（Review Focus-3）。—— 本机为 macOS，Windows 真机轮待用户侧执行（脚本平台无关，CRLF/BOM 面已有单测钉）。
+- [x] **Step 5:** 提交验收记录：`git commit -am "docs(plans): R1 真库验收记录（重建耗时/验收矩阵/发布时序 runbook）"`
+- [ ] **Step 6:** 下一哨兵周期核对 repeat-failure 清单 `swift`/`丢链` 消失（异步判据，不阻塞合并）。—— 待下一哨兵 run（bgagent 无 `write_doc` 旧疾见交接件 §122，报告若仍走 `待办/` 承载则人工核该节）。
 
 ---
 
@@ -330,3 +330,28 @@ def test_empty_families_all_tiers_identical(vault_dir, db_conn):
 
 - spec 覆盖：§3/§3.2→T2；§4/§4.1/§4.5→T3+T4；§5.1/§5.1a/§5.3/§5.5→T5+T6；§5.2→T6；§6 lint→T7；§3.3/§8 真库面→T8；§10/§11 无实现物。
 - 类型一致性核对点：`frozenset[str]` 族形贯穿 T3→T5→T6；`group()` 单成员裸渲染是 T2 表达式字节等价与 T6 四档共用的同一函数。
+
+---
+
+## 验收记录（2026-11-25 执行期回填）
+
+**真库门重建**：`ensure_indexed` @真库（10672 segments / rglob 全扫，无 meta 行首触发）= **4731 ms**（进程含 jieba 前缀字典加载 ~0.25s）。重建后 meta == `2`，含 `swiftui`+部件 `swift` 的段 69 行；`index/%` 零 segments 行复核通过。
+
+**验收矩阵**（HTTP `/api/ai/search`，真库 + `index/aliases.md` 登记 `丢链,断链,死链,孤链` 与 `知识,zhishi` 两行后）：
+
+| 查询 | 档 | 结果 |
+|---|---|---|
+| `swift` | strict | 命中（m1-plan/评审 等，`swift` 部件入索引） |
+| `swift-ui` / `SwiftUI` | strict | `swift-ui动效指导.md`/`swift-ui样式指导.md` 命中（此前零） |
+| `丢链` | strict/near | 8 篇，含**仅含「死链/断链」字样**的《修正记录-2026-11》《迁移映射表》（族展开生效） |
+| `zhishi` | strict/relaxed | 命中《第一性原理》《L1-在线化》等（此前零） |
+| `mac 128G` / `mac studio` / `macStudio128G` | strict | **库内无含 macStudio/128G 词形的文档**（FTS `macstudio` 零行、grep 全库无「Mac Studio」）——内容缺失非词形缺口；机制在合成库矩阵钉（`test_tokenize_decompose::test_matrix_strict_hits`）覆盖 |
+
+**高亮目检（Review Focus-5）**：搜索抽屉搜「丢链」，首命中底色 + 同句 `断链/死链/孤链` 加粗分层渲染正确（截图 `.openchamber/screenshots/alias-marks-2026-11-25T06-35-29-957.jpg`）；前端 alternation 不分大小写、长词优先（既有钉），无词边界事故。
+
+**发布时序（Review Focus-1）**：按 §3.3 演练——停旧主服务器 → 门重建 → 起新版，全程单一写者。runbook 已入 README「索引」节（代际升级先停长驻写面再起新版）。**遗留**：长驻 MCP stdio 进程仍跑旧代码（宿主管理，重载后查询侧展开才生效；索引侧部件对新旧代码同时可见，无断裂）。
+
+**验收期实现修正**：存量真库无 `search_meta` 表（该表 DDL 挂在 `init_segments` 而 `open_index_db` 不跑 init）→ `ensure_indexed` 门读前先跑幂等 `init_segments`（`search_meta` 先于门读存在）；测试 fixture 走 `init_db` 全程未见此洞，真库首碰即显形——门自身对存量库健壮。
+
+**lint 试跑（Task 7）**：真库 578 受控词 × 361 零命中，`swift` 类近碰撞如期显形；fragment 噪声（`-rep`/`swi`）属候选清单性质，人审收敛。零命中台账含本次验收自产 mac 三行（web human 流量，下轮哨兵若引用需知悉）。
+

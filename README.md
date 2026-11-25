@@ -127,7 +127,9 @@ python -m server.main config.yaml
 # → http://localhost:9888
 ```
 
-首次启动自动扫描 vault 中的 `.md` 文件建立索引（`ensure_indexed` 两级自检：首跑全量重建 segments+图谱 / FTS 失步时仅从内容表修复）。
+首次启动自动扫描 vault 中的 `.md` 文件建立索引（`ensure_indexed` 三级自检：首跑全量重建 segments+图谱 / FTS 失步时仅从内容表修复 / `search_meta.tokenizer_version` 与代码常量不符即全库重分词，10672 段实测 ~4.7s）。
+
+**分词器代际升级时序铁律**（spec 2026-11-25 §3.3）：改动 token 产出规则的版本（含 jieba 升级，须同步 bump `TOKENIZER_VERSION`）发布时，**先停旧版长驻写面（主服务器、长驻 MCP）→ 再起新版**（新版启动即门重建）；若新版先重建、旧代码进程仍活着，其后续增量写入按旧口径落库 ⇒ 混合代际索引静默劣化（无表象）。实测注：MCP stdio 进程重启由宿主管理，主服务器门重建后其查询侧展开需进程重载才生效（索引侧部件对新旧查询代码同时可见）。
 
 ### 4. 启动客户端（可选）
 

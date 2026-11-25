@@ -147,6 +147,7 @@ def ensure_indexed(conn: sqlite3.Connection, vault_dir: Path) -> None:
     """
     from ..fs.segmenter import TOKENIZER_VERSION
 
+    init_segments(conn)  # 幂等 DDL：存量旧库补建 search_meta（表先于门读存在）
     n_segments = count_segments(conn)
     if n_segments == 0:
         rebuild_segments_all(conn, vault_dir)
