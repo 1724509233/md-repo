@@ -20,7 +20,7 @@
   ],
   "R6_identity_assignment": [],
   "R3_private_cross_dir": [
-    "server/agent/__init__.py:21:_check_md_path,_check_optional_path,_tool",
+    "server/agent/__init__.py:22:_check_md_path,_check_optional_path,_tool",
     "server/mcp_server.py:21:_extract_paths",
     "server/routes/egress.py:35:_is_loopback_host",
     "server/services/recovery.py:40:_STOPWORDS",
