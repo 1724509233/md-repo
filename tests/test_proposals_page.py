@@ -163,3 +163,102 @@ def test_naming_sweep_no_memory_word():
         if name == "MonitorPage.js":
             continue
         assert "记忆" not in src, f"{name} 仍有「记忆」字样"
+
+
+# ── Task 5：详情面 + 动作胶囊 + 裁决闭环 ─────────────────────────────────────
+
+def test_capsule_exists_and_is_only_shadowed_control():
+    """胶囊 = 全页唯一带影控件（spec §10：零影纪律）；z 层 44。"""
+    page = _comp("ProposalsPage.js")
+    assert "pp-capsule" in page
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    m = re.search(r"/\* ═+ 提案独立页[\s\S]*?(?=/\* ═|\Z)", css)
+    assert m, "缺提案页 .pp- 分节"
+    section = m.group(0)
+    assert section.count("box-shadow") == 1, "提案页分节 box-shadow 必须恰好 1（胶囊）"
+    cap = re.search(r"\.pp-capsule\s*\{[^}]*\}", section)
+    assert cap and "box-shadow" in cap.group(0), "唯一 box-shadow 必须挂在 .pp-capsule"
+    assert re.search(r"\.pp-capsule\s*\{[^}]*z-index:\s*44", section)
+
+
+def test_no_undo_surface():
+    """无撤销（spec §4：即发即终）——页面与样式零「撤销」；采纳成功路径只有 toast。"""
+    page = _comp("ProposalsPage.js")
+    assert "撤销" not in page
+    assert "undo" not in page.lower()
+    assert "adoptProposal" in page
+    assert "showToast" in page
+
+
+def test_reject_textarea_has_no_enter_semantics():
+    """IME 红线：textarea 零 Enter 提交通路；文件内 Enter 键 handler 计数为 0。"""
+    page = _comp("ProposalsPage.js")
+    assert "@keydown.enter" not in page and "@keyup.enter" not in page
+    assert "Enter" not in page, "提案页禁止出现任何 Enter 键语义"
+    app = _app()
+    esc_seg = app[app.index("if (e.key !== 'Escape') return"):app.index("if (e.key !== 'Escape') return") + 600]
+    assert "isComposing" in esc_seg, "全局 Esc 链缺 IME isComposing 守卫"
+
+
+def test_keyboard_set_is_closed():
+    """键盘集封闭（spec §10）：ProposalsPage 的 e.key 字面量只允许 j/k（+ Esc 若出现）。
+    修饰键走 e.metaKey/ctrlKey/altKey 判定（非 e.key 字面量），白名单即此三条属性。"""
+    page = _comp("ProposalsPage.js")
+    keys = set(re.findall(r"e\.key\s*===\s*'([^']+)'", page))
+    assert keys <= {"j", "k", "Escape"}, f"键盘集越界: {keys}"
+
+
+def test_ztable_lists_capsule_band():
+    """壳层 z 序表补行：胶囊带 44（握把 40 之上、聊天浮窗 45 之下）。"""
+    agents = (TPL.parent.parent / "AGENTS.md").read_text(encoding="utf-8")
+    row = [ln for ln in agents.splitlines() if "壳层 z 层序表" in ln]
+    assert row and "44" in row[0], "AGENTS.md z 层序表缺 44 行"
+
+
+def test_detail_and_overlay_flags():
+    """浮层旗标命名钉死（Task 6/7 按此消费）+ Esc 链补层（ppReject 最高、ppFilter 在页面层之上）。"""
+    app = _app()
+    for flag in ("ppFilter", "ppReject", "ppTrail", "ppSrcOverlay", "ppAskId"):
+        assert f"state.{flag}" in app or flag in app, f"state.{flag} 未就位"
+    shell = (JS / "utils" / "shellState.js").read_text(encoding="utf-8")
+    assert "'ppReject'" in shell and "'ppFilter'" in shell
+    body = shell[shell.index("export function escTarget"):]
+    assert body.index("ppReject") < body.index("ppFilter"), "驳回层必须先于筛选层出栈"
+
+
+def test_mini_queue_collapse_contract():
+    """让位契约：详情开 → 队列 112 迷你卡（一次性宽度 + 卡切），禁宽度逐帧过渡。"""
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    m = re.search(r"/\* ═+ 提案独立页[\s\S]*?(?=/\* ═|\Z)", css)
+    section = m.group(0)
+    q = re.search(r"\.pp-queue\s*\{[^}]*\}", section).group(0)
+    assert "320px" in q
+    mini = re.search(r"\.pp-queue\.mini\s*\{[^}]*\}", section)
+    assert mini and "112px" in mini.group(0)
+    assert "transition: width" not in section and "transition: max-width" not in section
+
+
+def test_outside_click_guard_registered():
+    """外点守卫红线：pp 浮层 toggle 入口 data-pp-toggle 标记 + 外点监听豁免链同次登记。"""
+    page = _comp("ProposalsPage.js")
+    assert "data-pp-toggle" in page
+    app = _app()
+    guard = re.search(r"state\.ppFilter &&[\s\S]{0,400}?data-pp-toggle", app)
+    assert guard, "app.js 缺 ppFilter 外点豁免链（.pp-fpop + data-pp-toggle）"
+
+
+def test_template_calls_are_returned():
+    """模板里调用的每个 setup 函数/数据名必须出现在 setup return 表——漏一个 = 整页
+    白屏且静态全绿（TrailTime 事故指纹，2026-11-25 T5 目检抓获）。"""
+    src = _comp("ProposalsPage.js")
+    tpl = src[src.index("template: `"):src.rindex("`")]
+    setup = src[:src.index("template: `")]
+    ret = setup[setup.rindex("return {"):]
+    banned = {"if", "for", "while", "return", "function", "length", "includes", "indexOf",
+              "splice", "push", "slice", "reverse", "trim", "toLowerCase", "String", "Number",
+              "Object", "JSON", "Math", "min", "max", "Set", "find", "findIndex", "escape",
+              "focus", "scrollIntoView", "querySelector", "addEventListener", "removeEventListener",
+              "then", "catch", "finally", "keys"}
+    used = set(re.findall(r"(?<![\w.$])([a-z$][\w$]*)\s*\(", tpl)) - banned
+    missing = {name for name in used if name not in ret and name not in ("v_if",)}
+    assert not missing, f"模板调用了未 return 的符号: {missing}"

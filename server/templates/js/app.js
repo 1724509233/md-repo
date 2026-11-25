@@ -71,7 +71,11 @@ const state = reactive({
                           //  移动三补挡住一切置位路径；proposals 双端皆页态，spec 2026-11-25 §2）；显示优先级 monitoring > search > doc > home 由模板门实现
   ppRel: null,            // 提案页选中记录（spec 2026-11-25：#prop/{enc(relpath)} 深链单源，app 单点写）
   ppFilter: false,        // 提案页筛选浮层旗标（Task 5）
+  ppHelp: false,          // 提案页键位帮助浮层旗标（Task 5）
   ppReject: null,         // 提案页驳回浮层旗标（选中提案的 relpath；Task 5）
+  ppTrail: false,         // 提案详情「变更轨迹」折叠展开旗标（Task 5）
+  ppSrcOverlay: false,    // 来源列浮层旗标（1024–1279 档，Task 6 写入）
+  ppAskId: null,          // 问管家共审上下文提案 id（Task 7 写入 chat 投递）
   chatPinned: false,      // 沉浸式壳 W5（T7，spec §4A）：聊天面板图钉态——false=右缘 .chatwin 浮窗 /
                           // true=.chat-slot in-flow 右槽（并入 mdvault.shellSlots.right='ai' 持久化）
   peekReplies: [],        // 气泡栈「管家回话」源（浮窗不可见时完成的 assistant 行；cap5 同 run 戳去重）
@@ -221,10 +225,13 @@ function openProposals(relpath) {
   if (state.view !== 'proposals' && state.monitoring) exitMonitorPage()
   state.view = 'proposals'
   state.ppRel = relpath || null
+  state.ppFilter = false; state.ppHelp = false; state.ppReject = null; state.ppTrail = false
   history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
 }
 function onProposalsPick(relpath) {
   state.ppRel = relpath || null
+  // 换卡只清选中态浮层（驳回/轨迹）；筛选/帮助是队列级视图态，跨卡保留（spec S5「筛选只动队列」）
+  state.ppReject = null; state.ppTrail = false
   history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
 }
 function openTrashFace() {
@@ -1121,25 +1128,34 @@ export function createApp() {
         // 组件自有浮层（FileTree/TrashPanel 菜单、SearchPanel popover）由各自 handler 关。
         document.addEventListener('keydown', (e) => {
           if (e.key !== 'Escape') return
+          // IME 红线（spec 2026-11-25 Task 5）：composing 态 Esc 归输入法（上屏/丢候选），
+          // 不得截走分层关闭——驳回 textarea 常聚焦，本守卫是其唯一 Esc 出口的正确性前提。
+          if (e.isComposing) return
           // 沉浸式壳 W1（T3）：桌面专属 fan/drawer 两层插在既有链前（Review Focus 5「只关最上层」），
-          // 优先级归 shellState.escTarget 裁决（settings > fan > drawer > dropdown）；
+          // 优先级归 shellState.escTarget 裁决（ppReject > settings > fan > drawer > search > ppFilter > dropdown）；
           // drawer 折叠 = 子页抽屉 + 桌面监控折算（关监控必须走 exitMonitorPage——保
           // homeRefreshSeq++ 首页重取语义，Home spec §6.3）；移动监控不折叠（恒 null），
           // Esc 出口保持下方原链位——移动 ≤1023px 行为逐条不变红线。
           const tgt = escTarget({
+            ppReject: !!state.ppReject,
             settingsOpen: state.settingsOpen,
             fanOpen: !!(fabRef.value && fabRef.value.isOpen()),
             drawer: isDesktop.value ? (state.drawer || state.monitoring) : null,
             view: isDesktop.value ? state.view : null,   // 三补②同律：移动永不可置 search——喂 null 双保险
+            ppFilter: state.ppFilter,
+            ppHelp: state.ppHelp,
             dropdownOpen: state.notifOpen || state.moreMenuOpen || state.tocOpen,
           })
-          if (state.settingsOpen) requestCloseSettings()  // 设置浮层居链首（最高层，spec §6）：只发请求，dirty 守卫在组件内
+          if (tgt === 'ppReject') state.ppReject = null    // 驳回理由层（z89/90，设置 81 之上）居链首
+          else if (state.settingsOpen) requestCloseSettings()  // 设置浮层次链首（spec §6）：只发请求，dirty 守卫在组件内
           else if (tgt === 'fan') { if (fabRef.value) fabRef.value.closeIfOpen() }  // 扇弧兜底（focus 在扇弧外时；扇弧内 FabMenu 自带 stopPropagation 已吃掉）
           else if (tgt === 'drawer') {
             if (state.monitoring) exitMonitorPage()   // 桌面宽抽屉：退场动画 + homeRefreshSeq（下方移动监控支不可达桌面）
             else state.drawer = null                  // 桌面子页抽屉（移动旗标不入折叠，下方各层原样）
           }
           else if (tgt === 'search') exitSearch()     // 检索页折叠位=drawer/监控之后、移动 sheet 族之前（spec §8 浮层压页面）
+          else if (tgt === 'ppFilter') state.ppFilter = false   // 提案筛选/帮助（z50 下拉带）：页面层之后、通知下拉族之前
+          else if (tgt === 'ppHelp') state.ppHelp = false
           else if (state.notifOpen) closeNotifDropdown()
           else if (state.moreMenuOpen) state.moreMenuOpen = false
           else if (state.relSheetOpen) state.relSheetOpen = false
@@ -1235,6 +1251,18 @@ export function createApp() {
           if (!t || !t.closest) return
           if (t.closest('.rel-side') || t.closest('.dock')) return
           state.relOpen = false
+        })
+
+        // 提案页筛选/帮助浮层点外关闭（浮层 toggle 外点纪律，spec 2026-11-25 Task 5）：
+        // 豁免链三件——两个浮层自身；两个 toggle 入口（队列头钮，入口粒度 data-pp-toggle
+        // 标记——开态同点冒泡再关即「点开又秒关」红线指纹，禁整盒豁免）。
+        document.addEventListener('click', (e) => {
+          if (!state.ppFilter && !state.ppHelp) return
+          const t = e.target
+          if (!t || !t.closest) return
+          if (t.closest('.pp-fpop') || t.closest('.pp-hpop') || t.closest('[data-pp-toggle]')) return
+          state.ppFilter = false
+          state.ppHelp = false
         })
 
         // vault 软链跳转（单一委托 click）：作用域严格限定 #preview（预览区）与 #ai-messages（AI 聊天容器）；

@@ -2515,6 +2515,129 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 .pp-dot-failed { background: #b91c1c; }
 .pp-dot-active { background: #2f6fb2; }
 .pp-dot-done { background: color-mix(in srgb, var(--ink-soft) 30%, transparent); }
-.pp-detail { flex: 1; min-width: 0; overflow-y: auto; position: relative; }
+.pp-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; position: relative; }
 .pp-empty { margin: 0; padding: 48px 0; text-align: center; font-size: 12px;
   color: color-mix(in srgb, var(--ink-soft) 70%, transparent); }
+
+/* ── Task 5 · 队列让位（320 ⇄ 112 一次性宽切换 + 卡面 transform 入场；禁宽度逐帧过渡，
+   沿 console-shell「瞬时宽切换 + 面入场」纪律）。迷你卡 = 图标 + 状态点 + 短标题单行 + 时间小字 ── */
+.pp-queue { position: relative; }        /* 筛选/帮助浮层的锚位母版 */
+.pp-queue.mini { width: 112px; }
+.pp-q-acts { display: flex; align-items: center; gap: 2px; }
+.ibtn.pp-on { background: color-mix(in srgb, var(--brass) 12%, transparent); color: var(--brass); }
+.pp-mt { display: block; width: 100%; text-align: left; cursor: pointer; padding: 7px 8px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface);
+  animation: ppFaceIn .18s cubic-bezier(.32,.72,0,1) both; }
+.pp-mt + .pp-mt { margin-top: 7px; }
+.pp-mt:hover { border-color: color-mix(in srgb, var(--brass) 45%, var(--line));
+  background: color-mix(in srgb, var(--brass) 5%, var(--surface)); }
+.pp-mt.on { border-color: color-mix(in srgb, var(--brass) 55%, var(--line));
+  background: color-mix(in srgb, var(--brass) 8%, var(--surface)); }
+.pp-mt:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+.pp-mtop { display: flex; align-items: center; gap: 5px; }
+.pp-mic { width: 13px; height: 13px; flex-shrink: 0; color: var(--ink-soft); }
+.pp-mic svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pp-mdot { width: 7px; height: 7px; border-radius: 999px; margin-left: auto; flex-shrink: 0; }
+.pp-mttl { display: block; margin-top: 4px; font-family: var(--serif); font-size: 11.5px;
+  font-weight: 600; line-height: 1.4; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-mtime { display: block; margin-top: 2px; font-family: var(--mono); font-size: 9px;
+  color: color-mix(in srgb, var(--ink-soft) 70%, transparent); font-variant-numeric: tabular-nums; }
+.pp-khint { margin-top: auto; flex-shrink: 0; text-align: center; font-family: var(--mono);
+  font-size: 9.5px; line-height: 1.9; color: color-mix(in srgb, var(--ink-soft) 62%, transparent);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); padding: 8px 4px 2px; }
+.pp-khint b { font-weight: 600; color: color-mix(in srgb, var(--ink-soft) 85%, transparent); }
+@keyframes ppFaceIn { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+
+/* ── Task 5 · 筛选/帮助浮层（z-50 下拉带；零影：边界即分层——全页唯一带影控件是胶囊） ── */
+.pp-fpop { position: absolute; left: 10px; right: 10px; top: 46px; z-index: 50;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px 12px; }
+.pp-hpop { position: absolute; left: 10px; right: 10px; top: 46px; z-index: 50;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.pp-hrow { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--ink); margin-bottom: 7px; }
+.pp-hk { font-family: var(--mono); font-size: 10.5px; color: var(--brass); border: 1px solid color-mix(in srgb, var(--brass) 35%, var(--line));
+  border-radius: 5px; padding: 0 6px; flex-shrink: 0; }
+.pp-hnote { margin: 2px 0 0; font-size: 11px; line-height: 1.7; color: var(--ink-soft); }
+.pp-fg { margin-bottom: 12px; }
+.pp-fg:last-of-type { margin-bottom: 6px; }
+.pp-fg-t { font-size: 10px; font-weight: 600; letter-spacing: .09em; color: var(--ink-soft);
+  margin-bottom: 7px; display: flex; align-items: center; gap: 8px; }
+.pp-fg-t::after { content: ''; flex: 1; height: 1px; background: color-mix(in srgb, var(--line) 75%, transparent); }
+.pp-fg-c { display: flex; flex-wrap: wrap; gap: 5px; }
+.pp-fchip { border: 1px solid var(--line); background: var(--paper); color: var(--ink-soft);
+  border-radius: 999px; padding: 3px 10px; font-size: 11px; cursor: pointer;
+  transition: border-color .15s ease, color .15s ease, background-color .15s ease; }
+.pp-fchip:hover { color: var(--ink); border-color: color-mix(in srgb, var(--brass) 40%, var(--line)); }
+.pp-fchip.on { border-color: var(--brass); color: var(--brass); background: color-mix(in srgb, var(--brass) 8%, var(--surface)); }
+.pp-finput { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--paper);
+  padding: 6px 10px; font-size: 12px; color: var(--ink); }
+.pp-finput:focus-visible { outline: none; border-color: var(--brass); }
+.pp-ffoot { display: flex; align-items: center; gap: 8px; border-top: 1px dashed color-mix(in srgb, var(--line) 85%, transparent); padding-top: 9px; }
+.pp-fcnt { font-family: var(--mono); font-size: 10px; color: color-mix(in srgb, var(--ink-soft) 75%, transparent); margin-right: auto; }
+.pp-freset { border: none; background: transparent; cursor: pointer; font-size: 11.5px; color: var(--ink-soft);
+  text-decoration: underline; text-underline-offset: 3px; }
+.pp-freset:hover { color: var(--ink); }
+.pp-fdone { height: 26px; padding: 0 14px; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 500;
+  border: 1px solid var(--brass); background: var(--brass); color: var(--paper); }
+
+/* ── Task 5 · 详情阅读列（720 居中，与文档预览同口径）+ 轨迹折叠 ── */
+.pp-scroll { flex: 1; overflow-y: auto; min-height: 0; padding-bottom: 76px; }  /* 胶囊贴底 16 + 高 ~46 的净空 */
+.pp-dwrap { max-width: 720px; margin: 0 auto; padding: 20px 26px 48px; }
+.pp-dtitle { font-family: var(--serif); font-size: 23px; font-weight: 700; line-height: 1.4; margin: 14px 0 8px; color: var(--ink); }
+.pp-dmeta { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 10px; }
+.pp-dmeta .pp-did { color: var(--brass); }
+.pp-sec-h { font-family: var(--serif); font-size: 13px; font-weight: 600; color: var(--ink);
+  margin: 22px 0 10px; padding-bottom: 5px; border-bottom: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); }
+.pp-para { font-size: 13.5px; line-height: 1.85; color: var(--ink); margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; }
+.pp-dim { color: var(--ink-soft); }
+.pp-payload { font-family: var(--mono); font-size: 11px; line-height: 1.7; color: var(--ink-soft);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px;
+  overflow: auto; white-space: pre-wrap; word-break: break-all; max-height: 340px; margin: 0; }
+.pp-trail-h { cursor: pointer; display: flex; align-items: center; gap: 7px; user-select: none; }
+.pp-trail-h .car { width: 12px; height: 12px; stroke: var(--ink-soft); fill: none; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
+.pp-trail-h.open .car { transform: rotate(90deg); }
+.pp-trail-n { font-family: var(--mono); font-size: 10px; color: var(--ink-soft); margin-left: auto; }
+.pp-trail { display: flex; flex-direction: column; gap: 5px; padding: 8px 2px 4px; }
+.pp-tl { display: flex; align-items: baseline; gap: 8px; font-family: var(--mono); font-size: 11px; color: var(--ink-soft); }
+.pp-tseq { color: var(--brass); width: 18px; flex-shrink: 0; }
+.pp-top { border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; font-size: 9.5px; flex-shrink: 0; }
+.pp-tmsg { min-width: 0; word-break: break-all; }
+
+/* ── Task 5 · 动作悬浮胶囊（屏底居中；全页唯一带影控件——阴影=浮层语义，z-44 页内控制带；
+   不播报状态：状态在队列/迷你卡色点） ── */
+.pp-capsule { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 44;
+  display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(33,29,24,.18); }
+.pp-act { height: 30px; padding: 0 14px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft);
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+.pp-act svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.pp-act:hover { color: var(--ink); border-color: color-mix(in srgb, var(--brass) 40%, var(--line)); }
+.pp-act-adopt { background: var(--brass); border-color: var(--brass); color: var(--paper); }
+.pp-act-adopt:hover { background: color-mix(in srgb, var(--brass) 88%, var(--ink)); color: var(--paper); }
+.pp-act-reject { color: color-mix(in srgb, #b91c1c 78%, var(--ink-soft)); }
+.pp-act-reject:hover { border-color: color-mix(in srgb, #b91c1c 45%, var(--line)); color: #b91c1c; }
+.pp-act:disabled { opacity: .55; cursor: default; }
+
+/* ── Task 5 · 驳回理由浮层（锚屏底胶囊上缘，非居中模态——spec §4/§10；backdrop 89 / 面板 90；
+   零影：边界即分层。IME 红线：textarea 不挂任何 Enter 提交语义，唯一出路=确认钮/取消/Esc） ── */
+.pp-rsn-bg { position: fixed; inset: 0; z-index: 89; background: rgba(33,29,24,.32); }
+.pp-rsn { position: fixed; z-index: 90; left: 50%; bottom: 72px; transform: translateX(-50%);
+  width: 420px; max-width: 86%; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; padding: 18px 20px 16px; }
+.pp-rsn-t { font-family: var(--serif); font-size: 15.5px; font-weight: 600; margin: 0 0 4px; color: var(--ink); }
+.pp-rsn-sub { font-size: 11.5px; color: var(--ink-soft); margin: 0 0 12px; }
+.pp-rsn textarea { width: 100%; height: 92px; resize: none; padding: 9px 12px; box-sizing: border-box;
+  font-family: inherit; font-size: 13px; line-height: 1.7; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--brass); border-radius: 9px; }
+.pp-rsn textarea:focus-visible { outline: none; border-color: var(--brass); }
+.pp-rsn-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 13px; }
+.pp-rsn-cancel { height: 30px; padding: 0 14px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  border: 1px solid var(--line); background: transparent; color: var(--ink-soft); }
+.pp-rsn-cancel:hover { color: var(--ink); }
+.pp-rsn-confirm { height: 30px; padding: 0 16px; border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  font-weight: 500; border: 1px solid #b91c1c; background: #b91c1c; color: #fff; }
+.pp-rsn-confirm:disabled { opacity: .45; cursor: default; }
