@@ -44,25 +44,47 @@ def _is_single_cjk(t: str) -> bool:
     return len(t) == 1 and "\u4e00" <= t <= "\u9fff"
 
 
+def tokenize_pairs(text: str, *, keep_single_cjk: bool = False
+                   ) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """分词单一实现点，额外产出**分解血缘**（spec §5.3-2 的 I3 依据）。
+
+    返回 ``(tokens, pairs)``：tokens 与 :func:`tokenize_normalized` 逐字同序；
+    ``pairs = [(全形 lower, [部件 lower…])]`` 仅含真正发生了分解的 raw token
+    （两侧都被过滤链丢弃的件不入 pair）。血缘必须在这里显式记录——lower 之后
+    ``swiftui`` 无法自证来自 ``SwiftUI``，裸子串判定会把 ``ui`` ⊂ ``swiftui``
+    这类无关包含误当血缘（族被并错）。
+    """
+    def keep(t: str) -> bool:
+        if not t or t in _STOPWORDS:
+            return False
+        return len(t) > 1 or (keep_single_cjk and _is_single_cjk(t))
+
+    tokens: list[str] = []
+    pairs: list[tuple[str, list[str]]] = []
+    for raw in jieba.cut_for_search(text):
+        raw = raw.strip()
+        if not raw:
+            continue
+        toks = decompose_ascii(raw)
+        full = toks[0].lower()
+        parts = [t.lower() for t in toks[1:]]
+        if keep(full):
+            tokens.append(full)
+        kept_parts = [p for p in parts if keep(p)]
+        tokens.extend(kept_parts)
+        if len(toks) > 1 and keep(full) and kept_parts:
+            pairs.append((full, kept_parts))
+    return tokens, pairs
+
+
 def tokenize_normalized(text: str, *, keep_single_cjk: bool = False) -> list[str]:
-    """索引/查询双侧共享的分词单一实现点（镜像口径 by construction）。
+    """索引/查询双侧共享的分词入口（镜像口径 by construction）。
 
     jieba ``cut_for_search`` → 逐 raw token ``decompose_ascii``（lower 前）
     → lower → 停用词/``len>1`` 过滤；``keep_single_cjk`` 保留单字 CJK
     （fuzzy 档口径，与旧 ``_query_tokens`` 逐字同构）。不去重（两侧同口径）。
     """
-    tokens: list[str] = []
-    for raw in jieba.cut_for_search(text):
-        raw = raw.strip()
-        if not raw:
-            continue
-        for tok in decompose_ascii(raw):
-            t = tok.lower()
-            if not t or t in _STOPWORDS:
-                continue
-            if len(t) > 1 or (keep_single_cjk and _is_single_cjk(t)):
-                tokens.append(t)
-    return tokens
+    return tokenize_pairs(text, keep_single_cjk=keep_single_cjk)[0]
 
 
 def _tokenize_for_index(text: str) -> str:

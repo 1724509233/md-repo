@@ -228,7 +228,65 @@ def _select_t3(tokens: list[str]) -> list[str]:
     return rest if rest else list(tokens)
 
 
-def query_tokens(query: str, tier: str, *, fuzzy_keep_single_cjk: bool = True) -> list[str]:
+def _query_tokens_pairs(query: str, keep_single_cjk: bool = False
+                        ) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """:func:`_query_tokens` plus the 分解血缘 pairs（spec §5.3-2 的 I3 依据）。
+
+    lower 之后 ``swiftui`` 无法自证来自 ``SwiftUI``——血缘必须在分词时显式
+    记录；裸子串判定（``ui`` ⊂ ``swiftui``）会把无关包含误当血缘并错族。
+    """
+    from ..fs.segmenter import tokenize_pairs
+
+    return tokenize_pairs(query, keep_single_cjk=keep_single_cjk)
+
+
+def expand_groups(selected: list[str], pairs: list[tuple[str, list[str]]],
+                  families: tuple[frozenset[str], ...]) -> list[list[str]]:
+    """Expand each selected token into a family OR-group (spec §5.1/§5.3-2).
+
+    ``[head] + sorted(members)``；成员 = 命中 head 的族 ∪ 血缘并族——head 是
+    某全形的幸存部件（``pairs`` 证明）时，全形所属族一并并入（**每个**部件组
+    都并，spec §5.3-2 字面；表内全小写成员 ``swiftui`` 对带大小写查询
+    ``SwiftUI`` 在 T3 档也能触发；否则档位决定别名生效且零表象）。
+    ``families=()`` ⇒ 每组单成员（§5.5 字节等价前提）。
+
+    （对计划接口 ``preselection`` 的实现期修正：以分词血缘替代子串溯源，
+    理由见 :func:`_query_tokens_pairs` 文档。）
+    """
+    if not families:
+        return [[t] for t in selected]
+    term_fams: dict[str, set[str]] = {}
+    for fam in families:
+        for m in fam:
+            term_fams.setdefault(m, set()).update(fam)
+    groups: list[list[str]] = []
+    for t in selected:
+        members = set(term_fams.get(t, ()))
+        for full, parts in pairs:
+            if t in parts:
+                members |= term_fams.get(full, ())
+        members.discard(t)
+        groups.append([t] + sorted(members))
+    return groups
+
+
+def query_token_groups(query: str, tier: str, *,
+                       fuzzy_keep_single_cjk: bool = True,
+                       families: tuple[frozenset[str], ...] = ()) -> list[list[str]]:
+    """``query_tokens`` 的分组双生面：档位选词（口径逐字同）后过族展开。"""
+    if tier not in RECALL_TIERS:
+        raise ValueError(f"unknown recall tier: {tier!r} (expected one of {', '.join(RECALL_TIERS)})")
+    if tier == "fuzzy":
+        tokens, pairs = _query_tokens_pairs(query, keep_single_cjk=fuzzy_keep_single_cjk)
+        selected = _select_t3(tokens)
+    else:
+        tokens, pairs = _query_tokens_pairs(query)
+        selected = _select_t2(tokens) if tier == "strict" else _select_t3(tokens)
+    return expand_groups(selected, pairs, families)
+
+
+def query_tokens(query: str, tier: str, *, fuzzy_keep_single_cjk: bool = True,
+                 families: tuple[frozenset[str], ...] = ()) -> list[str]:
     """The token list ``segments_search`` actually selects for ``query`` at ``tier``.
 
     Shared extraction of the query → jieba 分词 → 档位 → 选中词元 sequence from
@@ -252,15 +310,22 @@ def query_tokens(query: str, tier: str, *, fuzzy_keep_single_cjk: bool = True) -
     dedup all mirror :func:`_query_tokens` verbatim (empty query → ``[]``).
     Raises ``ValueError`` for an unknown ``tier`` (same discipline as
     :func:`segments_search`).
+
+    ``families``（spec 2026-11-25 §5.1a，唯一新增维度）：非空时 tokens 键 =
+    各组 head 原序（**含重复**，与旧口径一致）+ 新增成员按组序去重追加。
+    ``families=()`` ⇒ 逐字节等于无词表现状（§5.5 承重不变式的 tokens 半边）。
     """
-    if tier not in RECALL_TIERS:
-        raise ValueError(f"unknown recall tier: {tier!r} (expected one of {', '.join(RECALL_TIERS)})")
-    if tier == "fuzzy":
-        return _select_t3(_query_tokens(query, keep_single_cjk=fuzzy_keep_single_cjk))
-    tokens = _query_tokens(query)
-    if tier == "strict":
-        return _select_t2(tokens)
-    return _select_t3(tokens)
+    groups = query_token_groups(query, tier,
+                                fuzzy_keep_single_cjk=fuzzy_keep_single_cjk,
+                                families=families)
+    out = [g[0] for g in groups]
+    seen = set(out)
+    for g in groups:
+        for m in g[1:]:
+            if m not in seen:
+                seen.add(m)
+                out.append(m)
+    return out
 
 
 def _fuzzy_part(t: str) -> str:
