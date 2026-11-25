@@ -307,6 +307,7 @@ export const ProposalsPage = {
       if (!detail.value || detail.value.id === undefined || detail.value.id === null) return
       emit('ask', { id: detail.value.id, prefill: ASK_PREFILL })
     }
+    function backToList() { emit('pick', null) }
     const activeDocHtml = computed(() => (activeS.value && docHtml.value[activeS.value.ref]) || '')
     onMounted(() => {
       srcWideMq.addEventListener('change', onSrcWideChange)
@@ -419,11 +420,11 @@ export const ProposalsPage = {
       srcList, activeS, activeSrcIdx, srcWide, srcW, l1, activeDocHtml, docErr,
       onSrcClick, srcHover, srcHoverOut, l1Keep, l1Leave,
       srcLabel, srcFmtMtime, srcExcerpt, srcTitle, closeSrc, gripStart,
-      askButler,
+      askButler, backToList,
     }
   },
   template: `
-  <div class="pp-cols">
+  <div class="pp-cols" :class="{ open: !!state.ppRel }">
     <aside class="pp-queue" :class="{ mini }">
       <div class="pp-q-head" v-if="!mini">
         <span class="pp-q-title">提案 <span class="pp-q-n" v-if="!loading && !loadError">{{ items.length }}</span></span>
@@ -511,6 +512,8 @@ export const ProposalsPage = {
     <section class="pp-detail">
       <p v-if="!state.ppRel" class="pp-empty">从左侧挑一条提案，详情在这里展开</p>
       <template v-else>
+        <!-- 移动堆栈返回钮（≤1023 显形，S8）：复位 = 清选中（app 侧同步 hash） -->
+        <button type="button" class="pp-back" @click="backToList"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>提案列表</button>
         <div class="pp-scroll">
           <div class="pp-dwrap" v-if="detail">
             <h1 class="pp-dtitle">{{ detailTitle }}</h1>

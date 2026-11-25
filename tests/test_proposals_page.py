@@ -305,3 +305,17 @@ def test_ask_butler_wiring():
     app = _app()
     assert "ppAskId" in app and "aiPrefillSeq" in app
     assert "ask-consumed" in app
+
+
+def test_mobile_stack():
+    """移动堆栈（S8，spec §2）：≤1023 列表全屏 → 点卡详情全屏推进（transform）→
+    返回钮复位；≤1023 无来源列形态（T6 已封 display:none）。"""
+    page = _comp("ProposalsPage.js")
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    assert "pp-back" in page and 'open: !!state.ppRel' in page
+    assert "@media (max-width: 1023px)" in css
+    blk = css[css.index("@media (max-width: 1023px)"):]
+    assert "translateX(100%)" in blk and "translateX(0)" in blk, "堆栈推进必须走 transform（禁宽度逐帧）"
+    assert ".pp-back" in blk
+    # 来源列在窄屏恒不渲染（display none 收口在同块或 T6 的 1023 块）
+    assert "display: none" in blk or "display:none" in blk
