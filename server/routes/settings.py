@@ -33,6 +33,7 @@ import asyncio
 import logging
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -485,6 +486,32 @@ async def _put(request: Request, ctx, lock: asyncio.Lock) -> JSONResponse:
                            "restart_needed": restart})
 
 
+def _bg_prompt(ctx, alias: str) -> JSONResponse:
+    """提示词只读查看（2026-11-25）：alias 只从 config 注册项解析——请求面
+    不携带路径，零遍历入口；prompt 路径与加载器同锚（config 目录相对）。
+    读失败（fail-fast 加载后人挪走文件）→ 200 + error，不 500。零写面。"""
+    cfg_path = Path(ctx.settings.config_path)
+    _, doc = open_roundtrip(cfg_path)
+    doc = doc if isinstance(doc, dict) else {}
+    for e in doc.get("background_agents") or []:
+        if not isinstance(e, dict) or str(e.get("alias") or "") != alias:
+            continue
+        rel = str(e.get("prompt") or "").strip()
+        if not rel:
+            return _json(200, {"path": "", "error": "该角色未配置 prompt 路径"})
+        p = cfg_path.parent / rel
+        try:
+            st = p.stat()
+            if st.st_size > 200_000:
+                return _json(200, {"path": rel, "error": "提示词文件过大，拒绝内联", "size": st.st_size})
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as ex:
+            return _json(200, {"path": rel, "error": f"读取失败：{type(ex).__name__}"})
+        return _json(200, {"path": rel, "content": text, "size": st.st_size,
+                           "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M")})
+    return _json(404, {"error": "未知角色"})
+
+
 def register(app, ctx) -> None:
     # 路由级串行锁在 register 闭包里建——不是模块全局：多 create_app 实例
     # （测试）互不染；锁跨 app 生命期复用。
@@ -505,3 +532,9 @@ def register(app, ctx) -> None:
         if _unwired():
             return _json(503, {"error": "设置管理未接线"})
         return await _put(request, ctx, put_lock)
+
+    @app.get("/api/settings/bgagent/{alias}/prompt")
+    async def get_bg_prompt(alias: str) -> JSONResponse:
+        if _unwired():
+            return _json(503, {"error": "设置管理未接线"})
+        return _bg_prompt(ctx, alias)

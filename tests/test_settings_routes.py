@@ -519,3 +519,31 @@ def test_put_serial_lock_second_409(tmp_path, vault_dir, db_conn):
     assert asyncio.run(_dual_put()) == [200, 409]
     # 恰好一家落盘
     assert len(list(w.cfg_dir.glob("config.yaml.bak-*"))) == 1
+
+
+# ── bgagent 提示词只读查看（2026-11-25：设置页内联查看器，读面零写面）──────
+
+def test_bg_prompt_readonly_view(tmp_path, vault_dir, db_conn):
+    w = _wire(tmp_path, vault_dir, db_conn, name="prm1")
+    r = TestClient(w.app).get("/api/settings/bgagent/gardener/prompt")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["content"] == "tend the notes\n"
+    assert d["path"] == "prompts/gardener.md"
+    assert d["size"] == len(b"tend the notes\n")
+    assert d["mtime"]
+
+
+def test_bg_prompt_unknown_alias_404(tmp_path, vault_dir, db_conn):
+    w = _wire(tmp_path, vault_dir, db_conn, name="prm2")
+    assert TestClient(w.app).get(
+        "/api/settings/bgagent/nope/prompt").status_code == 404
+
+
+def test_bg_prompt_missing_file_degrades_not_500(tmp_path, vault_dir, db_conn):
+    """fail-fast 加载后文件被人挪走的窗口：200 + error 文案，不 500。"""
+    w = _wire(tmp_path, vault_dir, db_conn, name="prm3")
+    (w.cfg_dir / "prompts" / "gardener.md").unlink()
+    r = TestClient(w.app).get("/api/settings/bgagent/gardener/prompt")
+    assert r.status_code == 200
+    assert "error" in r.json()

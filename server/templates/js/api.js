@@ -413,6 +413,11 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     })
+  },
+
+  /** GET /api/settings/bgagent/{alias}/prompt — 提示词只读查看（只读面，正文+元信息） */
+  async getBgPrompt(alias) {
+    return _settingsFetch('/api/settings/bgagent/' + encodeURIComponent(alias) + '/prompt', { method: 'GET' })
   }
 }
 

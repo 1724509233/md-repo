@@ -64,7 +64,7 @@ import { showToast } from '../utils/toast.js'
 import { MemoryConsole } from './MemoryConsole.js'
 import { ICONS } from '../utils/icons.js'
 
-const { ref, computed, watch, nextTick, inject, onBeforeUnmount } = Vue
+const { ref, reactive, computed, watch, nextTick, inject, onBeforeUnmount } = Vue
 
 // 分段导航（桌面左列锚点 / ≤639 分段钮同一数据源；命名口径 2026-11-22 用户拍板，与监控页对齐；
 // search 段 = plan 2026-11-23 T9 全局默认层——档位/含代码的查询级入口在检索页，不在这里）
@@ -756,6 +756,29 @@ export const SettingsPage = {
       return i >= 0 && f && f[i] ? f[i] : null
     })
 
+    // 提示词只读查看器（卡内内联展开，读面零写面，2026-11-25）：alias→服务端
+    // 注册项解析（请求不带路径）；懒加载缓存，切卡即清；查看独立于编辑权限。
+    const bgPv = reactive({ open: false, alias: '', loading: false, data: null, err: '' })
+    async function bgPvLoad(alias, force) {
+      if (!alias) return
+      if (!force && bgPv.data && bgPv.alias === alias) return
+      bgPv.loading = true
+      bgPv.err = ''
+      const res = await api.getBgPrompt(alias)
+      bgPv.loading = false
+      bgPv.alias = alias
+      if (res.status === 200 && res.data && !res.data.error) bgPv.data = res.data
+      else {
+        bgPv.data = null
+        bgPv.err = (res.data && res.data.error) || ('读取失败（HTTP ' + res.status + '）')
+      }
+    }
+    function bgPvToggle(alias) {
+      bgPv.open = !bgPv.open
+      if (bgPv.open) bgPvLoad(alias, false)
+    }
+    watch(bgEditing, () => { bgPv.open = false; bgPv.data = null; bgPv.alias = ''; bgPv.err = ''; bgPv.loading = false })
+
     // 徽标只显运行/待命/停用：数据源 = 全站 30s 脉搏的 agents（在册 = 有运行/触发登记）；
     // 数据缺席（静默失败）→ 启用条目落「待命」，表单照常可用
     const bgLive = computed(() => {
@@ -1163,6 +1186,7 @@ export const SettingsPage = {
       // 后台 agent 段
       BG_TRIG_OPS, BG_TRIG_OP_CN, BG_TRIG_SOURCES, BG_SCHED, BG_TRIG_NUMS, BG_MODEL_NUMS,
       bgEditing, bgForm, bgDelArmed, bgBadge, bgTitle, bgRenamed, bgConflict, bgKeyHint,
+      bgPv, bgPvToggle, bgPvLoad,
       bgHasErr, bgErrTip, bgToggleFromAi,
       bgSelect, bgAdd, onBgDelete, bgToggleTrigger, bgToggleEvent, bgToggleTool, bgToggleVerb, bgClearKey,
       saving, save, report, reloadFromServer
@@ -1363,6 +1387,28 @@ export const SettingsPage = {
                         <span v-if="err('bg.' + bgEditing + '.prompt')" class="st-field-err">{{ err('bg.' + bgEditing + '.prompt') }}</span>
                         <span class="st-hint">相对配置文件的路径</span>
                       </label>
+                      <div class="st-field">
+                        <span class="st-lbl">提示词内容</span>
+                        <div class="st-pv-head">
+                          <button type="button" class="st-pv-btn" :aria-expanded="bgPv.open"
+                            :disabled="!bgForm.alias" @click="bgPvToggle(bgForm.alias)">
+                            {{ bgPv.open ? '收起' : '查看（只读）' }}
+                          </button>
+                          <span v-if="!bgForm.alias" class="st-hint">先填写标识并保存后可查看</span>
+                        </div>
+                        <div v-if="bgPv.open" class="st-pv">
+                          <div class="st-pv-meta">
+                            <template v-if="bgPv.data">
+                              <span class="st-pv-path">{{ bgPv.data.path }}</span>
+                              <span class="st-pv-dim">{{ bgPv.data.size }} B · {{ bgPv.data.mtime }}</span>
+                              <button type="button" class="st-pv-btn st-pv-btn-xs" @click="bgPvLoad(bgForm.alias, true)">刷新</button>
+                            </template>
+                            <span v-if="bgPv.loading" class="st-hint">读取中…</span>
+                            <span v-if="bgPv.err" class="st-field-err">{{ bgPv.err }}</span>
+                          </div>
+                          <pre v-if="bgPv.data && bgPv.data.content != null" class="st-pv-body">{{ bgPv.data.content }}</pre>
+                        </div>
+                      </div>
                       <label class="st-field">
                         <span class="st-lbl">报告目录</span>
                         <input class="st-input st-input-mono" :data-fk="'bg.' + bgEditing + '.report_dir'"
@@ -1513,6 +1559,28 @@ export const SettingsPage = {
                         <div class="st-field"><span class="st-lbl">标识</span><span class="st-val st-val-mono">{{ bgForm.alias || '—' }}</span></div>
                         <div class="st-field"><span class="st-lbl">定时计划</span><span class="st-val st-val-mono">{{ bgForm.cron || '—' }}</span></div>
                         <div class="st-field"><span class="st-lbl">工作目录</span><span class="st-val st-val-mono">{{ bgForm.target_dir || '—' }}</span></div>
+                      </div>
+                      <div class="st-field">
+                        <span class="st-lbl">提示词内容</span>
+                        <div class="st-pv-head">
+                          <button type="button" class="st-pv-btn" :aria-expanded="bgPv.open"
+                            :disabled="!bgForm.alias" @click="bgPvToggle(bgForm.alias)">
+                            {{ bgPv.open ? '收起' : '查看（只读）' }}
+                          </button>
+                          <span class="st-hint">查看独立于编辑——此条目虽不可在此页改，提示词可读</span>
+                        </div>
+                        <div v-if="bgPv.open" class="st-pv">
+                          <div class="st-pv-meta">
+                            <template v-if="bgPv.data">
+                              <span class="st-pv-path">{{ bgPv.data.path }}</span>
+                              <span class="st-pv-dim">{{ bgPv.data.size }} B · {{ bgPv.data.mtime }}</span>
+                              <button type="button" class="st-pv-btn st-pv-btn-xs" @click="bgPvLoad(bgForm.alias, true)">刷新</button>
+                            </template>
+                            <span v-if="bgPv.loading" class="st-hint">读取中…</span>
+                            <span v-if="bgPv.err" class="st-field-err">{{ bgPv.err }}</span>
+                          </div>
+                          <pre v-if="bgPv.data && bgPv.data.content != null" class="st-pv-body">{{ bgPv.data.content }}</pre>
+                        </div>
                       </div>
                       <span class="st-hint">此条目不可在本页编辑</span>
                     </div>

@@ -1534,3 +1534,24 @@ def test_home_g2_day_overflow_collapse_pins():
     assert ".closest('.hb-shell')" in fn and "shell.scrollTo" in fn
     assert "scrollIntoView(" not in fn, "scrollToUnseen 回退裸 scrollIntoView"
     assert "hb-unseen-dot" in fn and "hb-file-row" in fn, "滚动目标须是首条未看文件行"
+
+
+def test_settings_bg_prompt_viewer_setup_return_registered():
+    # 2026-11-25 浏览器实炸（TypeError: reading 'open'）：提示词查看器三角色
+    # （bgPv/bgPvToggle/bgPvLoad）模板引用了却没进 setup return——Vue 模板按
+    # return 面解析标识符，漏登记即运行时 undefined。此钉：模板引用 ⟹ return 在册。
+    # 切片教训（红实验抓出的洞）：本组件 setup() 在 template 字面量**之前**，
+    # 模板区 = "template: `" 起至文件尾（尾随仅闭合括号）。
+    src = (TPL / "js/components/SettingsPage.js").read_text(encoding="utf-8")
+    template = src[src.index("template: `"):]
+    ret_i = src.index("bgEditing, bgForm, bgDelArmed")
+    ret_block = src[ret_i:src.index("\n    }", ret_i)]
+    for name in ("bgPv", "bgPvToggle", "bgPvLoad"):
+        in_tpl = name in template
+        assert (not in_tpl) or (name in ret_block), \
+            f"{name} 模板已引用但 setup return 未登记（模板面 undefined 雷）"
+    # 读面零写面钉：查看器只 GET，不得出现 bg prompt 的 PUT 面
+    js = (TPL / "js/api.js").read_text(encoding="utf-8")
+    i = js.index("getBgPrompt")
+    fn = js[i:i + 200]
+    assert "method: 'GET'" in fn and "PUT" not in fn
