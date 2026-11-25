@@ -22,10 +22,12 @@ def _templates():
     return {f.name: f.read_text(encoding="utf-8") for f in files}
 
 
-# 只匹配「> 之后直到 </button> 仅有图标、无文本」的按钮；勿误伤 svg+文字按钮
+# 只匹配「> 之后直到 </button> 仅有图标、无文本」的按钮；勿误伤 svg+文字按钮。
+# (?!<button) 守卫：惰性 [\s\S]*? 不得跨越按钮边界——否则一个「svg+文字」按钮会
+# 一路吞到后面真·图标按钮（跨按钮假阳性，2026-11-25 提案页来源列复盘）。
 ICON_BTN = re.compile(
     r'<button(?![^>]*aria-label)[^>]*>\s*'
-    r'(?:<span v-html[^>]*></span>|<svg[\s\S]*?</svg>)\s*</button>'
+    r'(?:<span v-html[^>]*></span>|<svg(?:(?!<button)[\s\S])*?</svg>)\s*</button>'
 )
 
 

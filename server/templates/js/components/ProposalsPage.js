@@ -10,8 +10,14 @@
 import { TYPE_ICONS, TYPE_ICON_DEFAULT, TYPE_ZH, TYPE_ZH_DEFAULT } from '../utils/typeIcons.js'
 import { fmtRel, fmtMD, fmtHM } from '../utils/format.js'
 import { showToast } from '../utils/toast.js'
+import { renderMarkdown } from '../utils/markdown.js'
 
 const { ref, reactive, computed, inject, onMounted, onBeforeUnmount, watch, nextTick } = Vue
+
+/* 来源 chip hover → L1 预览浮卡延时（spec §5；触屏无 hover 自动跳过该层） */
+const SOURCE_HOVER_MS = 150
+/* 来源浮层拖拽宽度持久化键（localStorage，per-user 浏览器级） */
+const SRC_W_KEY = 'mdvault.ppsrcw'
 
 /* 状态色点（迷你卡/队列卡同谱）：黄铜=待审，淡黄铜=待落地(adopted)，
    灰=已落地/已驳回/已过期，红=失败，蓝=处理中(pending/processing) */
@@ -166,11 +172,151 @@ export const ProposalsPage = {
         trailLoading.value = false
       }
     }
+    /* ── 来源三层（spec §5）：source_state 直显 + L1 hover 卡 + L2 整文档列 + L3 ⌘click ──
+       声明先于 ppRel watch（TDZ 家族同律：watch 内要复位来源态）。 */
+    const srcWide = ref(window.innerWidth >= 1280)          // ≥1280 in-flow 列；1024–1279 浮层
+    const srcWideMq = window.matchMedia('(min-width: 1280px)')
+    const activeSrcIdx = ref(-1)
+    const srcList = computed(() => (detail.value && detail.value.source_state) || [])
+    const activeS = computed(() => srcList.value[activeSrcIdx.value] || null)
+    const docHtml = ref({})                                  // posix ref → 渲染 HTML（进页级缓存）
+    const docErr = ref({})                                   // posix ref → 读取失败（不轮询，随换提案重开自然重试）
+    const docsMtimes = ref(null)                             // posix ref → mtime（首 hover 懒拉一次）
+    const srcW = ref(Math.min(Math.max(parseInt(localStorage.getItem(SRC_W_KEY) || '380', 10) || 380, 360),
+      Math.floor(window.innerWidth * 0.56)))
+    const l1 = reactive({ show: false, x: 0, y: 0, s: null })
+    let l1ShowT = null
+    let l1HideT = null
+    function closeSrc() {
+      state.ppSrcOverlay = false
+      activeSrcIdx.value = -1
+      l1.show = false
+    }
+    function srcLabel(s) {
+      if (s.privacy) return '[隐私]'
+      const segs = s.ref.split('/')
+      return segs[segs.length - 1]
+    }
+    async function ensureDoc(ref_) {
+      if (!ref_ || docHtml.value[ref_] !== undefined) return
+      try {
+        const text = await api.getDoc(ref_)                    // plain fetch（禁 ETag 封装）
+        docHtml.value = { ...docHtml.value, [ref_]: renderMarkdown(text) }
+      } catch (e) {
+        docErr.value = { ...docErr.value, [ref_]: true }       // 拉取失败 = 失败卡（不轮询）
+      }
+    }
+    async function ensureMtimes() {
+      if (docsMtimes.value) return
+      try {
+        const d = await api.getDocsRaw()                       // 末次修改时间表（raw，无 304-null 陷阱）
+        const map = {}
+        for (const f of (d && d.files) || []) map[f.path] = f.mtime
+        docsMtimes.value = map
+      } catch (e) { docsMtimes.value = {} }
+    }
+    function onSrcClick(si, ev) {
+      const s = srcList.value[si]
+      if (!s) return
+      if (ev.metaKey || ev.ctrlKey) {                          // L3：已删与隐私无开全文通道
+        if (s.exists && !s.privacy) emit('open-doc', s.ref)
+        return
+      }
+      if (activeSrcIdx.value === si && state.ppSrcOverlay) { closeSrc(); return }
+      activeSrcIdx.value = si
+      state.ppSrcOverlay = true
+      if (s.exists && !s.privacy) ensureDoc(s.ref)
+    }
+    function srcHover(si, ev) {
+      const s = srcList.value[si]
+      clearTimeout(l1HideT)
+      clearTimeout(l1ShowT)
+      l1ShowT = setTimeout(() => {
+        const r = ev.currentTarget && ev.currentTarget.getBoundingClientRect()
+        if (!r) return
+        l1.s = s
+        l1.show = true
+        if (!s.privacy && s.exists) ensureMtimes()
+        nextTick(() => {                                       // 出屏翻边：右溢翻左、上溢落下方
+          const w = 300
+          const est = l1EstHeight()
+          let x = Math.min(Math.max(8, r.left), window.innerWidth - w - 8)
+          let y = Math.max(8, r.top - est - 8)
+          if (y <= 8) y = Math.min(window.innerHeight - est - 8, r.bottom + 8)
+          l1.x = x; l1.y = y
+        })
+      }, SOURCE_HOVER_MS)
+    }
+    function l1EstHeight() { return l1.s && l1.s.privacy ? 54 : (l1.s && !l1.s.exists ? 64 : 132) }
+    function srcHoverOut() {
+      clearTimeout(l1ShowT)
+      l1HideT = setTimeout(() => { l1.show = false }, 140)     // 指针移进浮卡本体不收起
+    }
+    function l1Keep() { clearTimeout(l1HideT) }
+    function l1Leave() { l1.show = false }
+    function srcFmtMtime(s) {
+      const mt = docsMtimes.value && docsMtimes.value[s.ref]
+      if (!mt) return ''
+      const ms = mt * 1000
+      return fmtRel(ms) || (fmtMD(ms) + ' ' + fmtHM(ms))
+    }
+    function srcExcerpt(s) {
+      const h = docHtml.value[s.ref] || ''
+      const txt = h.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/g, ' ').replace(/\s+/g, ' ').trim()
+      return txt.length > 96 ? txt.slice(0, 96) + '…' : txt
+    }
+    function srcTitle(s) {
+      const h = docHtml.value[s.ref] || ''
+      const m = h.match(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/)
+      if (m) return m[1].replace(/<[^>]+>/g, '').trim()
+      const segs = s.ref.split('/')
+      return segs[segs.length - 1].replace(/\.md$/, '')
+    }
+    // 浮层拖拽调宽（clamp 360px–56%，落 localStorage）
+    function gripStart(ev) {
+      ev.preventDefault()
+      const move = (e) => {
+        const w = Math.min(Math.max(360, window.innerWidth - e.clientX), Math.floor(window.innerWidth * 0.56))
+        srcW.value = w
+      }
+      const up = () => {
+        document.removeEventListener('pointermove', move)
+        document.removeEventListener('pointerup', up)
+        try { localStorage.setItem(SRC_W_KEY, String(srcW.value)) } catch (e) { /* 无痕=不持久 */ }
+      }
+      document.addEventListener('pointermove', move)
+      document.addEventListener('pointerup', up)
+    }
+    // 浮形态外点守卫（组件自有浮层，各归各家先例）：豁免 = 列自身 + 全部 toggle 入口
+    function onSrcDocClick(e) {
+      if (!state.ppSrcOverlay || srcWide.value) return
+      const t = e.target
+      if (!t || !t.closest) return
+      if (t.closest('.pp-src-col') || t.closest('[data-pp-src-toggle]')) return
+      closeSrc()
+    }
+    function onSrcWideChange(e) {
+      srcWide.value = e.matches
+      if (e.matches) state.ppSrcOverlay = false   // 跨入 in-flow 档：浮形态退役
+    }
+    // 外点/Esc/AI 互斥收口都在 app 侧翻旗标——组件复位选中位，chip act 态不残留
+    watch(() => state.ppSrcOverlay, (v) => { if (!v) { activeSrcIdx.value = -1; l1.show = false } })
+    const activeDocHtml = computed(() => (activeS.value && docHtml.value[activeS.value.ref]) || '')
+    onMounted(() => {
+      srcWideMq.addEventListener('change', onSrcWideChange)
+      document.addEventListener('click', onSrcDocClick)
+    })
+    onBeforeUnmount(() => {
+      srcWideMq.removeEventListener('change', onSrcWideChange)
+      document.removeEventListener('click', onSrcDocClick)
+      clearTimeout(l1ShowT); clearTimeout(l1HideT)
+    })
     watch(() => state.ppRel, async (rel) => {
       detail.value = null
       state.ppTrail = false
       trail.value = []
       trailPrimed.value = false
+      closeSrc()
       loadDetail(rel)
     }, { immediate: true })
 
@@ -264,6 +410,9 @@ export const ProposalsPage = {
       detail, detailTitle, detailTime, justText, payloadText,
       trail, trailLoading, toggleTrail, trailTime,
       busy, adopt, openReject, cancelReject, confirmReject, rsnTa, rejectReason,
+      srcList, activeS, activeSrcIdx, srcWide, srcW, l1, activeDocHtml, docErr,
+      onSrcClick, srcHover, srcHoverOut, l1Keep, l1Leave,
+      srcLabel, srcFmtMtime, srcExcerpt, srcTitle, closeSrc, gripStart,
     }
   },
   template: `
@@ -371,6 +520,16 @@ export const ProposalsPage = {
               <div class="pp-sec-h">载荷摘录</div>
               <pre class="pp-payload">{{ payloadText }}</pre>
             </template>
+            <div class="pp-sec-h" v-if="srcList.length">来源</div>
+            <div class="pp-src-row" v-if="srcList.length">
+              <button v-for="(s, si) in srcList" :key="si" type="button"
+                class="pp-src" :class="{ del: !s.exists && !s.privacy, priv: s.privacy, act: s === activeS && state.ppSrcOverlay }"
+                :title="s.ref || '来源位于隐私区'" :aria-label="s.ref || '来源位于隐私区'" data-pp-src-toggle
+                @click="onSrcClick(si, $event)"
+                @mouseenter="srcHover(si, $event)" @mouseleave="srcHoverOut()">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8"/><path d="M19 13v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>{{ srcLabel(s) }}<span v-if="s.drift" class="pp-src-warn">⚠ 提案后源已改</span><span v-if="!s.exists && !s.privacy" class="pp-src-del">已删</span>
+              </button>
+            </div>
             <p class="pp-para pp-dim" v-if="detail.status === 'rejected' && detail.reject_reason">驳回理由：{{ detail.reject_reason }}</p>
             <div class="pp-sec-h pp-trail-h" :class="{ open: state.ppTrail }" role="button" tabindex="0"
               :aria-expanded="state.ppTrail ? 'true' : 'false'" @click="toggleTrail">
@@ -406,6 +565,36 @@ export const ProposalsPage = {
         </div>
       </template>
     </section>
+
+    <!-- L2 来源列：≥1280 in-flow 380px（min-width 组）/ 1024–1279 fixed 浮层 over 详情右半
+         （max-width 组，握把拖宽 clamp 360–56%，落 localStorage）；外点守卫归组件（豁免链见 onSrcDocClick） -->
+    <aside class="pp-src-col" v-if="state.ppSrcOverlay && activeS"
+      :class="srcWide ? 'inpage' : 'float'" :style="!srcWide ? { width: srcW + 'px' } : null">
+      <div class="pp-src-grip" v-if="!srcWide" @pointerdown="gripStart"></div>
+      <div class="pp-srcc-head">
+        <span class="pp-srcc-t">{{ srcLabel(activeS) }}</span>
+        <button type="button" class="ibtn" data-pp-src-toggle aria-label="关闭来源列" @click="closeSrc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="pp-srcc-body">
+        <div class="pp-srcc-doc pp-md" v-if="activeS.exists && !activeS.privacy && activeDocHtml" v-html="activeDocHtml"></div>
+        <div class="pp-srcc-card" v-else-if="!activeS.exists"><p>来源文档已删除。</p><code>{{ activeS.ref }}</code></div>
+        <div class="pp-srcc-card" v-else-if="activeS.privacy"><p>[隐私] 该提案的来源位于隐私区，内容不展示。</p></div>
+        <div class="pp-srcc-card" v-else-if="docErr[activeS.ref]"><p>来源读取失败（文件可能在提案创建后被移走）。</p><code>{{ activeS.ref }}</code></div>
+        <p v-else class="pp-quiet">加载中…</p>
+      </div>
+    </aside>
+
+    <!-- L1 hover 预览卡（z-50 下拉带；150ms 延时；触屏无 hover 自然跳过） -->
+    <div class="pp-l1" v-if="l1.show && l1.s" :style="{ left: l1.x + 'px', top: l1.y + 'px' }"
+      @mouseenter="l1Keep()" @mouseleave="l1Leave()">
+      <template v-if="l1.s.privacy"><span class="pp-l1-tag">[隐私]</span></template>
+      <template v-else-if="!l1.s.exists"><b class="pp-l1-del">已删</b><code>{{ l1.s.ref }}</code></template>
+      <template v-else>
+        <div class="pp-l1-t">{{ srcTitle(l1.s) }}</div>
+        <p class="pp-l1-x">{{ srcExcerpt(l1.s) }}</p>
+        <div class="pp-l1-m" v-if="srcFmtMtime(l1.s)">末次修改 {{ srcFmtMtime(l1.s) }}</div>
+      </template>
+    </div>
 
     <!-- 驳回理由浮层：锚屏底胶囊上缘（非居中模态，spec §4）；backdrop 89 / 面板 90；零影=边界即分层 -->
     <div class="pp-rsn-bg" v-if="state.ppReject" @click="cancelReject"></div>

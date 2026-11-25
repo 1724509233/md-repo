@@ -1039,6 +1039,14 @@ export function createApp() {
       watch(() => state.tocOpen, (v) => {
         if (v && isDesktop.value && state.relOpen) state.relOpen = false
       })
+      // 来源浮层（1024–1279 浮形态，z50）与 AI 面板同带互斥（spec 2026-11-25 §5 S6 开一收一）。
+      // innerWidth<1280 守卫：in-flow 档（≥1280）来源列是常规列，不与 AI 争位（档位让位=先转浮层再开 AI）。
+      watch(() => state.ppSrcOverlay, (v) => {
+        if (v && isDesktop.value && window.innerWidth < 1280 && state.aiOpen) toggleAI(false)
+      })
+      watch(() => state.aiOpen, (v) => {
+        if (v && isDesktop.value && window.innerWidth < 1280 && state.ppSrcOverlay) state.ppSrcOverlay = false
+      })
 
       // 跨断点双旗标迁移（Review Focus 2）：state.drawer 桌面唯一源、移动旗标另路——
       // 两路各归各家，resize 跨断点不得出现两面板同开或全死。isDesktop 由 matchMedia 驱动，
@@ -1142,6 +1150,7 @@ export function createApp() {
             fanOpen: !!(fabRef.value && fabRef.value.isOpen()),
             drawer: isDesktop.value ? (state.drawer || state.monitoring) : null,
             view: isDesktop.value ? state.view : null,   // 三补②同律：移动永不可置 search——喂 null 双保险
+            ppSrcOverlay: state.ppSrcOverlay,
             ppFilter: state.ppFilter,
             ppHelp: state.ppHelp,
             dropdownOpen: state.notifOpen || state.moreMenuOpen || state.tocOpen,
@@ -1154,6 +1163,7 @@ export function createApp() {
             else state.drawer = null                  // 桌面子页抽屉（移动旗标不入折叠，下方各层原样）
           }
           else if (tgt === 'search') exitSearch()     // 检索页折叠位=drawer/监控之后、移动 sheet 族之前（spec §8 浮层压页面）
+          else if (tgt === 'ppSrcOverlay') state.ppSrcOverlay = false   // 来源列浮层（z50 带；组件 watch 复位 activeSrcIdx）
           else if (tgt === 'ppFilter') state.ppFilter = false   // 提案筛选/帮助（z50 下拉带）：页面层之后、通知下拉族之前
           else if (tgt === 'ppHelp') state.ppHelp = false
           else if (state.notifOpen) closeNotifDropdown()

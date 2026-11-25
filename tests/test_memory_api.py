@@ -752,3 +752,61 @@ def test_status_summary_shape(vault_dir, ledger_conn):
     assert set(ar[0]) == {"relpath", "type", "actor", "age_days", "title"}
     assert [a["relpath"] for a in ar] == [r_ar_old["relpath"], r_ar["relpath"]]
     assert [a["age_days"] for a in ar] == [3, 0]
+
+
+# ── GET /api/memory/proposals/{relpath} · source_state（spec 2026-11-25 §5）──
+
+def test_detail_source_state(client, vault_dir, ledger_conn, db_conn):
+    """三态直读：活 ref exists；已删 ref exists=false 且 drift=false 不判；
+    files 表 mtime 晚于提案 created_at → drift=true；行缺失 → drift=false。"""
+    import time as _t
+    from server.vault.db.file_index import upsert_file
+
+    def _w(rel, text="body"):
+        fp = vault_dir / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_bytes(text.encode("utf-8"))
+
+    _w("notes/live.md")
+    _w("notes/drifted.md")
+    now = _t.time()
+    upsert_file(db_conn, "notes/live.md", "h", now - 3600)      # 旧于提案 → 不漂
+    upsert_file(db_conn, "notes/drifted.md", "h", now + 3600)   # 新于提案 → 漂
+    # notes/rowless.md: 盘上有文件但 files 表无行 → exists=true drift=false
+    _w("notes/rowless.md")
+    rec = _create(vault_dir, ledger_conn,
+                  source_refs=["notes/live.md", "notes/drifted.md",
+                               "notes/gone.md", "notes/rowless.md"],
+                  now=now)
+    body = client.get("/api/memory/proposals/" + rec["relpath"]).json()
+    ss = body["source_state"]
+    assert [e["ref"] for e in ss] == ["notes/live.md", "notes/drifted.md",
+                                      "notes/gone.md", "notes/rowless.md"]
+    live, drifted, gone, rowless = ss
+    assert (live["exists"], live["drift"], live["privacy"]) == (True, False, False)
+    assert (drifted["exists"], drifted["drift"]) == (True, True)
+    assert (gone["exists"], gone["drift"], gone["privacy"]) == (False, False, False)
+    assert (rowless["exists"], rowless["drift"]) == (True, False)
+
+
+def test_detail_source_state_privacy_masks_path(vault_dir, ledger_conn, db_conn, tmp_path):
+    """隐私区 ref → privacy=true 且响应不落真路径（占位符替换 ref）；不判 drift。"""
+    import time as _t
+    from types import SimpleNamespace
+    from server.core.privacy import PrivacyConfig
+    from server.routes.memory import _source_state
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("server:\n  host: localhost\nprivacy:\n  dirs: [\"\\u79c1\\u5bc6\"]\n",
+                   encoding="utf-8")
+    (vault_dir / "私密").mkdir(parents=True, exist_ok=True)
+    (vault_dir / "私密" / "secret.md").write_bytes(b"x" * 30)
+    now = _t.time()
+    ctx = SimpleNamespace(vault_dir=vault_dir, db_conn=db_conn, privacy=PrivacyConfig(cfg))
+    out = _source_state(ctx, {"source_refs": ["私密/secret.md", "notes/ok.md"],
+                              "created_at": now})
+    secret, ok = out
+    assert secret["privacy"] is True
+    assert "secret" not in str(out)          # 真路径不落响应
+    assert secret["drift"] is False
+    assert ok["privacy"] is False

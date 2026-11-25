@@ -22,6 +22,12 @@ def get_all_files(conn: sqlite3.Connection) -> list[dict]:
     ]
 
 
+def get_file_mtime(conn: sqlite3.Connection, path: str) -> float | None:
+    """Current indexed mtime of one file; None when files-table rowless."""
+    row = conn.execute("SELECT mtime FROM files WHERE path = ?", (path,)).fetchone()
+    return row[0] if row else None
+
+
 def get_file_hash(conn: sqlite3.Connection, path: str) -> str | None:
     """Stored hash of one indexed file, or None when absent (card 10b sink
     of the apply_change moved-branch lookup — read helper, lock-free: safe

@@ -15,10 +15,58 @@ from fastapi.responses import JSONResponse
 
 from ..services import proposals
 from ..services import ledger
+from ..vault.db.file_index import get_file_mtime
 from ..vault.fs.vault_ops import safe_rel_path as _safe_rel_path
 
 
 # ── memory console helpers (proposals list / adopt / reject / pulse) ──────
+
+
+def _source_state(ctx, rec: dict) -> list[dict]:
+    """Per-ref source tri-state for the proposals page (spec 2026-11-25 §5).
+
+    ``exists`` = file on disk now (presence never polled — the frontend
+    refreshes on page enter/actions). ``drift`` = the files-table current
+    mtime is newer than the proposal's ``created_at`` (doc-level soft
+    annotation, never blocking); rowless paths → drift=False. ``privacy``
+    hit → ref masked to "" (frontend renders a fixed 〔privacy〕placeholder
+    — the real path never leaves the server, same non-naming discipline
+    as the doc-path privacy channel); drift un-judged. Presence of a
+    privacy path is the requester's own input — the exists bool alone
+    leaks nothing beyond what they already submitted.
+    """
+    from pathlib import Path
+
+    from ..core.privacy import is_privacy
+
+    out: list[dict] = []
+    for raw in (rec.get("source_refs") or []):
+        entry = {"ref": "", "privacy": False, "exists": False, "drift": False}
+        if not isinstance(raw, str) or not raw.strip():
+            out.append(entry)
+            continue
+        try:
+            p = Path(raw.strip())
+            if p.is_absolute() or ".." in p.parts:
+                out.append(entry)
+                continue
+            posix = p.as_posix()
+            entry["ref"] = posix
+            entry["exists"] = (ctx.vault_dir / posix).is_file()
+            if bool(ctx.privacy) and is_privacy(ctx.privacy.dirs, posix):
+                entry["privacy"] = True
+                entry["ref"] = ""          # 不落真路径
+                out.append(entry)
+                continue
+            if entry["exists"]:
+                mtime = get_file_mtime(ctx.db_conn, posix)
+                created = rec.get("created_at")
+                entry["drift"] = bool(mtime is not None and created
+                                      and mtime > created)
+        except (OSError, ValueError):
+            pass  # malformed ref shape → the inert all-false entry above
+        out.append(entry)
+    return out
 
 
 def _sort_key(item: dict) -> tuple:
@@ -228,6 +276,7 @@ def register(app, ctx) -> None:
             "reject_reason": rec["reject_reason"],
             "merged_at": rec["merged_at"],
             "short_title": proposals.display_title(rec),
+            "source_state": _source_state(ctx, rec),
             "created": datetime.fromtimestamp(rec["created_at"]).strftime("%Y-%m-%d"),
             "updated": datetime.fromtimestamp(rec["updated_at"]).strftime("%Y-%m-%d"),
         }

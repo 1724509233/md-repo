@@ -9,17 +9,18 @@ export function drawerNext(cur, target) {
   return target === cur ? null : target;
 }
 
-// Esc 优先级链：ppReject > settings > fan > drawer > search > ppFilter > ppHelp > dropdown。
+// Esc 优先级链：ppReject > settings > fan > drawer > search > ppSrcOverlay > ppFilter > ppHelp > dropdown。
 // 浮层压页面：检索页（view==='search'）折叠位恒在抽屉/监控之后、下拉族之前。
-// 提案页浮层（spec 2026-11-25 Task 5）：驳回理由层（z89/90）压一切；筛选/帮助（z50 下拉带）
+// 提案页浮层（spec 2026-11-25 Task 5/6）：驳回理由层（z89/90）压一切；来源浮层/筛选/帮助（z50 下拉带）
 // 排在页面层之后、通知下拉族之前（与关联浮层/目录同带同语法）。
-// f = {ppReject, settingsOpen, fanOpen, drawer, view, ppFilter, ppHelp, dropdownOpen}（布尔/字符串）
+// f = {ppReject, settingsOpen, fanOpen, drawer, view, ppSrcOverlay, ppFilter, ppHelp, dropdownOpen}（布尔/字符串）
 export function escTarget(f) {
   if (f.ppReject) return 'ppReject';
   if (f.settingsOpen) return 'settings';
   if (f.fanOpen) return 'fan';
   if (f.drawer) return 'drawer';
   if (f.view === 'search') return 'search';
+  if (f.ppSrcOverlay) return 'ppSrcOverlay';
   if (f.ppFilter) return 'ppFilter';
   if (f.ppHelp) return 'ppHelp';
   if (f.dropdownOpen) return 'dropdown';

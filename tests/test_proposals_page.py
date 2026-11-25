@@ -262,3 +262,26 @@ def test_template_calls_are_returned():
     used = set(re.findall(r"(?<![\w.$])([a-z$][\w$]*)\s*\(", tpl)) - banned
     missing = {name for name in used if name not in ret and name not in ("v_if",)}
     assert not missing, f"模板调用了未 return 的符号: {missing}"
+
+
+def test_source_three_layers():
+    """来源三层（spec §5，Task 6）：chip 行 / L1 hover 卡（150ms）/ L2 整文档列
+    （≥1280 in-flow 380、1024–1279 浮层）/ L3 ⌘click（已删与隐私无通道）。"""
+    page = _comp("ProposalsPage.js")
+    for tok in ("pp-src-row", "pp-src-col", "pp-l1", "SOURCE_HOVER_MS = 150",
+                "source_state", "[隐私]", "renderMarkdown", "data-pp-src-toggle"):
+        assert tok in page, f"缺 {tok}"
+    assert page.count("emit('open-doc'") == 1
+    i = page.index("emit('open-doc'")
+    seg = page[max(0, i - 300):i]
+    assert "exists" in seg and "privacy" in seg   # L3 守卫：已删/隐私禁开全文
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    assert "@media (min-width: 1280px)" in css and "@media (max-width: 1279px)" in css
+    assert "380px" in css
+    shell = (JS / "utils" / "shellState.js").read_text(encoding="utf-8")
+    body = shell[shell.index("export function escTarget"):]
+    assert "ppSrcOverlay" in body
+    app = _app()
+    assert "ppSrcOverlay: state.ppSrcOverlay" in app
+    m = re.search(r"ppSrcOverlay[\s\S]{0,300}aiOpen|aiOpen[\s\S]{0,300}ppSrcOverlay", app)
+    assert m, "来源浮层与 AI 面板互斥 watch 缺失"
