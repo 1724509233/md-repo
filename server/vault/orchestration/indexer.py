@@ -19,8 +19,10 @@ from ..db.graph_sql import (
 from ..db.segments_sql import (  # noqa: F401  (init_segments re-exported for compat)
     count_segments,
     fts_docsize_count,
+    get_search_meta,
     init_segments,
     rebuild_fts,
+    set_search_meta,
     segments_delete_path,
     segments_insert,
     segments_replace_all,
@@ -134,14 +136,36 @@ def ensure_indexed(conn: sqlite3.Connection, vault_dir: Path) -> None:
 
     Why the second check counts ``segments_fts_docsize`` and not
     ``segments_fts``: see ``fts_docsize_count`` (db/segments_sql.py).
+
+    Third-level gate (spec 2026-11-25 §3.3): ``tokenizer_version`` in
+    ``search_meta`` must match ``TOKENIZER_VERSION`` or the whole segments
+    index is re-tokenized via ``rebuild_segments_all``. Ordering iron law:
+    meta is written only AFTER the rebuild committed (crash-window direction
+    unique). Dual-process race: on busy (``sqlite3.OperationalError``)
+    re-read meta — a peer may have finished the very rebuild; only re-raise
+    when meta still says otherwise.
     """
+    from ..fs.segmenter import TOKENIZER_VERSION
+
     n_segments = count_segments(conn)
     if n_segments == 0:
         rebuild_segments_all(conn, vault_dir)
         graph_rebuild_all(conn, vault_dir)
+        set_search_meta(conn, "tokenizer_version", TOKENIZER_VERSION)
+        conn.commit()
         return
     if fts_docsize_count(conn) != n_segments:
         rebuild_fts(conn)
+    if get_search_meta(conn, "tokenizer_version") == TOKENIZER_VERSION:
+        return
+    try:
+        rebuild_segments_all(conn, vault_dir)
+    except sqlite3.OperationalError:
+        if get_search_meta(conn, "tokenizer_version") == TOKENIZER_VERSION:
+            return  # 对端已完成并 bump（S2）
+        raise
+    set_search_meta(conn, "tokenizer_version", TOKENIZER_VERSION)
+    conn.commit()
 
 
 def graph_extract_file(conn: sqlite3.Connection, vault_dir: Path, path: str) -> None:

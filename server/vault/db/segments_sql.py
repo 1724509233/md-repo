@@ -28,6 +28,16 @@ def init_segments(conn: sqlite3.Connection) -> None:
         """
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_segments_path ON segments(path)")
+    # 搜索域元数据（spec 2026-11-25 §3.3）：tokenizer_version 代际标记等。
+    # 住在 index.db（可重建缓存）——内容随全库重建天然可再生产，非权威数据。
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS search_meta(
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
     conn.execute(
         """
         CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts USING fts5(
@@ -83,6 +93,24 @@ _ASCII_WORD_RE = re.compile(r"^[a-z0-9_]+$")
 
 # ── write face (card 9 sink; callers may hold _db_lock — these are LOCK-FREE,
 #    same discipline as log_change/upsert_file: never re-take the lock) ──────
+
+
+def get_search_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    """Read one ``search_meta`` row (None when absent). No commit (read)."""
+    row = conn.execute("SELECT value FROM search_meta WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_search_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Upsert one ``search_meta`` row. No commit: the CALLER owns commit
+    ordering — spec §3.3 pins the tokenizer_version write to happen only
+    AFTER ``rebuild_segments_all`` committed (crash-window direction is
+    unique: fresh data + stale meta converges on next start)."""
+    conn.execute(
+        "INSERT INTO search_meta(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
 
 
 def segments_insert(conn: sqlite3.Connection, rows: list[tuple]) -> None:
@@ -153,26 +181,18 @@ def _is_cjk_char(t: str) -> bool:
 
 
 def _query_tokens(query: str, keep_single_cjk: bool = False) -> list[str]:
-    """Tokenize a raw query with jieba cut_for_search + stopword filter.
+    """Tokenize a raw query via the shared ``tokenize_normalized``.
 
-    Mirrors the index-side ``_tokenize_for_index`` (same jieba mode, same
-    stopword list, same lowercasing) so query tokens and indexed tokens are
-    comparable. With ``keep_single_cjk`` single-char CJK tokens are retained
-    (the index side drops them via ``len(t) > 1`` — that is exactly the gap
-    the fuzzy tier's char* prefixing works around, spec R4).
+    Delegates to the index-side single implementation point
+    (``fs.segmenter.tokenize_normalized``, spec 2026-11-25 §3.1) — the
+    query/index mirror is now true by construction (same jieba mode, same
+    ASCII decomposition, same stopword list, same lowercasing, no dedup).
+    ``keep_single_cjk`` retains single-char CJK tokens (fuzzy tier, spec
+    R4). Empty query → ``[]``.
     """
-    import jieba
+    from ..fs.segmenter import tokenize_normalized
 
-    from ..fs.segmenter import _STOPWORDS
-
-    tokens: list[str] = []
-    for t in jieba.cut_for_search(query):
-        t = t.strip().lower()
-        if not t or t in _STOPWORDS:
-            continue
-        if len(t) > 1 or (keep_single_cjk and _is_cjk_char(t)):
-            tokens.append(t)
-    return tokens
+    return tokenize_normalized(query, keep_single_cjk=keep_single_cjk)
 
 
 def _select_t2(tokens: list[str]) -> list[str]:
@@ -193,8 +213,18 @@ def _select_t3(tokens: list[str]) -> list[str]:
     word existed — the query was not a dictionary word — so all tokens are
     kept); ``YARA pattern`` → [yara, pattern] (independent keywords, neither
     contains the other — nothing is dropped). The dual of T2.
+
+    B2 守卫（spec 2026-11-25 §5.3-1）：纯 ASCII 全形当且仅当真子串幸存数
+    ≥2 才可被消——部件唯一时全形保留（``ios``/``os`` ⇒ ios 留），否则近档
+    退化成裸片段查询（``os`` 搜遍全库的精度塌方形态）。
     """
-    rest = [t for t in tokens if not any(t != o and o in t for o in tokens)]
+    def keep(t: str) -> bool:
+        contained = {o for o in tokens if o != t and o in t}
+        if not contained:
+            return True
+        return t.isascii() and len(contained) < 2
+
+    rest = [t for t in tokens if keep(t)]
     return rest if rest else list(tokens)
 
 

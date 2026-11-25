@@ -16,7 +16,7 @@
     "server/services/snapshots.py:530:get_index_conn",
     "server/services/snapshots.py:547:get_index_conn",
     "server/services/snapshots.py:548:get_ledger_conn",
-    "server/vault/db/segments_sql.py:262:get_ledger_conn"
+    "server/vault/db/segments_sql.py:292:get_ledger_conn"
   ],
   "R6_identity_assignment": [],
   "R3_private_cross_dir": [
@@ -30,10 +30,9 @@
     "server/services/trash.py:38:_find_referrers",
     "server/services/trash.py:39:_iter_vault_md",
     "server/vault/db/graph_sql.py:14:_iter_vault_md",
-    "server/vault/db/segments_sql.py:166:_STOPWORDS",
-    "server/vault/orchestration/indexer.py:28:_clear_wikilink_cache,_resolve_wikilink",
-    "server/vault/orchestration/indexer.py:29:_tokenize_for_index",
-    "server/vault/orchestration/indexer.py:31:_iter_vault_md",
+    "server/vault/orchestration/indexer.py:30:_clear_wikilink_cache,_resolve_wikilink",
+    "server/vault/orchestration/indexer.py:31:_tokenize_for_index",
+    "server/vault/orchestration/indexer.py:33:_iter_vault_md",
     "server/vault/orchestration/refs.py:22:_find_referrers"
   ],
   "R5_upward_edges": []
