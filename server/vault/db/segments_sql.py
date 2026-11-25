@@ -4,9 +4,14 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections import defaultdict
+from itertools import product
 
 from ...core.privacy import privacy_clause
-from .fts_query import and_expr, exclude_code, near_expr, or_expr, phrase, prefix
+from .fts_query import and_expr, exclude_code, group, near_expr, or_expr, phrase, prefix
+
+#: near 档成员组合封顶（spec 2026-11-25 §5.2：FTS5 NEAR 参数只能是短语，
+#: 组内 OR 只能在顶层以 NEAR 组合笛卡尔积展开——积过大即降回 heads）。
+_NEAR_COMBO_CAP = 32
 
 
 def init_segments(conn: sqlite3.Connection) -> None:
@@ -472,6 +477,7 @@ def segments_search(
     include_code: bool = False,
     paths: list[str] | None = None,
     privacy_dirs: tuple[str, ...] = (),
+    families: tuple[frozenset[str], ...] = (),
 ) -> list[dict]:
     """Tiered FTS5 search over segments (spec: 2026-10-15-tiered-recall-design).
 
@@ -505,6 +511,11 @@ def segments_search(
     dirs excluded by a hard SQL clause on every tier (same truncation
     rationale as ``paths``); empty = untouched query (§4-1 byte-equivalence).
 
+    ``families`` (spec 2026-11-25 §5): 别名族（``fs.aliases.load_alias_families``
+    产出）——每个选中词元展开为组内 OR（strict AND 骨架/near 组合 cap 32/
+    relaxed 组覆盖/fuzzy 成员前缀），档位算子契约全部不动；``()`` ⇒ 四档
+    表达式逐字节等于无词表现状（§5.5 承重不变式的表达式半边）。
+
     Returns list of {"path": str, "score": float,
     "segments": [{"heading_path", "kind", "content", "score"}]}, top_k files,
     3 segments each. Raises ValueError for an unknown ``recall`` tier.
@@ -514,36 +525,46 @@ def segments_search(
     if paths is not None and not paths:
         return []
 
-    # 「query→档位→选中词元」共享序列 (query_tokens, spec 2026-11-24 §2): fuzzy
-    # = T4 (单字 CJK 保留, char* prefixing below), strict = T2, near/relaxed =
-    # T3 — empty selection short-circuits exactly where the old inline body did.
-    selected = query_tokens(query, recall)
-    if not selected:
+    # 「query→档位→选中词元（+别名族展开）」共享序列 (query_token_groups，
+    # spec 2026-11-24 §2 + 2026-11-25 §5.1): fuzzy = T4 (单字 CJK 保留, char*
+    # prefixing below), strict = T2, near/relaxed = T3 — empty selection
+    # short-circuits exactly where the old inline body did. families=() ⇒
+    # 每组单成员，四档表达式逐字节回到现状（§5.5）。
+    groups = query_token_groups(query, recall, families=families)
+    if not groups:
         return []
 
     if recall == "strict":
-        expr = and_expr([phrase(t) for t in selected])
+        expr = and_expr([group([phrase(m) for m in g]) for g in groups])
         return _search_single_match(conn, expr, top_k, expand, top_k * 3, paths,
                                     privacy_dirs=privacy_dirs)
 
     if recall == "near":
-        if len(selected) == 1:
-            # NEAR needs ≥2 phrases; a single token degrades to strict semantics.
-            expr = phrase(selected[0])
+        if len(groups) == 1:
+            # NEAR needs ≥2 phrases; a single group degrades to strict group
+            # semantics (spec §5.2/S4: 成员顶层 OR，单成员裸 phrase)。
+            expr = group([phrase(m) for m in groups[0]])
         else:
-            expr = near_expr(selected, NEAR_DISTANCE)
+            combos = list(product(*groups))
+            if len(combos) > _NEAR_COMBO_CAP:
+                # FTS5 NEAR 不接受嵌套 OR——成员组合笛卡尔积封顶（S1 家族
+                # 扇出封界），超限降回 heads（= 无展开表达式，宁缺毋滥）。
+                combos = [tuple(g[0] for g in groups)]
+            expr = or_expr([near_expr([phrase(m) for m in combo], NEAR_DISTANCE)
+                            for combo in combos])
         return _search_single_match(conn, expr, top_k, expand, top_k * 3, paths,
                                     privacy_dirs=privacy_dirs)
 
     if recall == "relaxed":
-        # Document-level AND (C5): one MATCH per token, intersect on path.
-        # A path hits iff every selected token has ≥1 row in it.
+        # Document-level AND (C5): one MATCH per GROUP, intersect on path.
+        # A path hits iff every group has ≥1 member row in it (别名族成员互为
+        # 替代，spec §5.2 coverage 分母按组计)。
         privacy_sql, privacy_params = privacy_clause(privacy_dirs, "s.path")
         best: dict[str, float] = {}  # path -> best -bm25 over all its token hits
         seg_tokens: dict[str, dict[int, set]] = defaultdict(lambda: defaultdict(set))
-        best_seg: dict[str, dict[str, tuple[int, str, str, str, float]]] = defaultdict(dict)
-        for t in selected:
-            expr = phrase(t)
+        best_seg: dict[str, dict[int, tuple[int, str, str, str, float]]] = defaultdict(dict)
+        for gi, g in enumerate(groups):
+            expr = group([phrase(m) for m in g])
             if not include_code:
                 expr = exclude_code(expr)
             where = "WHERE segments_fts MATCH ?"
@@ -565,21 +586,22 @@ def segments_search(
             for rowid, path, heading_path, kind, content, score in cursor.fetchall():
                 if -score > best.get(path, float("-inf")):
                     best[path] = -score
-                seg_tokens[path][rowid].add(t)
-                cur = best_seg[path].get(t)
+                seg_tokens[path][rowid].add(gi)
+                cur = best_seg[path].get(gi)
                 if cur is None or score < cur[4]:
-                    best_seg[path][t] = (rowid, heading_path, kind, content, score)
+                    best_seg[path][gi] = (rowid, heading_path, kind, content, score)
 
         if not best:
             return []
 
         # Coverage factor (spec §3.3, "具体实现时定"): the fraction of query
-        # tokens co-occurring in the path's densest segment. Under strict
+        # GROUPS co-occurring in the path's densest segment (别名族成员互为
+        # 替代——组是覆盖计数单位，spec 2026-11-25 §5.2). Under strict
         # doc-level AND every result path hits all tokens, so the literal
         # hit/total ratio would be a constant 1; this form keeps the same
         # shape (Σ best(-bm25) × coverage fraction) while actually ranking a
         # dense doc above a sparse high-score one (spec §7).
-        total = len(selected)
+        total = len(groups)
         scored = []
         for path, s in best.items():
             coverage = max(len(ts) for ts in seg_tokens[path].values()) / total
@@ -623,7 +645,7 @@ def segments_search(
     # fuzzy: single OR query with prefix shapes, document-level grouping.
     # v2b②: the Python-side grouping sort gets the relatedness tie-break
     # (strict/near above never pass it — their order is FTS built-in).
-    expr = or_expr([_fuzzy_part(t) for t in selected])
+    expr = or_expr([_fuzzy_part(m) for g in groups for m in g])
     if not include_code:
         expr = exclude_code(expr)
     limit = min(top_k * 10, _FUZZY_ROW_BUDGET_CAP)

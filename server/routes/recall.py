@@ -135,8 +135,12 @@ def register(app, ctx) -> None:
         # 同查询的 jieba 词元：仍是合法词元表，最坏高亮不中，与 [] 同降级面
         # （§2「或 []」口径）。
         from ..vault.db.segments_sql import query_tokens
+        from ..vault.fs.aliases import load_alias_families
         try:
-            tokens = query_tokens(query, tier)
+            # families：高亮口径 = 实际命中口径（搜「丢链」时正文「断链」要亮，
+            # spec §5.2；load 永不抛，故无需额外降级面）
+            tokens = query_tokens(query, tier,
+                                  families=load_alias_families(ctx.vault_dir))
         except Exception:
             tokens = []
         return {"results": results, "recall": tier, "tokens": tokens}

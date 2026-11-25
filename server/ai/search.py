@@ -190,10 +190,14 @@ def rag_search(
     """
     from ..vault.db.segments_sql import count_segments, segments_search
     from ..vault.db.graph_sql import graph_docs_for_tags
+    from ..vault.fs.aliases import load_alias_families
 
     weights = validate_weights(weights)
 
     vault = Path(vault_dir)
+    # 别名族每查询全量读（spec 2026-11-25 §5.4 裁决 D5：无缓存层；缺失/
+    # 畸形 ⇒ ()，展开即时死亡）。tag 轴 FTS 与裸查询轴同一 families 口径。
+    families = load_alias_families(vault)
 
     try:
         conn_cm = _open_conn(vault)
@@ -237,6 +241,7 @@ def rag_search(
                 return segments_search(
                     conn, query, top_k=top_k, expand=expand, recall=recall,
                     include_code=include_code, privacy_dirs=privacy_dirs,
+                    families=families,
                 )
 
             # Tag axis: the recall tier governs only the FTS part; tag hits are
@@ -263,7 +268,7 @@ def rag_search(
                 segments_search(
                     conn, rest, top_k=top_k, expand=expand, recall=recall,
                     include_code=include_code, paths=list(tag_hits),
-                    privacy_dirs=privacy_dirs,
+                    privacy_dirs=privacy_dirs, families=families,
                 )
                 if rest
                 else []

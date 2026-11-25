@@ -71,3 +71,93 @@ def test_query_tokens_keeps_duplicate_originals():
     assert out == ["设计", "设计"]
     out2 = query_tokens("丢链 丢链", "strict", families=FAMS)
     assert out2[:2] == ["丢链", "丢链"] and out2[2:] == ["断链"]
+
+
+# ── 四档表达式接入（Task 6）──────────────────────────────────────
+
+import pytest
+
+from server.vault.db import segments_sql
+from server.vault.fs.aliases import load_alias_families
+from server.vault.orchestration.indexer import index_segments
+
+
+@pytest.fixture()
+def captured_expr(monkeypatch):
+    """拦截 _search_single_match，捕获四档构建出的 MATCH 表达式。"""
+    seen: list[str] = []
+
+    def fake(conn, expr, *a, **k):
+        seen.append(expr)
+        return []
+
+    monkeypatch.setattr(segments_sql, "_search_single_match", fake)
+    return seen
+
+
+def test_strict_group_or_inside_and(db_conn, captured_expr):
+    from server.vault.db.segments_sql import segments_search as _ss
+    _ss(db_conn, "丢链 断链", recall="strict", families=FAMS)
+    # 两 token 都命中族（同族）：AND 骨架 + 组内显式括号 OR
+    assert captured_expr[0] == '("丢链" OR "断链") AND ("断链" OR "丢链")'
+
+
+def test_near_single_group_is_member_or(db_conn, captured_expr):
+    # S4：单组（单 token+族）= strict 组语义（成员顶层 OR）
+    from server.vault.db.segments_sql import segments_search as _ss
+    _ss(db_conn, "丢链", recall="near", families=FAMS)
+    assert captured_expr[0] == '("丢链" OR "断链")'
+
+
+def test_near_combos_within_cap(db_conn, captured_expr):
+    from server.vault.db.segments_sql import segments_search as _ss
+    # 样本用不可分解纯字母词（kw00 类会被轨 1 自分解，稀释表达式断言）
+    fams = (frozenset({"kwaa", "za"}), frozenset({"kwbb", "zb"}))
+    _ss(db_conn, "kwaa kwbb", recall="near", families=fams)
+    expr = captured_expr[0]
+    assert expr.startswith('NEAR("kwaa" "kwbb", 5) OR NEAR(')
+    assert expr.count("NEAR(") == 4  # 2×2 组合
+
+
+def test_near_combo_cap_degrades_to_heads(db_conn, captured_expr):
+    from server.vault.db.segments_sql import segments_search as _ss
+    # 成员用单字母：避免与查询 token 的子串互消（ma ⊂ kwaa 类碰撞改变组形）
+    fams = (
+        frozenset({"kwaa"} | {chr(97 + i) for i in range(5)}),
+        frozenset({"kwbb"} | {chr(107 + i) for i in range(5)}),
+    )
+    _ss(db_conn, "kwaa kwbb", recall="near", families=fams)
+    # 6×6=36 > cap 32 ⇒ 降回 heads：表达式逐字节等于无展开形态
+    assert captured_expr[0] == 'NEAR("kwaa" "kwbb", 5)'
+
+
+def test_fuzzy_members_join_or(db_conn, captured_expr):
+    from server.vault.db.segments_sql import segments_search as _ss
+    _ss(db_conn, "丢链", recall="fuzzy", families=FAMS)
+    assert captured_expr[0] == '-code : ("丢链" OR "断链")'
+
+
+# ── 真文件 e2e（装载面 + 检索面合流，strict 档跨词形命中）────────
+
+def test_aliases_file_e2e_strict(tmp_path, db_conn):
+    (tmp_path / "issue.md").write_bytes(
+        "rename 之后出现断链与死链问题\n".encode())
+    index_segments(db_conn, tmp_path, "issue.md")
+    (tmp_path / "index").mkdir()
+    (tmp_path / "index" / "aliases.md").write_bytes("- 丢链, 断链\n".encode())
+    fams = load_alias_families(tmp_path)
+    hits = segments_sql.segments_search(db_conn, "丢链",
+                                        recall="strict", families=fams)
+    assert [h["path"] for h in hits] == ["issue.md"]
+
+
+# ── 路由 tokens 键（成员入高亮口径）──────────────────────────────
+
+def test_route_tokens_include_family_members(client, vault_dir, db_conn):
+    (vault_dir / "index").mkdir(exist_ok=True)
+    (vault_dir / "index" / "aliases.md").write_bytes("- 丢链, 断链\n".encode())
+    resp = client.post("/api/ai/search",
+                       json={"query": "丢链", "recall": "strict", "top_k": 5})
+    assert resp.status_code == 200
+    tokens = resp.json()["tokens"]
+    assert tokens[0] == "丢链" and "断链" in tokens
