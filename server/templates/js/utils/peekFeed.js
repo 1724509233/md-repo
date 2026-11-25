@@ -5,7 +5,7 @@
 //   conflict ← status/kind === 'conflict'（当前无此类通知源——同步冲突以 .conflict- 文件存在，
 //     模板先行钉死，供未来通知化直用；前端消费面见 app.js onPeekPick 的映射备案）；
 //   proposals ← proposal_paths JSON 数组非空（N = 数组长度；kind 标记 review/proposals 但无 paths
-//     → 回落「有记忆提案，等您拿主意。」——读面 list_notifications 不带 kind 列，此支为防御）；
+//     → 回落「有提案，等您拿主意。」——读面 list_notifications 不带 kind 列，此支为防御）；
 //   failed ← status ∈ error|timeout|round_limit（bgagent 运行失败）；
 //   其余（普通 ok 报告 / collapsed）不入栈——要事优先（spec §4A 内容源，预览稿场景 8 算式）。
 // 文案红线：全中文、管家语气（沉稳不卖萌无 emoji）、禁 Python 串 API（casefold 事故家族）。

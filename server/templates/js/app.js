@@ -15,7 +15,6 @@ import { TopBar } from './components/TopBar.js'
 import { AIChatPanel } from './components/AIChatPanel.js'
 import { MobileSheet } from './components/MobileSheet.js'
 import { ConflictBanner } from './components/ConflictBanner.js'
-import { MemoryConsole } from './components/MemoryConsole.js'
 import { ProposalsPage } from './components/ProposalsPage.js'
 import { DocRelated } from './components/DocRelated.js'
 import { MonitorPage } from './components/MonitorPage.js'
@@ -51,19 +50,13 @@ const state = reactive({
   notifOpen: false,
   notifications: [],
   unreadCount: 0,
-  memoryOpen: false,      // 记忆控制台（桌面 in-flow 300px / 移动 ≤860px 全宽 overlay）
-  memoryDetail: null,     // 详情面提案 relpath（null = 队列面）
-  memoryReport: null,     // 报告深链 relpath（index/reports/**，通知 report_paths[0]；null = 未开；渲染归 L5）
   relOpen: false,         // 关联面开合（spec §6.4 候选①；≥1024 桌面浮层 / 861–1023 平板侧栏两态，2026-11-23 浮层化；内容 = 当前文档）
   relSheetOpen: false,    // 关联 bottom sheet 开合（spec §6.4 候选① 移动 ≤860px：80vh 抽屉）
   memoryStatus: null,     // GET /api/memory/status（九态 + 触发 + 召回 + snapshot 降级计数）
   recallDataVersion: 0,   // 召回数据版本号：每次搜索完成 / search_docs tool_result ++（§2 D2 事件失效：监控页 L2 静默重拉的客户端信号）
-  memoryProposals: null,  // GET /api/memory/proposals（null = 尚未轮询）
-  memoryReports: null,    // GET /api/memory/reports（报告渠道列表；null = 尚未轮询，[] = 轮询过但无报告）
   monitoring: false,      // 后台监控页 L1（独立页面，与 L0 控制台面板互斥；入口 window.openMonitorPage）
   settingsOpen: false,     // 设置浮层（spec 2026-11-22 §6 modal 改版：侧栏底部齿轮 + 深链 #settings；不占主页面，可与任何页面共存）
-  settingsTab: 'ai',       // 设置浮层开层段（T6）：'ai' 默认 / 'memory' = #memory 深链与记忆落点；
-                           // 与 memoryOpen（移动 overlay 专用）互不干涉
+  settingsTab: 'ai',       // 设置浮层开层段（T6）：值域 = SECTIONS 段 id，未知值兜底默认段 'ai'
   settingsCloseSeq: 0,     // 关闭请求信号（Escape 链最高优先支发；dirty 守卫在组件内，取消即不关）
   settingsSavedSeq: 0,     // 保存成功信号（组件 200 后递增）——config 改动不产 change_log 行，树靠它即时刷新
   privacyDirs: [],        // /api/docs 顶层 privacy_dirs 回显（spec 2026-11-18 §2.5，display-only：首段匹配挂锁/弱色，真源=config.yaml）
@@ -117,16 +110,6 @@ const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)'
 const desktopMq = window.matchMedia('(min-width: 1024px)')
 const isDesktop = ref(desktopMq.matches)
 desktopMq.addEventListener('change', (e) => { isDesktop.value = e.matches })
-// T8 清尾：记忆控制台挂载门（T6 备案 5 收口）。口径对齐深链改道阈值（openNotif 等
-// 均 `window.innerWidth > 860` → 设置浮窗记忆段）：console overlay 仅 ≤860 可达，
-// 故挂载门也用 matchMedia(≤860) 而非 isDesktop(1024)——861~1023 平板带同样退役，
-// 消除桌面/平板带 console-shell 与设置浮窗记忆 pane 的 MemoryConsole 双实例同 props 冗余取数。
-// 跨断点入宽带清 memoryOpen（跨断点清零规则同 watch(isDesktop) 口径）：壳卸载后旗标
-// 无人清 → 861~1023 带 backdrop（lg:hidden 不覆盖此带）悬空成不可关黑幕。
-const consoleMq = window.matchMedia('(max-width: 860px)')
-const isConsoleMobile = ref(consoleMq.matches)
-consoleMq.addEventListener('change', (e) => { isConsoleMobile.value = e.matches })
-watch(isConsoleMobile, (m) => { if (!m) { state.memoryOpen = false; state.memoryDetail = null; state.memoryReport = null } })
 
 /* ─── 沉浸式壳 W1 抽屉层（plan Task 3）───────────────────────────────────────
    桌面抽屉唯一源 = state.drawer（'file'|'trash'|null，2026-11-23 检索页收缩），计算属性统一喂模板；
@@ -538,19 +521,11 @@ async function pollChanges() {
   } catch (e) { }
 }
 
-// ─── 记忆控制台轮询（spec 2026-10-21 §7：status + proposals 每 30s）───
+// ─── 脉搏轮询：status + 回滚台账（spec 2026-10-21 §7：每 30s；提案列表由提案页自取）───
 async function pollMemory() {
   try {
     state.memoryStatus = await api.getMemoryStatus()
   } catch (e) { /* silent：保留旧脉搏 */ }
-  try {
-    const data = await api.getMemoryProposals()
-    state.memoryProposals = (data && data.proposals) || []
-  } catch (e) { /* silent */ }
-  try {
-    const rd = await api.getMemoryReports()
-    state.memoryReports = (rd && rd.reports) || []
-  } catch (e) { /* silent：保留旧列表 */ }
   try {
     const rc = await api.getRollbackCalls(20)
     state.rollbackCalls = (rc && rc.calls) || []
@@ -634,10 +609,10 @@ async function handleToolResult(evt) {
 }
 
 // 深链启动（P1-4）：boot 后 hash 带 #doc/ 则直接打开该文档；#settings → 打开设置浮层（spec 2026-11-22 §6 modal 改版）；
-// #memory → 浮窗 + 记忆段（沉浸式壳 T6，spec 2026-11-22-immersive-shell §6）
+// #memory 老深链 → 提案页重道（spec 2026-11-25 §2）
 function applyInitialHash() {
   if (location.hash === '#settings') { openSettingsPage(); return }
-  if (location.hash === '#memory') { openProposals(); return }   // 老深链重道（兼容钉：不得白屏/落回设置页记忆段）
+  if (location.hash === '#memory') { openProposals(); return }   // 老深链重道（兼容钉：不得白屏/落回设置页）
   if (location.hash === '#prop' || location.hash.startsWith('#prop/')) {
     openProposals(location.hash === '#prop' ? null : decodeURIComponent(location.hash.slice(6)))
     return
@@ -716,7 +691,7 @@ function onRunDone(payload) {
 }
 
 // pick 落点分派（dest ∈ memory|monitor|conflict|chat）：
-//   memory → 设置浮窗记忆段（T6 通道）；monitor → 监控页（run 健康/冲突计数所在）；
+//   memory → 提案页（dest 键沿用历史命名；spec 2026-11-25 入口改道）；monitor → 监控页（run 健康/冲突计数所在）；
 //   chat → 开聊天浮窗并清该条（回复是一次性纸条）；
 //   conflict → 批准备案映射到监控页：ConflictBanner 是「编辑器写冲突」live 横幅（state.conflict
 //     由 tool_result 竞态注入，无通知行来源，peek 无从构造其载荷）；同步冲突以 .conflict- 文件
@@ -735,7 +710,7 @@ function onPeekPick(item) {
 // 右槽持久化（T1 loadSlots/saveSlots 在此接 right 键）：仅 AI 图钉写槽（spec §3 右槽二选一）。
 // 2026-11-23 用户拍板关联浮层化 = 即开即关浮层，'rel' 槽值退役（loadSlots 对遗留 'rel' 仍
 // 容忍读到，boot 无消费支路，下次写槽自然覆盖）。移动态不改写桌面槽位意图（跨断点红线：
-// 移动旗标另路，不擦桌面记忆）。
+// 移动旗标另路，不擦桌面旗标）。
 function persistRightSlot() {
   if (!isDesktop.value) return
   slots.value.right = state.chatPinned ? 'ai' : null
@@ -797,7 +772,7 @@ async function trashAct(action, payload) {
     }
     return true
   } catch (e) {
-    // 409 = 恢复冲突（原路径已存在，如记忆控制台 rollback 已回滚，design §11-6）
+    // 409 = 恢复冲突（原路径已存在，如提案回滚已回滚，design §11-6）
     if (String(e.message).includes('409')) showToast('原路径已存在，无法恢复：换一个恢复目标路径，或先清理该路径下的同名文件')
     else showToast('操作失败: ' + e.message)
     return false
@@ -814,7 +789,7 @@ function activePanelCfg() {
   return panels.find(p => p.id === activePanel.value) || panels[0]
 }
 
-// ─── rail 记忆槽徽标（定稿 2026-10-23：需人参与态总和 = 待审 + failed；0 → 不渲染；
+// ─── rail 提案槽徽标（定稿 2026-10-23：需人参与态总和 = 待审 + failed；0 → 不渲染；
 //     hover title = 分解构成「待审 N · 失败 M」，同设计稿场景 02 口径）───
 const badgeParts = computed(() => {
   const bs = (state.memoryStatus && state.memoryStatus.proposals && state.memoryStatus.proposals.by_status) || {}
@@ -823,7 +798,7 @@ const badgeParts = computed(() => {
   return { awaiting, failed, total: awaiting + failed }
 })
 
-// rail 回收站徽标 = 回收站文件总数（0 → 不渲染，同记忆徽标模式）
+// rail 回收站徽标 = 回收站文件总数（0 → 不渲染，同徽标模式）
 const trashCount = computed(() => state.trashItems.reduce((n, b) => n + ((b.files || []).length), 0))
 
 // FAB 聚合徽标（沉浸式壳 W1，plan Task 2）：三键 = trash / notif / memory（memory = 待审 + failed，
@@ -844,24 +819,15 @@ function openDocFace() {
   else state.relOpen = !state.relOpen
 }
 
-// 详情面「来源」跳转：打开原文（移动端先收起 console overlay，否则 editor 被盖住）
-function onMemoryOpenDoc(path) {
-  if (window.innerWidth <= 860) state.memoryOpen = false
-  openDoc(path)
-}
-
 // ─── 后台监控页 L1（定稿设计 design/console-v4-watch.html 场景 02 · 非对称网格 02E）：
 //     本阶段唯一入口 window.openMonitorPage()（Phase B 的 L0「后台 →」调它；不加顶栏按钮）。
-//     互斥契约：开页 → L0 面板收起；「← 返回文档」→ 面板不自动重开（重入走 rail【记忆】）───
+//     互斥契约：开页 → L0 面板收起；「← 返回文档」→ 面板不自动重开（重入走 rail【提案】）───
 function openMonitorPage() {
   clearTimeout(monBackT)                       // 返回动画窗口内重入：取消挂起的收起
   const el = document.querySelector('.mwrap')
   if (el) el.classList.remove('mp-out')        // 清残留退场类（fill:both 会在重新显示时重放淡出）
   state.drawer = null                          // 桌面（T3）：开监控收子页抽屉，单浮层不叠浮
   state.monitoring = true
-  state.memoryOpen = false
-  state.memoryDetail = null
-  state.memoryReport = null
 }
 
 // ─── 设置浮层（spec 2026-11-22 §6 modal 改版）：入口 = rail 底部齿轮钮 / 深链 #settings
@@ -869,8 +835,8 @@ function openMonitorPage() {
 //     关闭（X / backdrop / Escape）一律经组件 requestClose——dirty 时组件内原生 confirm，
 //     取消即不关，app 只接组件 @close 落地。转场全归 CSS 折叠壳家族（style.css st-modal 族，
 //     MobileSheet/panel-shell 纪律），JS 无退场定时器。齿轮钮常驻可见，开态挂 .on ───
-// T6 tab 扩参：'memory' = #memory 深链 / FAB 记忆落点 / 通知深链改道（经 state.settingsTab
-// 下传组件 initialTab，开层直落记忆段）；无参调用（齿轮 / window.openSettingsPage 外链 /
+// T6 tab 扩参：tab 值域 = SECTIONS 段 id（经 state.settingsTab 下传组件 initialTab，开层直落该段）；
+// 无参调用（齿轮 / window.openSettingsPage 外链 /
 // @click 原生事件对象）一律兜底默认段——既有调用方零破坏。
 function openSettingsPage(tab) {
   state.settingsTab = (typeof tab === 'string' && tab) ? tab : 'ai'
@@ -1050,9 +1016,6 @@ export function createApp() {
             state.view = 'home'         // 三补③（与 watch(isDesktop) 链双保险）：检索页旗标不得携进移动壳
             if (location.hash === '#search') history.replaceState(null, '', location.pathname)
             if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppRel = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
-            state.memoryOpen = false    // resize 切入移动端：关闭控制台（不携 in-flow 态进 overlay 态）
-            state.memoryDetail = null
-            state.memoryReport = null
             state.relOpen = false       // resize 切入移动端：收起关联侧栏（同纪律；sheet 由入口重开）
             state.relSheetOpen = false
           }
@@ -1128,7 +1091,7 @@ export function createApp() {
         bootRestoreSession()   // 会话启动恢复（spec §2.5）：非阻塞渲染，内部 catch 静默
         loadTrash()   // rail 徽标 = 回收站文件总数，初始取一次
         setInterval(pollChanges, 10000)
-        // 通知 + 记忆共用一个 30s 定时器：同周期串行触发两次取数（合并前为两个独立 30s 定时器）
+        // 通知 + 脉搏共用一个 30s 定时器：同周期串行触发两次取数（合并前为两个独立 30s 定时器）
         setInterval(() => { pollNotifications(); pollMemory() }, 30000)
         pollNotifications()
         pollMemory()
@@ -1182,10 +1145,6 @@ export function createApp() {
           else if (state.relSheetOpen) state.relSheetOpen = false
           else if (state.relOpen) state.relOpen = false
           else if (state.tocOpen) toggleToc()
-          // 记忆台先于 AI 面板（2026-11-19 用户定案）：记忆控制台开着时 Esc 先关台
-          // 关台同 @close 集合（目检轮 B）：只清 open 会让详情面/报告（含 rsn-ta）
-          // 保持挂载——面板关了残面犹在，下次开台直落旧详情
-          else if (state.memoryOpen) { state.memoryOpen = false; state.memoryDetail = null; state.memoryReport = null }
           else if (state.aiOpen) toggleAI(false)
           else if (state.monitoring) exitMonitorPage()
           else if (state.searchDrawerOpen) state.searchDrawerOpen = false
@@ -1279,7 +1238,7 @@ export function createApp() {
         })
 
         // vault 软链跳转（单一委托 click）：作用域严格限定 #preview（预览区）与 #ai-messages（AI 聊天容器）；
-        // MemoryConsole 监控页不接跳转。活链带 data-vault-path（死链/歧义无该属性 → 选择器不命中，本就不可点）。
+        // 监控页不接跳转。活链带 data-vault-path（死链/歧义无该属性 → 选择器不命中，本就不可点）。
         // 点击落账（spec 2026-11-13 §4.4）：openDoc 之前发出、不 await（fire-and-forget，恒 204）；
         // filetree 点击无 md-softlink 不经过此处（D5 不落账）；未遂点击（openDoc 404）不补记（D8）。
         // 修饰键（P2⑥ / I-1，见函数体内注）：alt 不落账先放行；meta/ctrl 先落账后自开新标签；均不进站内切换。
@@ -1362,9 +1321,8 @@ export function createApp() {
         await api.markNotificationsRead({ ids: [n.id] })
         state.notifications = state.notifications.filter(x => x.id !== n.id)
         state.unreadCount = Math.max(0, state.unreadCount - 1)
-        // 深链：本次 run 产出的 proposal_paths（JSON 字符串）→ 记忆台开在首个提案的详情面
-        // （T6 桌面/平板带 >860 改道：设置浮窗 + 记忆段，memoryDetail 经 state 下传 pane 实例；
-        //   ≤860 移动 console overlay 原样）
+        // 深链：本次 run 产出的 proposal_paths（JSON 字符串）→ 提案页选中首个提案
+        // （spec 2026-11-25 入口改道，双端统一）
         let paths = []
         try {
           paths = n.proposal_paths ? JSON.parse(n.proposal_paths) : []
@@ -1373,9 +1331,8 @@ export function createApp() {
           openProposals(paths[0])   // 通知提案深链 → 提案页选中该记录（spec 2026-11-25 入口改道）
           return
         }
-        // 深链：本次 run 写出的报告渠道文件（index/reports/**，JSON 字符串）→ 记忆台报告面
-        // （proposal_paths 为空时才走到这里，由上方 return 保证；渲染归 L5；T6 桌面改道同口径，
-        //   通知点报告深链仍可达报告面 = 浮窗记忆段第三面）
+        // 深链：本次 run 写出的报告渠道文件（index/reports/**，JSON 字符串）→ 按文档打开
+        // （proposal_paths 为空时才走到这里，由上方 return 保证；报告面退役，报告留监控页口径）
         let rpaths = []
         try {
           rpaths = n.report_paths ? JSON.parse(n.report_paths) : []
@@ -1418,14 +1375,14 @@ export function createApp() {
       }
 
       return {
-        state, editorPaneRef, fileTreeRef, aiChatRef, fabRef, isDesktop, isConsoleMobile, ICONS,
+        state, editorPaneRef, fileTreeRef, aiChatRef, fabRef, isDesktop, ICONS,
         activePanel, panels, activePanelCfg,
         panelDrawerOpen, panelWidth, treePinned, toggleTreeSlot,
         docHeadSegs, docPrivate, hasDoc, onRevealTree,
         onRailClick, onTreeSelect, onSearchPick,
         onFabPick, fabBadges,
         onRunDone, onPeekPick, toggleChatPin,
-        onMemoryOpenDoc, openDocFace, badgeParts, trashCount, openMonitorPage, exitMonitorPage, openSettingsPage, onSettingsClosed, pollMemory,
+        openDocFace, badgeParts, trashCount, openMonitorPage, exitMonitorPage, openSettingsPage, onSettingsClosed, pollMemory,
         goHome, openTrashFace, openProposals, onProposalsPick,
         searchDrawerTouchStart, searchDrawerTouchMove, searchDrawerTouchEnd,
         loadDocs, openDoc, saveWithRetry, downloadDoc, setMode,
@@ -1450,11 +1407,11 @@ export function createApp() {
               @click="onRailClick(p)">
               <span class="ricon" v-html="p.icon"></span>
               <span class="rlabel">{{ p.label }}</span>
-              <!-- 回收站徽标 = 文件总数（0 不渲染，同记忆徽标 .badge 模式） -->
+              <!-- 回收站徽标 = 文件总数（0 不渲染，同徽标 .badge 模式） -->
               <span v-if="p.id === 'trash' && trashCount > 0" class="badge">{{ trashCount > 99 ? '99+' : trashCount }}</span>
             </button>
             <div class="rsep"></div>
-            <!-- 提案页槽位（spec 2026-11-25 §2；原记忆控制台槽改道——「记忆」文案退役，用户拍板）：
+            <!-- 提案页槽位（spec 2026-11-25 §2；原控制台槽改道（文案已拍板）：
                  徽标 = 需人参与态总和（待审 + failed，定稿 2026-10-23；0 不渲染；hover title 分解构成） -->
             <button type="button"
               class="rbtn" :class="{ on: state.view === 'proposals' }"
@@ -1508,29 +1465,6 @@ export function createApp() {
             <TrashPanel :items="state.trashItems" />
           </div>
         </div>
-
-        <!-- 记忆控制台（T6 退移动专属 + T8 挂载门收口）：≤860px 全宽 overlay 原样（design/memory-console-design.html，
-             关闭态 width 0 + 无指针事件；面切换 opacity+transform，见 style.css）；
-             桌面/平板带退役改 v-if="isConsoleMobile"（matchMedia ≤860，口径同 openNotif 的 >860 改道）——
-             原 lg:hidden 仅 CSS 隐身、组件仍常驻挂载，与设置浮窗记忆 pane 双实例冗余取数；
-             记忆入口 = FAB→设置浮窗→记忆段（spec §6） -->
-        <div id="memory-console-shell" class="console-shell" v-if="isConsoleMobile" :class="{ open: state.memoryOpen }">
-          <MemoryConsole :open="state.memoryOpen" :detail="state.memoryDetail" :report="state.memoryReport"
-            @pick="state.memoryDetail = $event"
-            @back="state.memoryDetail = null"
-            @report-pick="state.memoryReport = $event"
-            @report-back="state.memoryReport = null"
-            @close="state.memoryOpen = false; state.memoryDetail = null; state.memoryReport = null"
-            @actioned="pollMemory()"
-            @open-doc="onMemoryOpenDoc($event)" />
-        </div>
-
-        <!-- 移动端（≤860px）记忆控制台 overlay backdrop（T6：lg:hidden 与容器同退；
-             ≥861px 另由 style.css ID 规则隐藏，双保险） -->
-        <div id="memory-console-backdrop"
-          class="fixed inset-0 bg-black/30 z-40 lg:hidden" aria-hidden="true"
-          :class="{ hidden: !state.memoryOpen }"
-          @click="state.memoryOpen = false"></div>
 
         <!-- 移动端文件面板 overlay backdrop（<1024px，spec §3.5） -->
         <div class="file-overlay-backdrop fixed inset-0 bg-black/30 z-30 lg:hidden" aria-hidden="true"
@@ -1613,7 +1547,7 @@ export function createApp() {
               </section>
               <aside class="rel-side" :class="{ open: state.relOpen }">
                 <DocRelated v-if="state.relOpen" :path="state.currentPath"
-                  @open-doc="onMemoryOpenDoc($event)" @close="state.relOpen = false" />
+                  @open-doc="openDoc($event)" @close="state.relOpen = false" />
               </aside>
             </div>
             <!-- 后台监控页 L1（非对称网格 02E：1200px 双列 1:1.6，≤1023px 单列零重排） -->
@@ -1675,7 +1609,7 @@ export function createApp() {
           <div id="rel-sheet" class="rel-sheet" :class="{ open: state.relSheetOpen }">
             <div class="rel-sheet-handle" @click="state.relSheetOpen = false"></div>
             <DocRelated v-if="state.relSheetOpen" :path="state.currentPath"
-              @open-doc="onMemoryOpenDoc($event)" @close="state.relSheetOpen = false" />
+              @open-doc="openDoc($event)" @close="state.relSheetOpen = false" />
           </div>
 
           <!-- 沉浸式壳 W1（plan Task 2/3）：左下全局入口扇弧——桌面专属（isDesktop = matchMedia 1024px，
@@ -1736,11 +1670,8 @@ export function createApp() {
 
         <!-- 设置浮层（spec 2026-11-22 §6 modal 改版：backdrop + 居中对话框自持壳，
              fixed 顶层常驻，折叠态 visibility 归 CSS 壳家族；关闭统一经组件 dirty 守卫，
-             app 只接 @close 落地清 state 与深链 hash；T6：initialTab ← settingsTab（#memory 深链
-             直落记忆段）、memoryBadge ← badgeParts.total（与 FAB 设置子钮同口径）；
-             记忆段事件上抛：actioned → 立即重轮询、open-doc → 开原文（浮层不自动关，dirty 语义保持） -->
-        <SettingsPage :initial-tab="state.settingsTab" :memory-badge="badgeParts.total"
-          @close="onSettingsClosed()" @actioned="pollMemory()" @open-doc="onMemoryOpenDoc($event)" />
+             app 只接 @close 落地清 state 与深链 hash；initialTab ← state.settingsTab（开层直落该段） -->
+        <SettingsPage :initial-tab="state.settingsTab" @close="onSettingsClosed()" />
       </div>
     `,
     methods: {
@@ -1767,7 +1698,6 @@ export function createApp() {
   app.component('AIChatPanel', AIChatPanel)
   app.component('MobileSheet', MobileSheet)
   app.component('ConflictBanner', ConflictBanner)
-  app.component('MemoryConsole', MemoryConsole)
   app.component('DocRelated', DocRelated)
   app.component('MonitorPage', MonitorPage)
   app.component('Home', Home)

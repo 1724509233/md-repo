@@ -110,3 +110,56 @@ def test_queue_card_visual_parity():
     for cls in (".pp-tchip", ".pp-actor", ".pp-spill", ".pp-time", ".pp-card-title"):
         assert cls in css, f"style.css 缺 {cls}"
     assert ".pp-card-title {" in css and "var(--serif)" in css
+
+
+# ── Task 4：MemoryConsole 整体退役 ────────────────────────────────────────────
+
+def _all_js_texts() -> dict[str, str]:
+    """app.js + components/*.js + utils/*.js 全量文本（退役扫面口径）。"""
+    out = {"app.js": _app()}
+    for p in sorted((JS / "components").glob("*.js")):
+        out[p.name] = p.read_text(encoding="utf-8")
+    for p in sorted((JS / "utils").glob("*.js")):
+        out[p.name] = p.read_text(encoding="utf-8")
+    return out
+
+
+def test_entry_retarget_locks():
+    """补钉（Task 4 整删 test_console_shell_mobile_only/test_memory_in_settings 后保活）：
+    通知深链双支改道（提案记录/报告文件）、#memory 双点重道、设置 initialTab 挂传、
+    fabBadges 分解键——现役行为，回归锁。"""
+    app = _app()
+    seg = app[app.index("async function openNotif"):app.index("function relativeTime")]
+    assert "openProposals(paths[0])" in seg          # proposal_paths → 提案页选中
+    assert "openDoc(rpaths[0])" in seg               # report_paths → 报告按文档打开
+    assert "openSettingsPage('memory')" not in app
+    assert app.count("#memory") >= 2                 # boot + hashchange 双点
+    assert ':initial-tab="state.settingsTab"' in app
+    assert "memoryAwaiting: badgeParts.value.awaiting" in app
+    assert "memoryFailed: badgeParts.value.failed" in app
+
+
+def test_memory_console_retired():
+    """Task 4 退役钉：全 js/ 无 MemoryConsole 符号；app.js 无 memoryOpen/memoryDetail/memoryReport/
+    isConsoleMobile/memoryProposals/memoryReports；SettingsPage 无 memory 段；style.css 无 console 面规则。"""
+    for name, src in _all_js_texts().items():
+        assert "MemoryConsole" not in src, f"{name} 仍含 MemoryConsole 符号"
+    app = _app()
+    for dead in ("memoryOpen", "memoryDetail", "memoryReport", "isConsoleMobile",
+                 "memoryProposals", "memoryReports"):
+        assert dead not in app, f"app.js 仍引用 {dead}"
+    sp = _comp("SettingsPage.js")
+    assert "section === 'memory'" not in sp, "SettingsPage 仍有 memory 段"
+    assert "memoryBadge" not in sp, "SettingsPage 仍有 memoryBadge"
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    for sel in ("#memory-console", ".console-shell", ".st-pane-memory"):
+        assert sel not in css, f"style.css 仍有 {sel} 规则"
+
+
+def test_naming_sweep_no_memory_word():
+    """命名纪律全局扫（spec 2026-11-25）：js/ 全部文本不出现「记忆」二字。
+    豁免：MonitorPage.js（「记忆运行时」监控页标题与在页文案，不在本 spec 命名纪律范围）。"""
+    for name, src in _all_js_texts().items():
+        if name == "MonitorPage.js":
+            continue
+        assert "记忆" not in src, f"{name} 仍有「记忆」字样"

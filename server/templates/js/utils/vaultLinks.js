@@ -206,7 +206,7 @@ export function wikilinkToMd(text) {
 
 // ─── URL 深链（P1-4）：#doc/<encodeURIComponent(path)>[?mode=edit] ───
 // 中文/空格/# 经 encodeURIComponent 往返无损；预览为缺省，仅 edit 进 URL；
-// 面板开关（AI/记忆/监控）是会话瞬态，不进 URL（YAGNI）。
+// 面板开关（AI/提案/监控）是会话瞬态，不进 URL（YAGNI）。
 export function docHash(path, { edit = false } = {}) {
   return '#doc/' + encodeURIComponent(path) + (edit ? '?mode=edit' : '')
 }

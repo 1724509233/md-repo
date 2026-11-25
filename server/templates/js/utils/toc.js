@@ -3,7 +3,7 @@
  * 条目真值 = 渲染 DOM（#preview h1–h3，h4+ 忽略，D2）：renderer.heading 写入的
  * sec-N id + data-line（源串行走登记，见 markdown.js「TOC 标题注册表」）随条目读出。
  * 预览跳转 = previewEl 作用域内按 id 查找（sec-N 编号被 renderMarkdown 的三个消费者
- * 各自重置，全局 getElementById 会命中记忆控制台/AI 聊天中的同序号标题）→ scrollIntoView +
+ * 各自重置，全局 getElementById 会命中聊天区的同序号标题）→ scrollIntoView +
  * .heading-flash 闪光（与跨文档深链同一视觉语言，app.js openDoc 抽成此处复用）；
  * 编辑态 = 行号 → 整行选中（selectionStart/End）+ scrollTop。
  * scrollspy 仅浮层开启期间挂（rAF 节流，关闭即解绑 = 常态零开销），仅预览态有效

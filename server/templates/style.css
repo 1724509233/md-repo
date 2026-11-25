@@ -58,8 +58,8 @@ input:focus-visible, textarea:focus-visible { box-shadow: 0 0 0 2px var(--paper)
    #ai-panel / .search-drawer / .rel-sheet 三外壳与内容滚动区全集，零补挂即达标；safe-area
    env(safe-area-inset-bottom) 同集合实况：三件已在位（各自的移动态全出血规则块内，
    均带 P1-7 注释），桌面态 #ai-panel 非全出血无需补。 */
-#ai-panel, .search-drawer, .rel-sheet, .console-shell, .panel-shell,
-.sp-results, .notif-list, .toc-list, .c-scroll, .m-scroll, .rel-scroll,
+#ai-panel, .search-drawer, .rel-sheet, .panel-shell,
+.sp-results, .notif-list, .toc-list, .m-scroll, .rel-scroll,
 .search-dropdown { overscroll-behavior: contain; }
 
 /* ============ UI 铬件文本禁选（P2 目检轮）============ */
@@ -953,26 +953,13 @@ pre code.hljs { background: transparent; padding: 0; }
   #search-drawer, #search-drawer-backdrop { display: none; }
 }
 
-/* ============ 记忆控制台：300px 审查面板（设计稿 design/memory-console-design.html，spec 2026-10-21 §7）============ */
-/* 容器：关闭态 width 0（不占位、不可点、visibility 出 Tab 序）；.open 300px。开合为瞬时宽切换 + 面入场 opacity+transform，
-   宽度无过渡 → 主区一次性布局，不做逐帧回流；面切换仅 8px 位移 + 淡入。
-   P2 目检轮：width:0+overflow:hidden 子树（含 rsn-ta）仍 Tab 可达 → 关闭态 visibility:hidden；
-   桌面瞬时族无过渡、零孤儿延迟；移动滑入形态在下方 ≤860 块并入 transform 过渡（delay .38s） */
-.console-shell {
-  flex-shrink: 0; width: 0; position: relative; overflow: hidden;
-  background: var(--paper); border-right: 1px solid var(--line);
-  opacity: 0; pointer-events: none; visibility: hidden;
-}
-.console-shell.open { width: 300px; opacity: 1; pointer-events: auto; visibility: visible; }
-#memory-console-shell > .c-face { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--paper); }
-#memory-console-shell > .c-face.out { opacity: 0; pointer-events: none; }
+/* ============ 审查面板共享词表（原记忆控制台 300px 审查面板面——设计稿 design/memory-console-design.html，
+   spec 2026-10-21 §7；面板壳（300px 定宽壳与移动 overlay 态）已随组件退役删除，
+   本分节存留 = 监控页/关联面/回收站等面复用的卡族与排版词表）============ */
 @keyframes cFaceIn { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
-#memory-console-shell > .c-face.anim { animation: cFaceIn .2s cubic-bezier(.32,.72,0,1) both; }
 /* 头（复用现有 .p-head/.ptitle/.pcount；补黄铜 15px 图标位） */
 .p-head .picon { width: 15px; height: 15px; color: var(--brass); display: flex; }
 .p-head .picon svg { width: 100%; height: 100%; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-/* 主滚动区 */
-.c-scroll { flex: 1; overflow-y: auto; min-height: 0; position: relative; z-index: 1; }
 
 /* 分区头 */
 .c-sec { padding: 12px 12px 4px; }
@@ -1004,16 +991,6 @@ pre code.hljs { background: transparent; padding: 0; }
 .q-empty .ring svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .q-empty .t1 { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
 .q-empty .t2 { font-size: 11px; color: color-mix(in srgb, var(--ink-soft) 65%, transparent); line-height: 1.6; }
-
-/* 脉搏：by_status 3×3（API 恒定 9 格） */
-.p-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 0 2px; }
-.p-tile { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-width: 0; }
-.p-tile .k { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.p-tile .v { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 14px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; margin-top: 1px; }
-.p-tile .v.zero { color: color-mix(in srgb, var(--ink-soft) 50%, transparent); }
-.p-tile.hot { border-color: color-mix(in srgb, var(--brass) 45%, var(--line)); background: color-mix(in srgb, var(--brass) 8%, var(--surface)); }
-.p-tile.hot .v { color: var(--brass); }
-.p-tile.err .v { color: #ef4444; }
 /* trigger 行：触发 X/Y + 进度条 + 今日 run 预算 */
 .tr-rows { display: flex; flex-direction: column; gap: 6px; padding: 0 2px; margin-top: 9px; }
 .tr-row { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
@@ -1100,17 +1077,8 @@ details.d-sec .body { padding: 8px 12px 14px; }
 .btn-rej:hover:not(:disabled) { color: #ef4444; border-color: color-mix(in srgb, #ef4444 45%, var(--line)); }
 /* 拒绝理由（必填；展开在动作行之上，输入非空前提交禁用） */
 .rsn { padding: 0 12px 10px; border-top: 1px dashed color-mix(in srgb, var(--line) 90%, transparent); }
-.rsn-hint { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 10.5px; color: var(--ink-soft); display: flex; align-items: center; gap: 6px; margin: 8px 0 7px; }
-.rsn-hint .req { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 9px; color: #fff; background: #ef4444; border-radius: 4px; padding: 0 4px; }
-.rsn-ta { width: 100%; min-height: 64px; resize: vertical; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 12px; line-height: 1.65; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-.rsn-ta:focus-visible { outline: none; border-color: color-mix(in srgb, var(--brass) 55%, var(--line)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brass) 12%, transparent); }
-.rsn-sub { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 12px; font-weight: 600; margin-top: 8px; width: 100%; border-radius: 8px; padding: 8px 0; background: #ef4444; color: #fff; border: none; cursor: pointer; opacity: .45; }
-.rsn-sub.ok { opacity: 1; }
 /* 确认之后：状态翻转 + 执行器落地 + change_log 轨迹 */
 .done { padding: 0 12px 12px; border-top: 1px dashed color-mix(in srgb, var(--line) 90%, transparent); animation: cFaceIn .25s cubic-bezier(.32,.72,0,1) both; }
-.done-k { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #059669; display: flex; align-items: center; gap: 6px; margin: 10px 0 8px; }
-.done-k svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.done-file { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--ink); background: color-mix(in srgb, #059669 7%, transparent); border: 1px solid color-mix(in srgb, #059669 30%, var(--line)); border-radius: 7px; padding: 7px 9px; word-break: break-all; margin-bottom: 8px; }
 .done-meta { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px; color: var(--ink-soft); margin-bottom: 8px; }
 .log-trail { display: flex; flex-direction: column; gap: 5px; }
 .log-line { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px; color: var(--ink-soft); }
@@ -1125,34 +1093,14 @@ details.d-sec .body { padding: 8px 12px 14px; }
 /* rail 通知槽位徽标（= 待审队列长度，0 时不渲染） */
 .rbtn .badge { position: absolute; top: 3px; right: 6px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--brass); color: #fff; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--surface); }
 
-/* 移动端（≤860px）：面板全宽 overlay（同现有 MobileSheet 抽屉模式：transform 滑入 + backdrop），rail 48px 由媒体查询自适应 */
-@media (max-width: 860px) {
-  .console-shell {
-    position: fixed; left: 0; right: 0; top: 0; bottom: 0;
-    width: 100% !important; z-index: 45; border-right: none;
-    transform: translateX(-102%); transition: transform .38s cubic-bezier(.32,.72,0,1), visibility 0s .38s; /* visibility:hidden 承桌面基础态；滑出收尾才隐 */
-  }
-  .console-shell.open { transform: translateX(0); visibility: visible; transition: transform .38s cubic-bezier(.32,.72,0,1), visibility 0s 0s; }
-}
-@media (min-width: 861px) {
-  #memory-console-backdrop { display: none; }
-}
+/* 移动端（≤860px）rail 48px 由媒体查询自适应（原 console-shell 移动 overlay 块已随组件退役删除） */
 @media (prefers-reduced-motion: reduce) {
-  #memory-console-shell > .c-face.anim,
-  .st-pane-memory > .c-face.anim { animation: none; }
-  .console-shell, .console-shell.open { transition: none; }
   .spill.awaiting::before { animation: none; }
   .done { animation: none; }
 }
 
-/* ============ 设置浮窗 · 记忆 pane（沉浸式壳 T6，plan 2026-11-22-immersive-shell Task 6；spec §6）
-   MemoryConsole 三面整体迁入 st-body：宽度随 pane、卡壳圆角沿 mcard 视觉语言；
-   面 = 流内静态（非 #memory-console-shell 的 absolute inset 面），滚动归 st-modal-body，
-   pane 本体 overflow:auto 兜底。st-nav「记忆」段徽标 = badgeParts.total（>0 才画，
-   激活态反色保可读）。组件 scoped ref 双实例隔离（Review Focus 3），数据 app 30s 轮询下传。 ============ */
-.st-pane-memory { overflow: auto; }
-.st-pane-memory > .c-face { display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
-.st-pane-memory > .c-face.anim { animation: cFaceIn .2s cubic-bezier(.32,.72,0,1) both; }
+/* ============ 设置浮窗 · 分段导航（st-nav 族；桌面左列锚点 / ≤639 顶部分段钮。
+   徽标反色 = 激活态黄铜实心 → 徽标纸色，保可读。原「记忆 pane」段已随组件退役删除。）============ */
 .st-nav-btn { display: flex; align-items: center; gap: 6px; }
 .st-nav-ic { display: inline-flex; flex-shrink: 0; }
 .st-nav-ic svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
@@ -1435,21 +1383,10 @@ details.d-sec .body { padding: 8px 12px 14px; }
 .rpt-md hr { border: none; border-top: 1px dashed color-mix(in srgb, var(--line) 85%, transparent); margin: 12px 0; }
 .rpt-md .code-block { margin: 8px 0; }
 .rpt-md .code-block pre { font-size: 11px; padding: 9px 10px; }
-/* 报告面深链 sweep：JS 同详情面口径在 [data-face="report"] 上挂 .mp-deep（MemoryConsole rptDeepT），
-   既有规则（动效层 ⑤）作用域仅 detail → 报告面标题（同构 .d-title）在此补齐同一 sweep。
-   T6：去 #memory-console-shell 前缀升为属性级全局选择器——data-face 仅 MemoryConsole 面根使用，
-   双实例（移动 console-shell + 设置浮窗记忆 pane）同吃同一 sweep */
-[data-face="report"].mp-deep .d-title { position: relative; }
-[data-face="report"].mp-deep .d-title::after {
-  content: ''; position: absolute; left: 0; bottom: -3px; width: 100%; height: 2px;
-  background: linear-gradient(90deg, var(--brass), color-mix(in srgb, var(--brass) 55%, transparent));
-  border-radius: 2px; transform-origin: left center;
-  animation: marker-sweep .4s var(--ease) 120ms both;
-}
-/* 动效降级（本分节新增件：L0 降级 chip 增长脉冲 + 报告面深链 sweep） */
+/* 报告面深链 sweep 已随组件退役删除（含动效层属性级 [data-face] 规则）。 */
+/* 动效降级（本分节新增件：L0 降级 chip 增长脉冲；报告面深链 sweep 已随组件退役删除） */
 @media (prefers-reduced-motion: reduce) {
   .l0-deg.fresh { animation: none; }
-  [data-face="report"].mp-deep .d-title::after { animation: none; }
 }
 
 /* ============ 记忆控制台 · 文档面（v2b② spec §6.4：控制台呈现面，2026-11-14）
@@ -1593,16 +1530,7 @@ details.d-sec .body { padding: 8px 12px 14px; }
 .notif-dropdown .notif-item:hover { transform: translateX(2px); }
 .notif-dropdown .notif-item:active { background: color-mix(in srgb, var(--brass) 14%, transparent); }
 
-/* ── 5) 通知 → L0 深链接力：下拉退场（.14s）先行 → 面板宽度直切（既有纪律）+ 详情面 cFaceIn 滑入（既有 .2s）→
-   详情头标题黄铜下划线 sweep 一次（marker-sweep 家族，~.4s 后自清；非深链的队内钻取不加）。
-   T6：去容器前缀升属性级全局选择器（同报告面 sweep 口径，双实例同吃）─── */
-[data-face="detail"].mp-deep .d-title { position: relative; }
-[data-face="detail"].mp-deep .d-title::after {
-  content: ''; position: absolute; left: 0; bottom: -3px; width: 100%; height: 2px;
-  background: linear-gradient(90deg, var(--brass), color-mix(in srgb, var(--brass) 55%, transparent));
-  border-radius: 2px; transform-origin: left center;
-  animation: marker-sweep .4s var(--ease) 120ms both;
-}
+/* 通知 → L0 深链接力的属性级 [data-face] 详情 sweep 已随组件退役删除（同报告面口径）。 */
 
 /* 移动端（≤1023px）降级（对齐既有 pageFade 先例：单条 opacity、去位移/错峰） */
 @media (max-width: 1023px) {
@@ -1612,7 +1540,7 @@ details.d-sec .body { padding: 8px 12px 14px; }
   .doc-enter { animation: pageFade .2s ease both; }
 }
 
-/* 动效降级（本分节新增件：监控页进入/返回/首载填充/新告警/通知下拉出入/深链接力） */
+/* 动效降级（本分节新增件：监控页进入/返回/首载填充/新告警/通知下拉出入） */
 @media (prefers-reduced-motion: reduce) {
   .mwrap.mp-enter .mpage > div,
   .mwrap.mp-enter .seg.f,
@@ -1623,7 +1551,6 @@ details.d-sec .body { padding: 8px 12px 14px; }
   .mcard.mp-fresh-alert, .alert-pill.mp-pill-pop { animation: none; }
   .notif-dropdown .notif-item { animation: none; transition: none; }
   .notif-dropdown.notif-closing { animation: none; }
-  [data-face="detail"].mp-deep .d-title::after { animation: none; }
 }
 
 /* ============ 选区 → 源码编辑（spec 2026-11-09-select-to-source-editing）============
@@ -1794,7 +1721,7 @@ details.d-sec .body { padding: 8px 12px 14px; }
 /* 动效降级（本分节新增件：面入场 / 抽屉滑入 / backdrop / 整节退场） */
 @media (prefers-reduced-motion: reduce) {
   .rel-side .rel-face.anim { animation: none; }
-  .rel-sheet, .rel-sheet.open, .rel-sheet-backdrop { transition: none; } /* 两态都杀：.open 自带合并 transition 特异度高于基础态，只杀基础态则 RM 下滑入 + visibility 孤儿延迟复活（同 .panel-shell/.console-shell） */
+  .rel-sheet, .rel-sheet.open, .rel-sheet-backdrop { transition: none; } /* 两态都杀：.open 自带合并 transition 特异度高于基础态，只杀基础态则 RM 下滑入 + visibility 孤儿延迟复活（同 .panel-shell / 已退役控制台壳） */
   .rel-sheet-handle::before { transition: none; }
   .c-sec.leaving { transition: none; }
 }

@@ -47,7 +47,6 @@ def test_async_regions_announced():
     assert 'aria-live="polite"' in ai          # 状态行（非消息流，防逐 token 刷屏）
     assert 'aria-live="polite"' in t["app.js"]      # 通知列表
     assert 'aria-live="polite"' in t["SearchPanel.js"]  # 结果区
-    assert t["MemoryConsole.js"].count('role="alert"') >= 1  # 操作错误
     assert 'aria-live="polite"' in t["MonitorPage.js"]  # 回滚状态
 
 
@@ -447,20 +446,19 @@ def test_p2_a11y_text_sweep():
     for name, src in scan.items():
         naked = len(re.findall(r"<svg(?![^>]*aria-hidden)", src))
         assert naked <= EXC.get(name, 0), f"{name}: {naked} 个未隐藏内联 svg"
-    for sel in ("#search-input", "#ai-input", ".sp-q-input", ".rsn-ta"):
+    for sel in ("#search-input", "#ai-input", ".sp-q-input"):
         assert re.search(re.escape(sel) + r":focus-visible", css), sel
-    assert 'javascript:void(0)' not in t["MemoryConsole.js"]
     app = t["app.js"]
-    for sel in ('id="memory-console-backdrop"', 'class="file-overlay-backdrop',
+    for sel in ('class="file-overlay-backdrop',
                 'id="search-drawer-backdrop"', 'id="rel-sheet-backdrop"'):
         m = re.search(r"<div[^>]*" + re.escape(sel) + r"[^>]*>", app)
-        assert m and 'aria-hidden="true"' in m.group(0), sel   # 四遮罩逐元素各钉一次
+        assert m and 'aria-hidden="true"' in m.group(0), sel   # 三遮罩逐元素各钉一次
     # fixed inset-0 全表比对（spec §4.7）：菜单外点层同样不可达读屏
     for f in ("FileTree.js", "TrashPanel.js"):
         assert re.search(r'class="fixed inset-0 z-40" aria-hidden="true"', t[f]), f
     assert 'aria-hidden="true"' in t["MobileSheet.js"]
     assert ':aria-pressed' in t["TopBar.js"] and 'aria-expanded' in t["SearchPanel.js"]
-    assert 'aria-label' in t["SearchPanel.js"] and 'class="rsn-ta" aria-label' in t["MemoryConsole.js"]
+    assert 'aria-label' in t["SearchPanel.js"]
 
 
 def test_p2_fold_taborder_and_uid():
@@ -543,16 +541,14 @@ def test_p2_visual_round_css():
     def bodies(sel):  # 该选择器独立成头的全部规则体（含媒体查询形态）
         return [m.group(1) for m in re.finditer(re.escape(sel) + r"\s*\{([^}]*)\}", css)]
 
-    for sel, opn in ((".console-shell", ".console-shell.open"),
-                     (".panel-shell", ".panel-shell.open"),
+    for sel, opn in ((".panel-shell", ".panel-shell.open"),
                      (".search-drawer", ".search-drawer.open")):
         assert any("visibility: hidden" in b for b in bodies(sel)), sel
         assert any("visibility: visible" in b and "visibility 0s 0s" in b
                    for b in bodies(opn)), opn
-        # 滑入三壳收起态：visibility 延迟挂 .38s transform 过渡上（滑出收尾才隐，防中途隐身）
+        # 滑入两壳收起态：visibility 延迟挂 .38s transform 过渡上（滑出收尾才隐，防中途隐身）
     assert any("visibility 0s .38s" in b for b in bodies(".panel-shell")), "panel-shell"
     assert any("visibility 0s .38s" in b for b in bodies(".search-drawer")), "search-drawer"
-    assert any("visibility 0s .38s" in b for b in bodies(".console-shell")), "console-shell 移动"
     # #block-edit-btn：opacity .15s 淡变保留（delay 挂时长），.on 态 delay 0s 即刻可见
     assert any("visibility: hidden" in b and "visibility 0s .15s" in b
                for b in bodies("#block-edit-btn"))
@@ -566,9 +562,8 @@ def test_p2_visual_round_css():
     # 豁免：搜索结果文本需可划词抄录（树搜索下拉行 + 搜索页结果卡）——button 语义与划选共存
     m3 = re.search(r"\.search-item, \.sp-snip-card \{([^}]*)\}", css)
     assert m3 and "user-select: text" in m3.group(1), "搜索结果划选豁免"
-    # reduced-motion：三壳 .open 自带合并 transition（特异度高于基础态击杀）——
+    # reduced-motion：两壳 .open 自带合并 transition（特异度高于基础态击杀）——
     # .open 不杀则 RM 下滑入复活 + 收起态 visibility 延迟成孤儿延迟（fold 家族终审同教训）
-    assert re.search(r"\.console-shell, \.console-shell\.open \{ transition: none", css)
     assert re.search(r"\.panel-shell, \.panel-shell\.open, \.search-drawer, \.search-drawer\.open"
                      r" \{ transition: none", css)
     assert re.search(r"#block-edit-btn, #block-edit-btn\.on \{ transition: none", css)
@@ -609,7 +604,7 @@ def test_p2_intl_format_module():
 
 def test_p2_intl_wiring():
     t = _templates()
-    for comp in ("MonitorPage.js", "TrashPanel.js", "MemoryConsole.js"):
+    for comp in ("MonitorPage.js", "TrashPanel.js"):
         assert "../utils/format.js" in t[comp], comp
         assert "pad2" not in t[comp], comp  # T5 M1：本地日期拷贝（dayKey/pad2）须删净
     assert "toISOString().slice" not in t["MonitorPage.js"]
@@ -747,12 +742,7 @@ def test_p2_visual_round_js():
     assert ':disabled="docMissing"' in ep       # textarea 双保险
     assert app.count(':doc-missing="state.docMissing"') == 4  # TopBar + EditorPane + RightDock（T5 dock 传通）+ BubblePeek（T7 契约保留位）
     assert app.count("if (!state.currentPath || state.docMissing) return") == 2  # saveWithRetry + downloadDoc
-    # ── B：Escape 关台对齐 @close 清理集合 ──
-    # 原钉→新锚（T3）：原 [:900] 固定窗口——T3 在链首插桌面 escTarget/fan/drawer 分支后
-    # 记忆支漂出窗口（断言语义「关台清全套」不变，固定窗宽本就脆，改作用域锚到 aiOpen 支前）
-    esc = app[app.index("Escape 分层关闭"):]
-    esc = esc[: esc.index("else if (state.aiOpen)")]
-    assert "state.memoryDetail = null" in esc and "state.memoryReport = null" in esc
+    # ── B：（原「Escape 关台对齐 @close 清理集合」段随记忆控制台退役整删，Task 4）──
     # ── C：软链修饰键自开新标签（落账在前、站内路径在后，alt 先退不动）──
     dl = app[app.index("'a.md-softlink[data-vault-path]'"):app.index("openDoc(a.getAttribute('data-vault-path')")]
     assert "if (e.metaKey || e.ctrlKey) {" in dl
@@ -978,22 +968,6 @@ def test_session_persistence_pins():
     ri = app.index("return {\n        state, editorPaneRef")
     assert "onSwitchSession" in app[ri:app.index("\n      }", ri)]
     assert "onSessionActive" in app[ri:app.index("\n      }", ri)]
-
-
-def test_esc_chain_memory_precedes_ai():
-    """Esc 分层链优先级（2026-11-19 用户定案）：记忆控制台开着时 Esc 先关记忆台，
-    而不是先收 AI 面板——memoryOpen 支须在 aiOpen 支之前。
-    链体提取：app.js 唯一 keydown 监听体内、`if (e.key !== 'Escape') return` 起到监听闭合。"""
-    app = _templates()["app.js"]
-    chain = _fn_body(app, "document.addEventListener('keydown', (e) => {")
-    assert "if (e.key !== 'Escape') return" in chain
-    esc = chain.split("if (e.key !== 'Escape') return", 1)[1]
-    i_mem = esc.index("state.memoryOpen")
-    i_ai = esc.index("state.aiOpen")
-    i_notif = esc.index("state.notifOpen")
-    assert i_mem < i_ai, "memoryOpen 分支必须在 aiOpen 分支之前（Esc 先关记忆台）"
-    # notif 支仍居链首：防「整链倒序」的懒修法（倒序同样满足 memory<ai）
-    assert i_notif < i_mem and i_notif < i_ai
 
 
 def test_chat_events_dispatcher():

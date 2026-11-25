@@ -102,10 +102,9 @@ def test_editor_line_height_pin():
 def test_toc_heading_lookup_scoped():
     """P0-1：sec-N id 查找必须作用域到文档预览元素。
 
-    renderMarkdown 有三个并存消费者（文档预览 / AI 聊天 / 记忆控制台报告），各自独立重置
-    sec-N 编号；#memory-console-shell 在 <main> 之前 → 全局 getElementById 会命中控制台的
-    同序号标题（TOC 点击 / 深链串台）。computeActiveHeading 与 scrollToPreviewHeading 均须
-    走 previewEl.querySelector。
+    renderMarkdown 有两个并存消费者（文档预览 / AI 聊天），各自独立重置
+    sec-N 编号；全局 getElementById 会命中聊天区的同序号标题（TOC 点击 / 深链串台）。
+    computeActiveHeading 与 scrollToPreviewHeading 均须走 previewEl.querySelector。
     """
     js = read_js("utils/toc.js")
     assert "document.getElementById(it.id)" not in js, (

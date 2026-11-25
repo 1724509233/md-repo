@@ -330,84 +330,6 @@ def test_docactions_single_surface():
     assert "confirm(" not in ft and "prompt(" not in ft
 
 
-def test_memory_in_settings():
-    # Task 6 静态钉（plan Step 2 断言集 + Review Focus 3 双实例）。
-    # Step 1 排雷结论（2026-11-23 grep MemoryConsole.js）：命中 6 处全局 id 选择器
-    # document.querySelector('#memory-console-shell …')——原 465/469/518/520/564/566 行，
-    # 双实例（移动 console-shell + 设置浮窗记忆 pane）并存时全局选择器只命中第一份 = 串数据，
-    # 本任务已改组件 scoped ref（queueScrollEl/detailFaceEl/detailScrollEl/reportFaceEl/reportScrollEl）；
-    # 下方钉「零全局查询」防回归。pollMemory 单一轮询在 app 层，组件不自建轮询、数据 props 下传。
-    mc = (TPL / "js/components/MemoryConsole.js").read_text(encoding="utf-8")
-    sp = (TPL / "js/components/SettingsPage.js").read_text(encoding="utf-8")
-    app = (TPL / "js/app.js").read_text(encoding="utf-8")
-    css = (TPL / "style.css").read_text(encoding="utf-8")
-
-    # ① 双实例隔离（Review Focus 3）：MemoryConsole 零全局 id / document 级查询
-    #   （element 级 block.querySelector / e.target.closest 不在钉内——本就 scoped）
-    assert "#memory-console-shell" not in mc
-    assert "document.querySelector" not in mc
-    assert "getElementById" not in mc
-
-    # ② SettingsPage：st-nav「记忆」段 + MemoryConsole import/挂载 + 新 props + pane
-    assert re.search(r"import \{ MemoryConsole \} from '\./MemoryConsole\.js'", sp)
-    assert re.search(r"components:\s*\{[^}]*MemoryConsole", sp)
-    assert "<memory-console" in sp
-    assert "initialTab" in sp and "memoryBadge" in sp
-    assert "section === 'memory'" in sp, "nav 记忆段 + 记忆 pane 双消费缺"
-    # 关闭守卫边界（plan Step 3）：记忆段不进 dirty 指纹、settingsCloseSeq 链零改动——注释钉
-    assert "记忆段不进 dirty" in sp
-
-    # ③ app.js：openSettingsPage(tab) 扩参 + settingsTab 旗标；#memory 深链已重道提案页
-    #    （2026-11-25 T3 入口改道：设置页记忆段入口退役，老书签/旧通知深链统一落 openProposals）
-    assert re.search(r"function openSettingsPage\(tab\)", app)
-    assert re.search(r"settingsTab:", app)
-    assert app.count("#memory") >= 2, "#memory 深链需 boot（applyInitialHash）与 hashchange 两处"
-    assert re.search(r"location\.hash === '#memory'\) \{ openProposals\(\); return \}", app)
-
-    # ④ 挂传口径：initialTab ← state.settingsTab；memoryBadge ← badgeParts.total（上齿轮/FAB 同口径）
-    assert ':initial-tab="state.settingsTab"' in app
-    assert ':memory-badge="badgeParts.total"' in app
-
-    # ⑤ 徽标 title 分解实值（T2 已留键，T6 核真值）：FAB 设置子钮 title「待审 N · 失败 M」
-    assert "memoryAwaiting: badgeParts.value.awaiting" in app
-    assert "memoryFailed: badgeParts.value.failed" in app
-
-    # ⑥ 样式面：记忆 pane 滚动容器
-    rules = _css_rules(css)
-    assert any(s == ".st-pane-memory" and "overflow" in b for s, b in rules), ".st-pane-memory 缺"
-
-
-def test_console_shell_mobile_only():
-    # Task 6 桌面 console-shell 退役钉（plan Step 2）+ T8 挂载门收口 + 2026-11-25 T3 入口改道：
-    # memoryOpen 桌面可达路径已全拆（rail 钮/通知深链改道提案页），console-shell 只剩 ≤860 移动 overlay。
-    app = (TPL / "js/app.js").read_text(encoding="utf-8")
-
-    # ① console-shell 挂载门 v-if="isConsoleMobile"（matchMedia ≤860）+ backdrop 仍 lg:hidden。
-    #   原钉→新锚（T8 清尾）：原锚 = 容器 class 串 `console-shell lg:hidden`（CSS 隐身但组件
-    #   仍挂载，桌面/861~1023 平板带与设置浮窗记忆 pane 双实例同 props 冗余取数）；
-    #   新锚 = v-if 结构门（不可达即不挂载），阈值口径对齐 openNotif 的 >860 改道而非
-    #   isDesktop(1024)——console overlay 仅 ≤860 可达，挂载集 = 可达集。
-    assert re.search(r'<div id="memory-console-shell" class="console-shell" v-if="isConsoleMobile"', app)
-    assert "window.matchMedia('(max-width: 860px)')" in app
-    # 跨断点清零（v-if 卸载后旗标无人清 → backdrop 悬空黑幕护栏）：
-    seg = app[app.index("watch(isConsoleMobile"):]
-    assert "state.memoryOpen = false" in seg[:seg.index("})")]
-    bd = app[app.index('id="memory-console-backdrop"'):]
-    assert "lg:hidden" in bd[:bd.index("</div>")]
-
-    # ② 入口改道（2026-11-25 T3）：onMemoryRailClick 退役（memoryOpen 唯一桌面可达路径在此），
-    #    rail 钮点击 = openProposals()；memoryOpen 翻转只剩移动 console 自身路径
-    assert "onMemoryRailClick" not in app
-    assert 'aria-label="提案页" @click="openProposals()"' in app
-
-    # ③ 通知深链改道（2026-11-25 T3，双端统一）：proposal_paths → openProposals(记录) 选中该条；
-    #    report_paths → openDoc（报告面退役，报告留监控页口径）；openSettingsPage('memory') 全零残留
-    seg = app[app.index("async function openNotif"):app.index("function relativeTime")]
-    assert "openProposals(paths[0])" in seg
-    assert "openDoc(rpaths[0])" in seg
-    assert "openSettingsPage('memory')" not in seg
-
-
 def test_mobile_flags_untouched():
     # 移动端零改动红线（Global Constraints）：移动旗标消费者数量不降、
     # 移动 panel-shell/search-drawer 原位规则原样、监控移动整页接管形态（flex:1）保留。
@@ -557,13 +479,13 @@ import(%r).then(m=>{
 
 def test_setup_return_no_bare_props():
     # T6 回归钉（2026-11-23 浏览器实炸）：SettingsPage setup = `setup(props, {emit})`，
-    # prop 不是 setup 作用域的裸变量——裸 memoryBadge 塞进 return 对象字面量 =
+    # prop 不是 setup 作用域的裸变量——裸 prop 简写塞进 return 对象字面量 =
     # ReferenceError，setup 即炸整树崩（静态面钉抓不到运行时，此钉补位）。
     # 模板经 props 自动解包本就可达 prop，return 里出现 prop 名裸简写即为雷。
     src = (TPL / "js/components/SettingsPage.js").read_text(encoding="utf-8")
     i = src.index("return {\n      state, panelRef, requestClose,")
     block = src[i : src.index("\n    }", i)]
-    for prop in ("memoryBadge", "initialTab"):
+    for prop in ("initialTab",):
         assert f"{prop}," not in block, f"prop {prop} 裸简写混入 setup return（作用域雷）"
 
 

@@ -1,6 +1,6 @@
 /* 提案类型 chip 图标（单色线条，stroke: currentColor；未知/存量退役类型回退时钟）。
-   自 MemoryConsole 迁出（plan 2026-11-25-proposals-page T3）——MonitorPage 与
-   ProposalsPage 共用的单源；MemoryConsole 退役（T4）后此文件为唯一出处。 */
+   自原审查面板组件迁出（plan 2026-11-25-proposals-page T3）——MonitorPage 与
+   ProposalsPage 共用的单源；该组件退役（T4）后此文件为唯一出处。 */
 export const TYPE_ICONS = {
   entity_index: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>',
   relatedness: '<svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/></svg>',
