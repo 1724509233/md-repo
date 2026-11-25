@@ -355,3 +355,12 @@ def test_empty_families_all_tiers_identical(vault_dir, db_conn):
 
 **lint 试跑（Task 7）**：真库 578 受控词 × 361 零命中，`swift` 类近碰撞如期显形；fragment 噪声（`-rep`/`swi`）属候选清单性质，人审收敛。零命中台账含本次验收自产 mac 三行（web human 流量，下轮哨兵若引用需知悉）。
 
+**整枝独立审查（oracle 子会话 `ses_dee9143caffeFV6zEWjVhAqV8q`，结论「修后合并」→ 已修口 `efd82f6`，复跑 1764 全绿）**：
+
+- Major-1 **near 档字节等价破口**：HEAD 曾用 `phrase(m)` 渲染 NEAR 参数（main 为裸 token）——修正回裸渲染，families=() 四档表达式逐字节不变式恢复字面成立（计划接口块与 spec §5.5 冲突，采 spec 侧；此即该 erratum 备案）。
+- Major-2 **组合封顶物化洞**：`list(product(*groups))` 在 cap 检查前物化全笛卡尔积（词表合法上限 10 成员×7 head = 10⁷ 元组 ⇒ HTTP 可达 DoS）——改乘法先判、product 零调用钉在案。
+- 两项偏离均裁**成立**：pairs 血缘签名「严格优于计划」（裸子串判据会把无关包含误并族）；NEAR 自对组合「需两次出现」前提经真 FTS5 实验证伪（同一短语两侧偏移重合，单出现即匹配），I3 每部件组并族语义维持。
+- Minor 随手修口：aliases 缺失 warn-once（计划契约 vs 无表用户刷屏）、lint utf-8-sig/NULL traffic、虚哨测试改原语链独立参照、§8-6 补 relaxed/fuzzy 判别钉、全角逗号口径焊死。
+- 审查确认无恙：后写序/busy 重读/幂等 init 时序链、B2 守卫（CJK 路径逐字不变、rest 回退双侧死码）、fail-open 全链、接线、lint 只读纪律、钉家族零修改（diff 0 行实锤）。
+
+
