@@ -57,6 +57,30 @@ def or_expr(parts: list[str]) -> str:
     return " OR ".join(parts)
 
 
+def group(parts: list[str]) -> str:
+    """Family/variant group: ``"a"`` bare, or explicit ``("a" OR "b")``.
+
+    The alias-expansion combinator (spec 2026-11-25 §5.1): FTS5 binds AND
+    tighter than OR, so an unparenthesized member OR inside an AND chain
+    silently re-associates (``"a" OR "a₂" AND "b"`` → ``"a" OR
+    ("a₂" AND "b")``) — multi-member groups MUST carry the parentheses.
+
+    A single-member group renders the part verbatim (no parens): with an
+    empty alias table every group is a singleton, and the whole tier
+    expression then stays byte-identical to the pre-feature output
+    (§5.5 承重不变式). Parens around a lone phrase would still be legal
+    (``-code : (("t"))``) but breaks the byte-equivalence pin.
+
+    ``parts`` entries are already-rendered sub-expressions (``phrase`` /
+    ``prefix`` output).
+    """
+    if not parts:
+        raise ValueError("group requires at least one part")
+    if len(parts) == 1:
+        return parts[0]
+    return "(" + or_expr(parts) + ")"
+
+
 def not_expr(a: str, b: str) -> str:
     """Binary NOT with explicit parentheses: ``(a NOT b)``.
 
