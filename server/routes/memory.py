@@ -93,7 +93,7 @@ def register(app, ctx) -> None:
                 "source_refs": p["source_refs"],
                 "reject_reason": p["reject_reason"], "merged_at": p["merged_at"],
                 "title": proposals.title(p), "short_title": proposals.display_title(p),
-                "created": created_iso,
+                "created": created_iso, "created_ts": p["created_at"],
                 "age_days": age_days,
             })
 

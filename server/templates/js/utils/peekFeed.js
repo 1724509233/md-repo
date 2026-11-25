@@ -44,8 +44,8 @@ export function peekText(n) {
   if (k === 'conflict') return '有处冲突，两版都留着，您看下。'
   if (k === 'proposals') {
     const paths = parsePaths(n)
-    if (paths) return '记忆提案有 ' + paths.length + ' 条，等您拿主意。'
-    return '有记忆提案，等您拿主意。'
+    if (paths) return '提案有 ' + paths.length + ' 条，等您拿主意。'
+    return '有提案，等您拿主意。'
   }
   if (k === 'failed') return String(n.name || '') + ' 自己碰了个钉，要看吗。'
   const s = String(n.summary || n.name || '')

@@ -197,14 +197,15 @@ def test_monitor_tree_slot_exclusion():
 
 
 def test_fan_order_preview():
-    # 扇弧序改预览稿向（2026-11-22 用户拍板）：CSS rotate 正方向为顺时针，--a 0deg=正上、
-    # 90deg=右缘。钟点序：文件 0（正上）→ 搜索 18 → 回收站 36 → 监控 54 → 通知 72 → 设置 90（右缘）。
+    # 扇弧序改预览稿向（2026-11-22 用户拍板；2026-11-25 提案子钮入弧，六→七枚每 15°）：
+    # CSS rotate 正方向为顺时针，--a 0deg=正上、90deg=右缘。钟点序：文件 0（正上）→ 搜索 15 →
+    # 回收站 30 → 监控 45 → 提案 60 → 通知 75 → 设置 90（右缘）。
     fab = (TPL / "js/components/FabMenu.js").read_text(encoding="utf-8")
     items = re.search(r"const ITEMS = \[(.*?)\n\]", fab, re.S)
     assert items, "ITEMS 数组缺失"
     got = dict(re.findall(r"id:\s*'(\w+)'.*?angle:\s*'(\d+)deg'", items.group(1)))
-    assert got == {"file": "0", "search": "18", "trash": "36",
-                   "monitor": "54", "notifications": "72", "settings": "90"}, got
+    assert got == {"file": "0", "search": "15", "trash": "30", "monitor": "45",
+                   "proposals": "60", "notifications": "75", "settings": "90"}, got
 
 
 def test_desktop_topbar_retired():
@@ -356,11 +357,12 @@ def test_memory_in_settings():
     # 关闭守卫边界（plan Step 3）：记忆段不进 dirty 指纹、settingsCloseSeq 链零改动——注释钉
     assert "记忆段不进 dirty" in sp
 
-    # ③ app.js：openSettingsPage(tab) 扩参 + settingsTab 旗标 + #memory 深链（boot + hashchange）
+    # ③ app.js：openSettingsPage(tab) 扩参 + settingsTab 旗标；#memory 深链已重道提案页
+    #    （2026-11-25 T3 入口改道：设置页记忆段入口退役，老书签/旧通知深链统一落 openProposals）
     assert re.search(r"function openSettingsPage\(tab\)", app)
     assert re.search(r"settingsTab:", app)
     assert app.count("#memory") >= 2, "#memory 深链需 boot（applyInitialHash）与 hashchange 两处"
-    assert re.search(r"location\.hash === '#memory'\) \{ openSettingsPage\('memory'\); return \}", app)
+    assert re.search(r"location\.hash === '#memory'\) \{ openProposals\(\); return \}", app)
 
     # ④ 挂传口径：initialTab ← state.settingsTab；memoryBadge ← badgeParts.total（上齿轮/FAB 同口径）
     assert ':initial-tab="state.settingsTab"' in app
@@ -376,9 +378,8 @@ def test_memory_in_settings():
 
 
 def test_console_shell_mobile_only():
-    # Task 6 桌面 console-shell 退役钉（plan Step 2）+ T8 挂载门收口：
-    # 根脚本无桌面可触达的 memoryOpen=true（onMemoryRailClick 转移动分支：>860 早退设置记忆段；
-    # openNotif 桌面改道 openSettingsPage('memory')，报告深链仍可达；≤860 移动 overlay 逐条不动）。
+    # Task 6 桌面 console-shell 退役钉（plan Step 2）+ T8 挂载门收口 + 2026-11-25 T3 入口改道：
+    # memoryOpen 桌面可达路径已全拆（rail 钮/通知深链改道提案页），console-shell 只剩 ≤860 移动 overlay。
     app = (TPL / "js/app.js").read_text(encoding="utf-8")
 
     # ① console-shell 挂载门 v-if="isConsoleMobile"（matchMedia ≤860）+ backdrop 仍 lg:hidden。
@@ -394,18 +395,17 @@ def test_console_shell_mobile_only():
     bd = app[app.index('id="memory-console-backdrop"'):]
     assert "lg:hidden" in bd[:bd.index("</div>")]
 
-    # ② onMemoryRailClick 转移动分支：>860 走设置记忆段早退，memoryOpen 翻转只剩移动路径
-    seg = app[app.index("function onMemoryRailClick"):app.index("function openDocFace")]
-    assert "openSettingsPage('memory')" in seg
-    assert seg.index("openSettingsPage('memory')") < seg.index("state.memoryOpen = !state.memoryOpen")
+    # ② 入口改道（2026-11-25 T3）：onMemoryRailClick 退役（memoryOpen 唯一桌面可达路径在此），
+    #    rail 钮点击 = openProposals()；memoryOpen 翻转只剩移动 console 自身路径
+    assert "onMemoryRailClick" not in app
+    assert 'aria-label="提案页" @click="openProposals()"' in app
 
-    # ③ 通知深链桌面改道（提案详情 + 报告两条通道都改道，移动分支保留）：
-    #    桌面 openSettingsPage('memory') + memoryDetail/memoryReport 经 state 下传 pane；
-    #    memoryOpen=true 仅剩移动分支（位于改道之后）
+    # ③ 通知深链改道（2026-11-25 T3，双端统一）：proposal_paths → openProposals(记录) 选中该条；
+    #    report_paths → openDoc（报告面退役，报告留监控页口径）；openSettingsPage('memory') 全零残留
     seg = app[app.index("async function openNotif"):app.index("function relativeTime")]
-    assert seg.count("openSettingsPage('memory')") >= 2
-    assert seg.index("openSettingsPage('memory')") < seg.index("state.memoryOpen = true")
-    assert "state.memoryReport = rpaths[0]" in seg
+    assert "openProposals(paths[0])" in seg
+    assert "openDoc(rpaths[0])" in seg
+    assert "openSettingsPage('memory')" not in seg
 
 
 def test_mobile_flags_untouched():
@@ -426,7 +426,8 @@ def test_mobile_flags_untouched():
 
 
 def test_peek_feed_pure():
-    # Task 7 peekFeed node 行为钉：四模板逐字（proposals N=proposal_paths 长度；kind 标记无 paths 回落「有记忆提案…」）/
+    # Task 7 peekFeed node 行为钉：四模板逐字（proposals N=proposal_paths 长度；kind 标记无 paths 回落「有提案…」——
+    # 2026-11-25 命名纪律：文案统一「提案」）/
     # 普通通知不入栈（要事优先——预览稿场景 8 算式：4 条通知（普通 1 剔除）+ 回复 2 → cap3、more2）/
     # ts 降序 + 跨源 id 去重 / 无 summary 回落 name / 41 字截 40+省略号 / dedupeAppend 同 id 幂等 + cap 挤旧。
     mod = (TPL / "js/utils/peekFeed.js").as_uri()
@@ -440,8 +441,8 @@ import(%r).then(m=>{
   const replies=[{id:'run-r1',kind:'reply',text:'您昨天问的三件事，我理出来了，要看吗。',dest:'chat',ts:95},
                  {id:'run-r2',kind:'reply',text:'理好了。',dest:'chat',ts:75}];
   // 四模板逐字
-  dq(m.peekText(nProp),'记忆提案有 3 条，等您拿主意。','proposals N');
-  dq(m.peekText({id:1,name:'记忆整理',status:'ok',kind:'review',proposal_paths:''}),'有记忆提案，等您拿主意。','proposals N-less');
+  dq(m.peekText(nProp),'提案有 3 条，等您拿主意。','proposals N');
+  dq(m.peekText({id:1,name:'记忆整理',status:'ok',kind:'review',proposal_paths:''}),'有提案，等您拿主意。','proposals N-less');
   dq(m.peekText(nConflict),'有处冲突，两版都留着，您看下。','conflict');
   dq(m.peekText(nFail),'周报生成 自己碰了个钉，要看吗。','failed');
   // 回落链 summary→name + 40 字截断

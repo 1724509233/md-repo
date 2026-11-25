@@ -17,7 +17,7 @@ const { ref, computed, watch, nextTick, inject } = Vue
 import { api } from '../api.js'
 import { showToast } from '../utils/toast.js'
 import { fmtHM, fmtMD, fmtRel } from '../utils/format.js'
-import { TYPE_ICONS, TYPE_ICON_DEFAULT } from './MemoryConsole.js'
+import { TYPE_ICONS, TYPE_ICON_DEFAULT } from '../utils/typeIcons.js'
 
 /* 九态格序 = 设计稿批准顺序（产品现有 by_status 口径，3×3）；
  * cls：dim = 零态淡显 · hot = awaiting 铜 · err = failed 红 */

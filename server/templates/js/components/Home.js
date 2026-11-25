@@ -14,7 +14,7 @@ let bootedOnce = false
 
 export const Home = {
   name: 'Home',
-  emits: ['open-doc', 'open-memory', 'open-trash'],
+  emits: ['open-doc', 'open-proposals', 'open-trash'],
   setup(props, { emit }) {
     const state = inject('state')
     const api = inject('api')
@@ -189,7 +189,7 @@ export const Home = {
       if (!a) return []
       const C = HOME_COPY.g4
       const rows = []
-      if (a.pending_proposals > 0) rows.push({ k: 'p', text: C.proposals(a.pending_proposals), link: C.proposalsLink, act: () => emit('open-memory') })
+      if (a.pending_proposals > 0) rows.push({ k: 'p', text: C.proposals(a.pending_proposals), link: C.proposalsLink, act: () => emit('open-proposals') })
       if (a.unseen_agent_docs > 0) rows.push({ k: 'u', text: C.unseen(a.unseen_agent_docs), link: C.unseenLink, act: scrollToUnseen })
       if (a.conflicts > 0) {
         // 优先服务端 conflict_path（计数口径=全 files 表，含机器区）；可见面兜底仅防旧 payload

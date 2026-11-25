@@ -104,8 +104,8 @@ export const HOME_COPY = {
   g4: {
     title: '我做不了主的事',
     quiet: '都打理好了，不急。',
-    proposals: (n) => `${n} 条记忆提案，等您拿主意`,
-    proposalsLink: '去记忆控制台 →',
+    proposals: (n) => `${n} 件提案，等您拿主意`,
+    proposalsLink: '去提案页 →',
     unseen: (n) => `${n} 篇文档是 agent 动的，您还没看过`,
     unseenLink: '看我改了什么 →',
     conflicts: (n) => `${n} 处同步冲突，两版我都留着没删`,

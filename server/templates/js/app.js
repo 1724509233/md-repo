@@ -16,6 +16,7 @@ import { AIChatPanel } from './components/AIChatPanel.js'
 import { MobileSheet } from './components/MobileSheet.js'
 import { ConflictBanner } from './components/ConflictBanner.js'
 import { MemoryConsole } from './components/MemoryConsole.js'
+import { ProposalsPage } from './components/ProposalsPage.js'
 import { DocRelated } from './components/DocRelated.js'
 import { MonitorPage } from './components/MonitorPage.js'
 import { Home } from './components/Home.js'
@@ -73,8 +74,11 @@ const state = reactive({
                           //（2026-11-23 检索页收缩值域 'file'|'trash'|null——'search' 升格 view 页态；
                           //  monitor 不入抽屉态——批准偏离：监控态由 state.monitoring 单实例承担，
                           //  桌面 mwrap 重塑宽抽屉；移动旗标另路不动）
-  view: 'home',           // 沉浸式检索页（spec 2026-11-23 §3/§9）：主区页态 home|doc|search（桌面专属旗标——
-                          //  移动三补挡住一切置位路径）；显示优先级 monitoring > search > doc > home 由模板门实现
+  view: 'home',           // 沉浸式检索页（spec 2026-11-23 §3/§9）：主区页态 home|doc|search|proposals（search 桌面专属旗标——
+                          //  移动三补挡住一切置位路径；proposals 双端皆页态，spec 2026-11-25 §2）；显示优先级 monitoring > search > doc > home 由模板门实现
+  ppRel: null,            // 提案页选中记录（spec 2026-11-25：#prop/{enc(relpath)} 深链单源，app 单点写）
+  ppFilter: false,        // 提案页筛选浮层旗标（Task 5）
+  ppReject: null,         // 提案页驳回浮层旗标（选中提案的 relpath；Task 5）
   chatPinned: false,      // 沉浸式壳 W5（T7，spec §4A）：聊天面板图钉态——false=右缘 .chatwin 浮窗 /
                           // true=.chat-slot in-flow 右槽（并入 mdvault.shellSlots.right='ai' 持久化）
   peekReplies: [],        // 气泡栈「管家回话」源（浮窗不可见时完成的 assistant 行；cap5 同 run 戳去重）
@@ -226,6 +230,19 @@ function exitSearch() {
   state.view = state.currentPath ? 'doc' : 'home'
   if (state.currentPath) history.replaceState(null, '', docHash(state.currentPath, { edit: !state.previewMode }))
   else if (location.hash) history.replaceState(null, '', location.pathname)
+}
+/* ─── 提案独立页（spec 2026-11-25 §2）：view 与 search 平级，#prop / #prop/{enc(relpath)}。
+   双端皆页态（移动 = S8 堆栈），resize 复位与检索页同纪律。hash 单源写点：openProposals /
+   onProposalsPick（j/k 与点卡共用，联动深链）。老 #memory 深链重道至此（兼容钉）。 ─── */
+function openProposals(relpath) {
+  if (state.view !== 'proposals' && state.monitoring) exitMonitorPage()
+  state.view = 'proposals'
+  state.ppRel = relpath || null
+  history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
+}
+function onProposalsPick(relpath) {
+  state.ppRel = relpath || null
+  history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
 }
 function openTrashFace() {
   activePanel.value = 'trash'
@@ -620,7 +637,11 @@ async function handleToolResult(evt) {
 // #memory → 浮窗 + 记忆段（沉浸式壳 T6，spec 2026-11-22-immersive-shell §6）
 function applyInitialHash() {
   if (location.hash === '#settings') { openSettingsPage(); return }
-  if (location.hash === '#memory') { openSettingsPage('memory'); return }
+  if (location.hash === '#memory') { openProposals(); return }   // 老深链重道（兼容钉：不得白屏/落回设置页记忆段）
+  if (location.hash === '#prop' || location.hash.startsWith('#prop/')) {
+    openProposals(location.hash === '#prop' ? null : decodeURIComponent(location.hash.slice(6)))
+    return
+  }
   if (location.hash === '#search') {
     // 三补①：hash 是共享 URL 面——桌面存的书签在移动打开不得起死旗标，忽略并清光
     if (!isDesktop.value) history.replaceState(null, '', location.pathname)
@@ -702,7 +723,7 @@ function onRunDone(payload) {
 //     形态存在、在监控页/Home 计数可见——通知化前 conflict 摘要走监控页（V1 口径，报告在案）。
 function onPeekPick(item) {
   if (!item) return
-  if (item.dest === 'memory') { openSettingsPage('memory'); return }
+  if (item.dest === 'memory') { openProposals(); return }   // 气泡提案条目 → 提案页（spec 2026-11-25 入口改道）
   if (item.dest === 'chat') {
     toggleAI(true)
     state.peekReplies = state.peekReplies.filter(r => r.id !== item.id)
@@ -815,16 +836,6 @@ const fabBadges = computed(() => ({
   memoryFailed: badgeParts.value.failed,
 }))
 
-function onMemoryRailClick() {
-  state.memoryDetail = null   // 重新进入总是回队列面
-  state.memoryReport = null   // 报告深链同口径（非 null = 应开在报告详情面）
-  // T6 转移动分支：console-shell 退 ≤860px 全宽 overlay 专属（lg:hidden），>860 已无
-  // in-flow 300px 面板可落（平板带 861–1023 一并改道，不留「按钮开了看不见」死区）——
-  // 走设置浮窗记忆段（桌面唯一入口 FAB→设置→记忆段）。≤860 移动 overlay 语义原样不动。
-  if (window.innerWidth > 860) { openSettingsPage('memory'); return }
-  state.memoryOpen = !state.memoryOpen
-}
-
 // 顶栏「关联」（spec §6.4 候选①）：切换关联侧栏（≥861px）/ bottom sheet（≤860px）；
 // 未选文档 → 按钮 disabled（openDoc 前置守卫双保险）；无独立深链维度（侧栏 = 当前文档的状态）
 function openDocFace() {
@@ -868,8 +879,8 @@ function openSettingsPage(tab) {
 // Escape 链最高优先支只发关闭请求（dirty 判定与 confirm 归表单所在组件，app 不复制守卫）
 function requestCloseSettings() { state.settingsCloseSeq++ }
 function onSettingsClosed() {
-  // #settings / #memory 深链：关闭即清 hash 回无哈希路径（applyInitialHash 的对应侧）
-  if (location.hash === '#settings' || location.hash === '#memory') history.replaceState(null, '', location.pathname)
+  // #settings 深链：关闭即清 hash 回无哈希路径（applyInitialHash 的对应侧；#memory 已重道提案页）
+  if (location.hash === '#settings') history.replaceState(null, '', location.pathname)
   state.settingsOpen = false
 }
 
@@ -1038,6 +1049,7 @@ export function createApp() {
             state.filePanelOpen = false // resize 切入移动端：关闭移动端面板态（spec §3.5）
             state.view = 'home'         // 三补③（与 watch(isDesktop) 链双保险）：检索页旗标不得携进移动壳
             if (location.hash === '#search') history.replaceState(null, '', location.pathname)
+            if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppRel = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
             state.memoryOpen = false    // resize 切入移动端：关闭控制台（不携 in-flow 态进 overlay 态）
             state.memoryDetail = null
             state.memoryReport = null
@@ -1067,6 +1079,7 @@ export function createApp() {
           state.filePanelOpen = false  // 移动面板同点关闭（与 innerWidth 链双保险，防两开）
           state.view = 'home'          // 三补③（AGENTS 跨断点铁律）：检索页壳随 v-if 卸载同点清零
           if (location.hash === '#search') history.replaceState(null, '', location.pathname)
+          if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppRel = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
         } else if (!was && now) {
           state.filePanelOpen = false  // 移动→桌面：移动 overlay 旗标归零（桌面消费端本就不读它，此为复位兜底）
         }
@@ -1086,7 +1099,11 @@ export function createApp() {
       })
       window.addEventListener('hashchange', () => {
         if (location.hash === '#settings') { state.settingsOpen = true; return }  // 深链随时可达（boot 走 applyInitialHash，此为站内/手输路径）
-        if (location.hash === '#memory') { openSettingsPage('memory'); return }   // T6：浮窗 + 记忆段（与 boot 同口径）
+        if (location.hash === '#memory') { openProposals(); return }   // 老深链重道（与 boot 同口径）
+        if (location.hash === '#prop' || location.hash.startsWith('#prop/')) {
+          openProposals(location.hash === '#prop' ? null : decodeURIComponent(location.hash.slice(6)))
+          return
+        }
         if (location.hash === '#search') {   // 与 boot 同口径（replaceState 纪律下站内导航不产此事件——外链/手输兜底）
           if (!isDesktop.value) history.replaceState(null, '', location.pathname)
           else openSearch()
@@ -1324,6 +1341,7 @@ export function createApp() {
         if (id === 'notifications') { toggleNotifDropdown(); return }
         if (id === 'settings') { openSettingsPage(); return }
         if (id === 'monitor') { openMonitorPage(); return }
+        if (id === 'proposals') { openProposals(); return }   // 提案子钮（spec 2026-11-25 §2；openProposals 自带监控让位）
         if (id === 'search') { if (state.monitoring) exitMonitorPage(); openSearch(true); return }   // 检索页升格（spec §3）：不再占抽屉值域
         // 监控与树槽互斥（反向支）：监控页在场开子页抽屉先退监控——走 exitMonitorPage
         // 保 homeRefreshSeq++ 首页重取语义（treePinned 已含 !state.monitoring，钉槽同步让位）
@@ -1352,9 +1370,7 @@ export function createApp() {
           paths = n.proposal_paths ? JSON.parse(n.proposal_paths) : []
         } catch (e) { /* 非 JSON → 退回报告路径 */ }
         if (Array.isArray(paths) && paths.length) {
-          if (window.innerWidth > 860) openSettingsPage('memory')
-          else state.memoryOpen = true
-          state.memoryDetail = paths[0]
+          openProposals(paths[0])   // 通知提案深链 → 提案页选中该记录（spec 2026-11-25 入口改道）
           return
         }
         // 深链：本次 run 写出的报告渠道文件（index/reports/**，JSON 字符串）→ 记忆台报告面
@@ -1365,9 +1381,7 @@ export function createApp() {
           rpaths = n.report_paths ? JSON.parse(n.report_paths) : []
         } catch (e) { /* 非 JSON → 退回报告路径 */ }
         if (Array.isArray(rpaths) && rpaths.length) {
-          if (window.innerWidth > 860) openSettingsPage('memory')
-          else state.memoryOpen = true
-          state.memoryReport = rpaths[0]
+          openDoc(rpaths[0])   // 报告面退役（spec 2026-11-25 范围拍板：报告留监控页）→ 报告文件按文档打开
           return
         }
         if (n.report_path) openDoc(n.report_path)
@@ -1411,8 +1425,8 @@ export function createApp() {
         onRailClick, onTreeSelect, onSearchPick,
         onFabPick, fabBadges,
         onRunDone, onPeekPick, toggleChatPin,
-        onMemoryRailClick, onMemoryOpenDoc, openDocFace, badgeParts, trashCount, openMonitorPage, exitMonitorPage, openSettingsPage, onSettingsClosed, pollMemory,
-        goHome, openTrashFace,
+        onMemoryOpenDoc, openDocFace, badgeParts, trashCount, openMonitorPage, exitMonitorPage, openSettingsPage, onSettingsClosed, pollMemory,
+        goHome, openTrashFace, openProposals, onProposalsPick,
         searchDrawerTouchStart, searchDrawerTouchMove, searchDrawerTouchEnd,
         loadDocs, openDoc, saveWithRetry, downloadDoc, setMode,
         handleToolResult, startNewSession, toggleAI, renderMarkdown, onSwitchSession, onSessionActive,
@@ -1440,14 +1454,14 @@ export function createApp() {
               <span v-if="p.id === 'trash' && trashCount > 0" class="badge">{{ trashCount > 99 ? '99+' : trashCount }}</span>
             </button>
             <div class="rsep"></div>
-            <!-- 记忆控制台槽位（节点图标 = 记忆网络，设计稿场景 04；真通知 = 顶栏铃铛，唯一）：
+            <!-- 提案页槽位（spec 2026-11-25 §2；原记忆控制台槽改道——「记忆」文案退役，用户拍板）：
                  徽标 = 需人参与态总和（待审 + failed，定稿 2026-10-23；0 不渲染；hover title 分解构成） -->
             <button type="button"
-              class="rbtn" :class="{ on: state.memoryOpen }"
-              :title="'记忆控制台' + (badgeParts.total > 0 ? ' · 待审 ' + badgeParts.awaiting + ' · 失败 ' + badgeParts.failed : '')"
-              aria-label="记忆控制台页" @click="onMemoryRailClick">
+              class="rbtn" :class="{ on: state.view === 'proposals' }"
+              :title="'提案' + (badgeParts.total > 0 ? ' · 待审 ' + badgeParts.awaiting + ' · 失败 ' + badgeParts.failed : '')"
+              aria-label="提案页" @click="openProposals()">
               <span class="ricon"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.4"/><circle cx="17" cy="6" r="2.4"/><circle cx="17" cy="18" r="2.4"/><path d="M8.2 11 14.8 7.2M8.2 13l6.6 3.8"/></svg></span>
-              <span class="rlabel">记忆</span>
+              <span class="rlabel">提案</span>
               <span v-if="badgeParts.total > 0" class="badge">{{ badgeParts.total > 99 ? '99+' : badgeParts.total }}</span>
             </button>
             <!-- 底部锚定齿轮（spec 2026-11-22 §6 modal 改版：设置唯一入口；margin-top:auto 与
@@ -1569,10 +1583,10 @@ export function createApp() {
             <div v-show="!state.monitoring" class="doc-enter flex-1 flex overflow-hidden">
               <!-- 首页·管家日报（spec 2026-11-22）：未选文档即首页；与文档滚动列互斥占位
                    （Home 自带 hb-scroll 滚动层，样式层见 style.css hb- 分节；Task 4 = 挂载骨架） -->
-              <Home v-if="!state.currentPath && state.view !== 'search'" @open-doc="openDoc" @open-memory="onMemoryRailClick()" @open-trash="openTrashFace()" />
+              <Home v-if="!state.currentPath && state.view !== 'search' && state.view !== 'proposals'" @open-doc="openDoc" @open-proposals="openProposals()" @open-trash="openTrashFace()" />
               <!-- 文档列（T4）：桌面文档头行 + 滚动正文（doc-head 在 .doc-enter 内，随入场转场；
                    ≤1023px doc-head v-if 恒 false——顶栏原样承载，红线零触达） -->
-              <div v-show="!!state.currentPath && state.view !== 'search'" class="doc-enter flex-1 flex flex-col min-w-0 overflow-hidden">
+              <div v-show="!!state.currentPath && state.view !== 'search' && state.view !== 'proposals'" class="doc-enter flex-1 flex flex-col min-w-0 overflow-hidden">
                 <div v-if="isDesktop && state.currentPath" class="doc-head">
                   <span class="doc-bp"><template v-for="(seg, di) in docHeadSegs" :key="di"><span v-if="di > 0" class="doc-sep">/</span><span :class="{ 'doc-cur': di === docHeadSegs.length - 1 }">{{ seg }}</span></template></span>
                   <span v-if="docPrivate" class="doc-lock" title="此文档位于隐私目录，内容模型不可见"><span v-html="ICONS.lock"></span>模型不可见</span>
@@ -1591,6 +1605,11 @@ export function createApp() {
                    --col-*）；v-show 常驻=搜索词/结果/滚动位离返不丢（§4 状态保持）；组件 S2 原地升格 -->
               <section class="search-page flex-1 min-w-0" v-show="state.view === 'search'">
                 <SearchPanel :on-pick="onSearchPick" />
+              </section>
+              <!-- 提案独立页（spec 2026-11-25 §2）：队列⇄详情两列工作台；v-show 常驻 = 队列滚动位/选中离返不丢；
+                   移动 ≤1023 堆栈形态同组件（媒体层切换，Task 8） -->
+              <section class="pp-page flex-1 min-w-0" v-show="state.view === 'proposals'">
+                <ProposalsPage @pick="onProposalsPick($event)" @open-doc="openDoc($event)" />
               </section>
               <aside class="rel-side" :class="{ open: state.relOpen }">
                 <DocRelated v-if="state.relOpen" :path="state.currentPath"
@@ -1756,6 +1775,7 @@ export function createApp() {
   app.component('FabMenu', FabMenu)
   app.component('RightDock', RightDock)
   app.component('BubblePeek', BubblePeek)
+  app.component('ProposalsPage', ProposalsPage)
 
   return app
 }

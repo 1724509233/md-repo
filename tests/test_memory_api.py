@@ -96,6 +96,7 @@ def test_short_title_and_id_in_payloads(client, vault_dir, ledger_conn):
     items = client.get("/api/memory/proposals").json()["proposals"]
     it = next(i for i in items if i["relpath"] == rec["relpath"])
     assert it["short_title"] == stem
+    assert isinstance(it["created_ts"], float)   # 卡片相对时间要时刻粒度
     d = client.get(f"/api/memory/proposals/{rec['relpath']}").json()
     assert d["short_title"] == stem
     # Task 7（问管家投递）依赖：detail 暴露数值 id。
