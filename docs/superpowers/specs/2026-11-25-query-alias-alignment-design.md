@@ -1,7 +1,7 @@
 # R1 · 查询词形与库内词形对齐（词形对齐）设计
 
 - 日期：2026-11-25
-- 状态：设计定稿（用户批准，待实现计划）
+- 状态：设计定稿 v2（用户批准设计 + oracle 评审 15 条修订已并入，待用户审文件后进实现计划）
 - 法源：vault 交接件 `1-项目/知识第二层/需求交接-召回词形对齐与观测埋点.md` §1（R1）；档位契约法源 `2026-10-15-tiered-recall-design`、`2026-11-13-recall-data-chain`、`2026-11-24-search-highlight-unification`
 - 范围：**仅 R1**。R2/R3/R4 不在本件；U1–U4 四项未决事项零触碰（本机制不碰层序/边权/排序权重/曝光集构成，与 U1–U4 无耦合，见 §11）。
 
@@ -88,11 +88,16 @@
 
 已知残余（诚实面）：**正文全小写拼接形**（如代码块里的 `swiftui`）无边界可分解，查询 `swift` 仍不达——由轨 2 一行表（`swift, swiftui`）覆盖，盘点 lint（§6）负责把这类对显性化。
 
+另有两处**接受的统计代价**（610 篇规模评审定案）：① 部件 token 进索引稀释 bm25 统计（`swift`/`ui` 频次上升）；② 分解使 T3 选词集变化 ⇒ relaxed coverage 分母随之变（如 `SwiftUI` 分母 1→2）。
+
 ### 3.3 生效与回退
 
 - 索引侧行为变更 ⇒ 全库 segments 重建。触发机制：**分词器版本标记**——`index.db` 元数据写 `tokenizer_version`，`ensure_indexed`（启动路径）检测不匹配 ⇒ `rebuild_segments_all()` 单事务原子重建（既有路径，毫秒级；重建期间旧 FTS 照常服务）。
 - 全库重建耗时在计划阶段实测并记录于计划（预期 <5s @610 篇）。
-- 回退：代码回退 + `tokenizer_version` 回号 ⇒ 启动自动重建回旧口径。
+- **meta 写入顺序铁律**：`tokenizer_version` 必须在 `rebuild_segments_all` 事务提交**之后**写——崩溃窗口方向唯一（数据新 + meta 旧 ⇒ 下次重启收敛；反向则永久陈旧不自愈）。
+- **双进程门检竞争**：两进程同时版本门检 ⇒ 双重建，后到者 SQLite busy 等待；若重建超 busy 窗口致 `ensure_indexed` 抛，加固为 `OperationalError` 后**重读 meta**（对端可能已完成并 bump）再决定跳过/重试。实测重建耗时连同本路径写入计划。
+- **发布时序契约（运维手册级，个人库无进程管理设施）**：升级部署必须**先重启长驻写面（主服务器）**，再拉起其余新代码进程（或全部停净再启）。违例形态：新 MCP 进程先起 bump meta v2，旧版主服务器 watcher 继续按 v1 写 segments——门恒过、索引逐文件劣化为混合态，部件静默丢失。
+- 回退：代码回退 + `tokenizer_version` 回号 ⇒ 启动自动重建回旧口径（同样遵守上条时序）。
 - 已知盲区沿在案（不为本期关闭）：MCP 长驻进程在主服务器未运行时读旧索引——AGENTS.md 在案现状，本机制沿用。
 
 ## 4. 轨 2 · 手工别名族表（受控词表，热更）
@@ -110,11 +115,12 @@ vault `index/aliases.md`，人手编辑（Obsidian/web 均可），随 vault md 
 
 解析规则（`server/vault/fs/aliases.py`，纯函数）：
 
-1. 族行 = `- 词形1, 词形2[, 词形3 …]`（`- ` 列表项、逗号分隔）；其余行（标题/引用/空行/非列表行）忽略。
-2. 每成员经 §3.1 `tokenize_normalized` 归一，**必须恰好产出 1 个 token**，否则整族忽略 + warn 日志（多词成员/噪声成员一律拒；复合场景归轨 1 管）。
+1. 族行 = `- 词形1, 词形2[, 词形3 …]`（`- ` 列表项、逗号分隔；全角逗号/顿号是否视作分隔符在实现计划定死并钉）；其余行（标题/引用/空行/非列表行）忽略。
+2. 每成员经 §3.1 `tokenize_normalized` 归一，**必须恰好产出 1 个 token**，否则整族忽略 + warn 日志（多词成员/噪声成员一律拒；复合场景归轨 1 管）。注意真实存在「归一后 0 token」成员（如被切成全单字的 `热更`→0、`掉链`→0，jieba 实测），属分词盲区而非用户笔误——**warn 文案必须带原始行文本 + 各成员的归一产物**（「规则 2 违规」与「分词盲区」两种病必须可分辨，否则热更回路里用户只见「加了行还是不中」）。
 3. 族成员去重后 `< 2` ⇒ 忽略；`> 10` ⇒ 忽略整族 + warn（扇出封界）。
 4. 全表族数 `> 200` ⇒ 超出的尾部族忽略 + warn（硬上限；理由见 §4.3）。
 5. **解析永不抛异常**：文件缺失 ⇒ 空表；任何单行畸形 ⇒ 丢该族继续。检索面绝不因词表笔误 500（fail-open，与 sync_lock「不可读按 stale」同族纪律）。
+6. 容错面：CRLF（Windows 同步面必现）、BOM 必须先归一；warn 一律附原文行。
 
 ### 4.2 语义
 
@@ -128,6 +134,12 @@ vault `index/aliases.md`，人手编辑（Obsidian/web 均可），随 vault md 
 
 每查询读取 §5.4。回路形态：搜不到 → Obsidian/web 打开 `index/aliases.md` 加一行 → 重搜即中（秒级，无需重启任何进程）。
 
+### 4.5 索引面排除（承重，评审 B1）
+
+`index/aliases.md` **必须从 segments/FTS 索引面排除**（`_segment_rows` 对该路径返回 `[]`——注意不是 `None`，`None` 走「文件不存在删段」路）：该文件把全部族词压缩在相邻数行内，词密度冠绝全库，不排除则任何已登记族词的查询几乎必自命中且排名靠前；更致命的是它把 `hits=0` 台账污染成 `hits>0`——**即使成员拼错族被忽略，零命中信号也被自命中满足，§6 通道③ 与 §8 哨兵验收在「最需要信号的失败模式」下失明**。图谱抽取顺带排除。同步面/文件树/change_log 不受影响（它仍是普通 vault md）。回归钉：该路径零 segments 行。
+
+跨设备分叉备案：md 冲突产生 `aliases.conflict-<device>.md` 副本不被读取（解析只认固定路径），两机族集静默分叉属「删除不同步」同族既有意志，人工并表。
+
 ## 5. 展开层（单一收口）
 
 ### 5.1 模块与数据流
@@ -135,15 +147,17 @@ vault `index/aliases.md`，人手编辑（Obsidian/web 均可），随 vault md 
 ```
 aliases.md ──fs/aliases.py: load_alias_families(vault_dir)──┐
                                                             ▼（每查询调用，无缓存）
-查询串 ─ query_tokens(选词, 口径不变) ─ expand_groups(tokens, families)
+查询串 ─ 选词（query_tokens 口径；见 §5.3 守卫与全形保留）─ expand_groups(...)
                                               │ list[list[str]]（组=原形+成员，顺序稳定）
               ┌───────────────────────────────┼──────────────────────────┐
               ▼                               ▼                          ▼
-      segments_search 表达式构建      路由 tokens 键 = flatten+去重      （同一函数，防口径漂移）
+      segments_search 表达式构建      路由 tokens 键（§5.1a）           （同一函数，防口径漂移）
 ```
 
 - `rag_search(vault_dir, …)` 装载 families 传入 `segments_search`；`segments_search` 新参 `families=()`（缺省空 = 现状，签名向后兼容）。
-- 路由 `/api/ai/search` 的 `tokens` 键改取 `expand_groups` 展平结果（词元口径单一收口的既有纪律延伸，2026-11-24 §2 同源）；`query_tokens` 本体（选词层）语义不变——**展开是选词的下游**。
+- 表达式组合子走 `fts_query.py` 白名单纪律新增 `group()`：成员 ≥2 才渲染 `("a" OR "b")`——**组内 OR 必须显式括号**（FTS5 中 AND 绑定紧于 OR，`"a" OR "a₂" AND "b"` 会静默解析成 `"a" OR ("a₂" AND "b")`）；单成员组恒渲染裸 `phrase()`（否则 `-code:("t")` 变 `-code:(("t"))` 虽合法但破字节等价）。四档构建全部经 `group()`。
+
+**§5.1a tokens 键口径**：现状 `query_tokens` **不去重**（docstring 明载），路由直接透传。为守住 §5.5：**原序原样保留（含重复）**，仅将展开新增的成员**去重追加**在尾部——空表时 tokens 键与旧版**逐元素相等**（含重复词查询 `设计 设计` 场景）。
 
 ### 5.2 各档表达式形态（算子契约全部不动）
 
@@ -153,19 +167,25 @@ aliases.md ──fs/aliases.py: load_alias_families(vault_dir)──┐
 | near | `NEAR("a","b",5)` | 成员组合笛卡尔积 `NEAR(...) OR NEAR(...)`，**组合数 cap 32**；超限降回原形查询（FTS5 NEAR 不接受嵌套 OR 子式，只能顶层 OR 组合） |
 | relaxed | 逐 token AND 交集 | 逐**组** OR-MATCH 交集；**coverage 分母按组计**（组内任一成员命中 = 该组覆盖） |
 | fuzzy | `a* OR b*` | 族成员各自取前缀形并入 OR 查询 |
-| 高亮 | tokens 键驱动 | tokens 含展开成员 ⇒ 搜「丢链」时正文「断链」高亮（2026-11-24 高亮统一契约下唯一正确形态） |
+| 高亮 | tokens 键驱动 | tokens 含展开成员 ⇒ 搜「丢链」时正文「断链」高亮（2026-11-24 高亮统一契约下唯一正确形态）。短部件（os/ui）入 tokens 后的子串高亮噪声（"os" 亮在 "cost" 内）：实现计划确认前端高亮是否词边界匹配；非词边界则接受并记录（现状单字查询同病，非新增） |
 
-### 5.3 与 T2/T3 选词的关系
+near 档单成员组（单 token 查询 + 表命中）= 等价 strict 组语义（成员顶层 OR：`NEAR-compat 退化`路走 `("a" OR "a₂")`），实现不得各自发挥。
 
-选词层（`_select_t2/_select_t3` 的子串互消规则）保持裸 token 口径不变，展开只在表达式构建层。效果：查询 `swiftui`（有大小写信号时）选词后 T2 消掉部件 `swift`——无妨，索引里存的是全形+部件全集，全形即可命中。
+### 5.3 与 T2/T3 选词的关系（评审 B2/I3 定案）
+
+选词层保持裸 token 口径，展开只在表达式构建层。两条选词层配套（缺一必炸）：
+
+1. **T3 退化形守卫（B2）**：`_select_t3` 的子串互消会吃掉全形只留部件——轨 1 分解使 `iOS` → `[ios, os]` → T3 后仅剩 `[os]`，near 档变裸 `phrase("os")` 片段查询（relaxed/fuzzy 同理），iPhone/iOS/macOS 类高频词在非 strict 档精度塌方。守卫：**被分解 ASCII 全形，当且仅当其幸存部件 ≥2 时才参与 T3 互消**（部件 <2 时全形保留，如 ios 仅 os 一个幸存件 ⇒ ios 留）。多部件形（macStudio→mac+studio）全形可消——部件 AND ≈ 全形，可辩护。
+2. **全形保留供查表（I3）**：T3 消掉的全形清单必须传给展开层——幸存部件构建组时，**额外并入其原全形所属的族**。否则「全小写不可分解成员」（如表内 `swiftui`）对带大小写查询 `SwiftUI`（T3 选中 `[swift, ui]`）在 near/relaxed/fuzzy 不触发、strict 触发——同查询档位决定别名生效且零表象，热更回路里表现为「加行后 strict 中、relaxed 不中」极难自查。
+3. T2（strict）无需改动：部件被子串互消吃掉、全形幸存——索引侧存全形+部件全集，全形即可命中（此处「无妨」成立，与 T3 相反向）。
 
 ### 5.4 消费模型（D5：无缓存）
 
 每查询 `load_alias_families(vault_dir)` 全量读 + parse。实测封顶规模（200 族 × 10 成员 = 2000 行内）：SQLite 全读建映射 0.29ms；同规模 md parse 同量级（<1ms）——对照链路内既有 jieba 1.22ms 为噪声级。**不引入缓存层**：三进程拓扑（server 长驻 / MCP stdio / bgagent）同一通路天然一致，买断整个陈旧缓存病族（MCP 长驻看不到更新、代际竞争、热生效 M1-M5 教训族）。若上限突破才需重新算账——lint 钉会先叫。
 
-### 5.5 承重不变式：空表字节等价
+### 5.5 承重不变式：空表字节等价（口径限定，评审 I1）
 
-`aliases.md` 不存在/为空/全被忽略 ⇒ `families=()` ⇒ 表达式、tokens 键、coverage 口径与现状**逐字节一致**。既有钉家族（`test_recall_tiers.py`、`test_search_tokens.py`、`test_db.py`、`test_tag_recall.py`）**不做任何修改**全绿即为此证。新钉另立（§8）。
+**不变式（限定口径）**：同一 `tokenizer_version` 下，`aliases.md` 不存在/为空/全被忽略 ⇒ `families=()` ⇒ **展开层**（表达式构建 + tokens 键）与现状逐字节一致。既有钉家族（`test_recall_tiers.py`、`test_search_tokens.py`、`test_db.py`、`test_tag_recall.py`）零修改全绿——这是**轨 1 的经验验收项**（fixture 词面无分解边界已核），**不是本不变式的推论**。两轨的等价声明必须分开：轨 1 生效后表空时，可分解查询在 T3 档的选词/表达式**合法地变化**（这正是修复本体），与词表无关。后人不得拿「表空 = 全链路等价」的错误全称命题做推理。
 
 ## 6. 进料通道与盘点 lint
 
@@ -178,7 +198,7 @@ aliases.md ──fs/aliases.py: load_alias_families(vault_dir)──┐
 | ③ 遥测回填 | 哨兵周期 | `recall_queries` 零命中台账（hits=0）→ repeat-failure → 人判读补行 | ✅（台账在案，复用） |
 | ④ 主动盘点 lint | 离线按需 | `scripts/alias_candidates.py` | ✅（D6） |
 
-**lint 契约**（只读，不写表，人审后手入）：输入 = TAGS.md 词表 + `index/entities.md` 实体名 + 全库标题（frontmatter title + 首 H1）+ `recall_queries`（hits=0，**synthetic 流量剔除**）；候选 = (a) 受控面内「归一化同形碰撞对」（去大小写/连字符/空格后相等但字面不同，如 `swift-ui` vs `SwiftUI`）；(b) 零命中查询词与受控面词的**归一化包含/相等近碰撞**（如查询 `swift` × 词面 `swiftui`；查询 `mac` × 词面 `macStudio`）。确定性字符串算法，零模型调用。输出 = 分组候选清单（stdout/CSV），每行附证据（词面出处 / 零命中计数）。
+**lint 契约**（只读，不写表，人审后手入）：输入 = TAGS.md 词表 + `index/entities.md` 实体名 + 全库标题（frontmatter title + 首 H1）+ `recall_queries`（hits=0，**synthetic 流量剔除**）；候选 = (a) 受控面内「归一化同形碰撞对」（去大小写/连字符/空格后相等但字面不同，如 `swift-ui` vs `SwiftUI`）；(b) 零命中查询词与受控面词的**归一化包含/相等近碰撞**（如查询 `swift` × 词面 `swiftui`；查询 `mac` × 词面 `macStudio`）。**自检项**：读 `index/aliases.md` 报告「死行」——成员归一后 ≠1 token 的行（§4.1 规则 2 的分词盲区形态），使 fail-open 的静默丢弃在离线面可见。确定性字符串算法，零模型调用。输出 = 分组候选清单（stdout/CSV），每行附证据（词面出处 / 零命中计数）。
 
 ## 7. 遥测与判读口径
 
@@ -190,11 +210,14 @@ aliases.md ──fs/aliases.py: load_alias_families(vault_dir)──┐
 **新增钉（计划阶段展开）**
 
 1. 规则单元测试：分解细则（驼峰/数字边界/连续大写/全小写不切/部件>1/停用词交互），双侧共用函数 ⇒ 索引查询一致性钉。
-2. 规则端到端（fixture 库）：§3.2 矩阵 strict 全行；`tokenizer_version` 不匹配 ⇒ `ensure_indexed` 重建钉。
-3. 表解析钉：格式契约 §4.1 全部忽略路径（缺文件/畸形行/单成员族/超成员/超 200 族/多 token 成员）⇒ 丢该族不抛。
-4. 展开层钉：四档表达式形态逐档钉（含 near cap 32 降级、relaxed coverage 按组）；`tokens` 键含成员钉。
-5. 空表等价钉：`families=()` 时表达式与旧版逐字一致（对 §5.5 的直接钉）。
-6. 端到端（fixture）：`丢链` strict 命中含「断链」的文档。
+2. 规则端到端（fixture 库）：§3.2 矩阵 strict 全行；`tokenizer_version` 不匹配 ⇒ `ensure_indexed` 重建钉；meta 后写序钉（§3.3 铁律）。
+3. 表解析钉：格式契约 §4.1 全部忽略路径（缺文件/畸形行/单成员族/超成员/超 200 族/多 token 成员/0 token 成员）⇒ 丢该族不抛；**warn 文案含原始行 + 各成员归一产物**钉；CRLF/BOM 容错钉。
+4. **索引面排除钉（B1）**：`index/aliases.md` 零 segments 行；族词查询不出现自命中。
+5. 展开层钉：四档表达式形态逐档钉（`group()` 括号形态、单成员组裸 `phrase()` 渲染、near cap 32 降级、near 单成员组语义、relaxed coverage 按组）。
+6. **T3 守卫钉（B2）**：`iOS`/`iPhone` 类退化形在 near/relaxed/fuzzy **必中全形文档、不中裸 os/phone 噪声文档**；多部件形（macStudio）T3 消全形行为钉。
+7. **全形查表钉（I3）**：带大小写查询 `SwiftUI` × 表内全小写成员 × 四档 ⇒ 别名组全部触发。
+8. 空表等价钉：`families=()` 时表达式与 tokens 键与旧版**逐元素**一致（含重复词查询场景，§5.1a）。
+9. 端到端（fixture）：`丢链` strict 命中含「断链」的文档。
 
 **验收（真 vault，用户视角）**
 
@@ -209,8 +232,8 @@ aliases.md ──fs/aliases.py: load_alias_families(vault_dir)──┐
 | 层 | 动作 | 效果 |
 |---|---|---|
 | 轨 2 | 删/清空 `index/aliases.md` | 展开即时死亡（§5.5 不变式），无需任何进程动作 |
-| 轨 1 | 代码回退 + `tokenizer_version` 回号 | 下次启动自动重建回旧口径 |
-| 组合 | 全回退后行为 ≡ 2026-11-25 前现状 | 由 §5.5 + 既有钉家族可证 |
+| 轨 1 | 代码回退 + `tokenizer_version` 回号 | 下次启动自动重建回旧口径（遵守 §3.3 发布时序） |
+| 组合 | 两轨都回退后行为 ≡ 2026-11-25 前现状 | 轨 2 侧由 §5.5 不变式可证；轨 1 侧由重建门 + 既有钉家族经验证（两证独立，勿混用——§5.5 口径限定） |
 
 ## 10. 已考察并否决的方案（证据存档）
 
@@ -240,10 +263,16 @@ aliases.md ──fs/aliases.py: load_alias_families(vault_dir)──┐
 | 文件 | 改动 |
 |---|---|
 | `server/vault/fs/segmenter.py` | 新增 `tokenize_normalized`（分解规则单一实现点）；`_tokenize_for_index` 改走 |
-| `server/vault/db/segments_sql.py` | `_query_tokens` 改走共享函数；新增 `expand_groups`；`segments_search` 加 `families` 参与四档构建 |
-| `server/vault/fs/aliases.py` | 新增：解析/装载（纯函数，永不抛） |
+| `server/vault/db/segments_sql.py` | `_query_tokens` 改走共享函数 + T3 退化形守卫 + 全形保留（§5.3）；新增 `expand_groups`；`segments_search` 加 `families` 参与四档构建 |
+| `server/vault/db/fts_query.py` | 新增 `group()` 组合子（≥2 成员加括号；单成员裸 phrase） |
+| `server/vault/fs/aliases.py` | 新增：解析/装载（纯函数，永不抛；warn 含原文+成员归一产物） |
+| `server/vault/orchestration/indexer.py` | `_segment_rows` 对 `index/aliases.md` 返回 `[]`（§4.5 索引面排除）；图谱抽取同步排除 |
 | `server/ai/search.py` | `rag_search` 装载 families 并下传 |
-| `server/routes/recall.py` | `tokens` 键走 `expand_groups` 展平 |
-| `server/vault/orchestration/indexer.py` + db 元数据 | `tokenizer_version` 标记与 `ensure_indexed` 门 |
-| `scripts/alias_candidates.py` | 新增：盘点 lint（只读） |
+| `server/routes/recall.py` | `tokens` 键按 §5.1a 口径（原序含重复，成员去重追加） |
+| `server/vault/orchestration/indexer.py` + db 元数据 | `tokenizer_version` 标记与 `ensure_indexed` 门（后写序 + busy 重读 meta） |
+| `scripts/alias_candidates.py` | 新增：盘点 lint（只读，含 aliases.md 死行自检） |
 | tests | §8 新钉家族；**既有钉家族零修改** |
+
+## 13. 评审修订记录
+
+2026-11-25 @oracle 送审（评审人实证：jieba 实测 0-token 成员真实存在；FTS5 文法确认 NEAR 参数仅短语、AND 绑定紧于 OR；既有 fixture 词面无分解边界）。结论「需修订后进计划」，发现 2 阻塞 + 5 重要 + 8 建议，**15 条全采纳**：B1→§4.5；B2→§5.3-1；I1→§5.5/§9；I2→§5.1a；I3→§5.3-2；I4→§3.3 发布时序；I5→§4.1-2/§6；S1→§5.1 group()；S2/S3→§3.3；S4→§5.2；S5→§4.1-1/6；S6→§4.5；S7→§5.2 高亮行；S8→§3.2 诚实面。
