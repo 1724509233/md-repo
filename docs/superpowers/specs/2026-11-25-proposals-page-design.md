@@ -1,6 +1,7 @@
 # 提案独立页设计（Proposals Page）
 
-- 日期：2026-11-25 · 状态：**设计定稿，待计划**
+- 日期：2026-11-25 · 状态：**已实现**（分支 openchamber/proposals-page，8 任务全收；终审整改在案）
+  - 实现裁决备案：① `_source_state` 隐私掩码先于 exists 判定（掩码优先承重——反序会被迫带出隐私路径）；② list/detail payload 的 `source_refs` 仍原样出域（main 既有，UI 只渲染 source_state）——是否掩码该键留用户拍板。
 - 预览稿（设计像，含八景）：`docs/superpowers/specs/2026-11-25-proposals-page-preview.html`——**§10 偏差清单以本文为准**
 - 取代关系：设置页 memory 槽（MemoryConsole 嵌入面）退役；报告面不动（MonitorPage 已承载）
 

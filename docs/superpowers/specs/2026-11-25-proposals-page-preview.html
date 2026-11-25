@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>提案独立页 — 设计预览 · md-vault</title>
+<style>
+  /* 支尾横幅：本稿已被实现取代（视觉走查对照物，仍按原样评审用） */
+  .impl-banner { position: sticky; top: 0; z-index: 999; background: #b45309; color: #fff;
+    font: 600 13px/1.6 system-ui, sans-serif; padding: 8px 16px; text-align: center; }
+</style>
 <!--
   提案独立页 静态预览稿（评审用 mockup，非应用代码，不接线）
   spec 2026-11-25-proposals-page（升格拍板：提案三面从设置浮窗内嵌 → 一级页面）。
@@ -538,6 +543,7 @@ a { color: inherit; }
 </style>
 </head>
 <body>
+<div class="impl-banner">⚠ 本预览稿已被实现取代（2026-11-26 合入）——实机看 workbench 提案页；本稿仅留作视觉走查对照。</div>
 <nav class="segbar" aria-label="场景切换">
   <span class="tag">评审工具条 · 非界面 · 键 1–8 切景</span>
   <button class="segb on" type="button" data-go="1">S1 列表态</button>
