@@ -60,11 +60,14 @@ def _queued_view(run: "Run") -> list[dict]:
 @dataclass
 class QueuedMsg:
     """One queued message; ``doc_path`` is the enqueue-time snapshot —
-    ``prepare_doc`` re-validates it at dequeue time (privacy re-check)."""
+    ``prepare_doc`` re-validates it at dequeue time (privacy re-check).
+    ``proposal_id`` rides the same discipline via ``prepare_proposal``
+    (co-review reminder, spec 2026-11-25 §6)."""
 
     qid: str
     text: str
     doc_path: Optional[str]
+    proposal_id: Optional[int] = None
 
 
 @dataclass
@@ -94,6 +97,7 @@ class RunHub:
                  persist: Callable[[str], None],
                  load_messages: Callable[[str], list],
                  prepare_doc: Callable[[Optional[str]], dict],
+                 prepare_proposal: Optional[Callable[[Optional[int]], dict]] = None,
                  *,
                  persist_user: Optional[Callable[[str, str], None]] = None,
                  ledger_conn: Optional[object] = None,
@@ -105,6 +109,7 @@ class RunHub:
         self._persist = persist
         self._load_messages = load_messages
         self._prepare_doc = prepare_doc
+        self._prepare_proposal = prepare_proposal
         self._persist_user = persist_user
         # abort-signal ledger conn (ledger.db — chat_abort_log). Taken from
         # the route's WebContext at the existing RunHub assembly site (no new
@@ -118,7 +123,8 @@ class RunHub:
 
     # ── entry points (each sweeps expired terminal runs: lazy, zero timers) ──
 
-    def submit(self, sid: str, message: str, doc_path: Optional[str]) -> str:
+    def submit(self, sid: str, message: str, doc_path: Optional[str] = None,
+               proposal_id: Optional[int] = None) -> str:
         """Enqueue a message; spawn the driver task if no active run.
 
         Returns the run_id a subscription should attach to. Raises
@@ -129,13 +135,13 @@ class RunHub:
         if run is not None and run.state == "running":
             if len(run.queue) >= self._queue_max:
                 raise QueueFull(f"queue full for session {sid}")
-            run.queue.append(self._make_msg(sid, message, doc_path))
+            run.queue.append(self._make_msg(sid, message, doc_path, proposal_id))
             self._emit(run, "queue_update", {"queued": _queued_view(run)})
             return run.run_id
         # no active run (absent, or terminal within retain — the terminal
         # buffer is replaced: new run_id, new buffer, seq restarts, spec §2)
         run = Run(run_id=uuid.uuid4().hex[:12])
-        run.queue.append(self._make_msg(sid, message, doc_path))
+        run.queue.append(self._make_msg(sid, message, doc_path, proposal_id))
         self._runs[sid] = run
         run.task = asyncio.create_task(self._drive(sid, run))
         return run.run_id
@@ -246,10 +252,12 @@ class RunHub:
 
     # ── internals ────────────────────────────────────────────────────────────
 
-    def _make_msg(self, sid: str, text: str, doc_path: Optional[str]) -> QueuedMsg:
+    def _make_msg(self, sid: str, text: str, doc_path: Optional[str],
+                  proposal_id: Optional[int] = None) -> QueuedMsg:
         n = self._qid_counter.get(sid, 0) + 1
         self._qid_counter[sid] = n
-        return QueuedMsg(qid=f"q{n}", text=text, doc_path=doc_path)
+        return QueuedMsg(qid=f"q{n}", text=text, doc_path=doc_path,
+                         proposal_id=proposal_id)
 
     @staticmethod
     def _is_terminal(frame: dict) -> bool:
@@ -388,6 +396,12 @@ class RunHub:
                             await res
                         run.persisted_through_seq = run.seq
                     kwargs = self._prepare_doc(msg.doc_path) or {}
+                    # proposal co-review ride (spec 2026-11-25 §6): the same
+                    # dequeue-time re-validation discipline as prepare_doc —
+                    # the reminder renders the dequeue-time state, missing
+                    # record degrades silently.
+                    if self._prepare_proposal is not None:
+                        kwargs.update(self._prepare_proposal(msg.proposal_id) or {})
                     # r8 修订重做（2026-11-20）：补丁卡的 agent.chat_run_id 下传
                     # 已废弃——interrupted 行身份戳由 runtime._append_partial 自盖
                     # message_id，RunHub run id 只存活于流回放层，不再入存储。

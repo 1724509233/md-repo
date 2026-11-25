@@ -97,3 +97,45 @@ class DocPathUserReminder(UserReminder):
                 if changes:
                     warning = " ⚠ 自上次读取后有修改"
         return f"{self._PREFIX} {rel}{warning}]"
+
+
+class ProposalUserReminder(UserReminder):
+    """Co-review reminder: ``chat(proposal_id)`` lets the human point the
+    butler at one proposal record without pasting its body (spec
+    2026-11-25 §6). Meta-only line — the proposal's justification/payload
+    never travel; source refs arrive decorated: privacy hits are replaced
+    with the ``[隐私]`` placeholder (existence never leaked for them),
+    missing docs carry the ``（已删）`` tail (privacy filter runs FIRST,
+    so a redacted path can never gain an existence marker).
+
+    Same prefix-family dedup as DocPathUserReminder: identical content is
+    skipped, changed content (revalidated dequeue state) appends a fresh
+    line — never stacks duplicates."""
+
+    _PREFIX = "[当前共审:"
+
+    _STATUS_ZH = {
+        "awaiting_review": "待审",
+        "adopted": "已采纳",
+        "merged": "已落地",
+        "rejected": "已驳回",
+        "failed": "失败",
+        "expired": "已过期",
+        "pending": "处理中",
+        "processing": "处理中",
+    }
+
+    def last_injected(self, messages: list[dict]) -> str | None:
+        for m in reversed(messages):
+            if m.get("role") == "user" and str(m.get("content", "")).startswith(self._PREFIX):
+                return str(m.get("content", ""))
+        return None
+
+    def render(self, agent, ctx: dict) -> str | None:
+        prop = ctx.get("proposal")
+        if not prop:
+            return None
+        refs = ", ".join(prop.get("refs") or []) or "无"
+        status = self._STATUS_ZH.get(prop.get("status", ""), prop.get("status", ""))
+        return (f"{self._PREFIX} #{prop['id']} · {prop['type']} · {prop['actor']} · "
+                f"{prop['title']} · refs: {refs} · 状态: {status}]")

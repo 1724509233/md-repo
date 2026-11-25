@@ -171,6 +171,98 @@ def test_chat_precheck_doc_path_409_preserved(vault_dir, db_conn, ledger_conn, a
         assert r.status_code == 409
 
 
+def test_chat_precheck_proposal_not_found_409(vault_dir, db_conn, ledger_conn, ai_config):
+    """proposal_id 查无记录 → 409（doc_path not-on-disk 的直译，spec §6 边界 3）。"""
+    app = create_app(vault_dir=vault_dir, db_conn=db_conn,
+             ledger_conn=ledger_conn, ai_config=ai_config)
+    with TestClient(app) as tc, _mock_openai():
+        r = tc.post("/api/agent/chat",
+                    json={"message": "hi", "session_id": "s1", "proposal_id": 999})
+        assert r.status_code == 409
+        assert "not found" in r.text
+
+
+def test_chat_400_when_doc_path_and_proposal_id(vault_dir, db_conn, ledger_conn, ai_config):
+    """两参同传 = 前端契约违例 → 400 显式拒绝（spec §6 边界 1）。"""
+    app = create_app(vault_dir=vault_dir, db_conn=db_conn,
+             ledger_conn=ledger_conn, ai_config=ai_config)
+    with TestClient(app) as tc, _mock_openai():
+        r = tc.post("/api/agent/chat",
+                    json={"message": "hi", "session_id": "s1",
+                          "doc_path": "notes/test.md", "proposal_id": 1})
+        assert r.status_code == 400
+        assert "mutually exclusive" in r.text
+
+
+def test_chat_malformed_proposal_id_silently_skipped(vault_dir, db_conn,
+                                                     ledger_conn, ai_config,
+                                                     monkeypatch):
+    """proposal_id 畸形（非整型）→ 202 且下游 kwargs 无 proposal 键
+    （doc_path 畸形静默家族，spec §6 边界 2）。"""
+    calls: list[dict] = []
+    orig_chat = Agent.chat
+
+    def rec(self, message, privacy_doc=False, **kw):
+        calls.append(dict(kw))
+        return orig_chat(self, message, privacy_doc=privacy_doc, **kw)
+
+    monkeypatch.setattr(Agent, "chat", rec)
+    app = create_app(vault_dir=vault_dir, db_conn=db_conn,
+             ledger_conn=ledger_conn, ai_config=ai_config)
+    with TestClient(app) as tc, _mock_openai():
+        r = tc.post("/api/agent/chat",
+                    json={"message": "hi", "session_id": "s1", "proposal_id": "abc"})
+        assert r.status_code == 202
+        _drain(tc, "s1")
+    assert calls and "proposal" not in calls[0]
+
+
+def test_dequeue_drops_proposal_when_gone(vault_dir, db_conn, ledger_conn, ai_config,
+                                          monkeypatch):
+    """排队期间提案被删 → 出队静默无 proposal；排队期间状态变化 → reminder
+    按出队时刻现值渲染（spec §6 边界 6）。"""
+    from server.services import proposals
+
+    rec_p = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="t", run_id="r1",
+        source_refs=["notes/test.md"], justification="j")
+    # 第二张用于状态现值钉（不入删除路径）。
+    rec_q = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="t", run_id="r2",
+        source_refs=["notes/test.md"], justification="j")
+
+    calls: list[dict] = []
+    orig_chat = Agent.chat
+
+    def rec(self, message, privacy_doc=False, **kw):
+        calls.append({"message": message, **kw})
+        return orig_chat(self, message, privacy_doc=privacy_doc, **kw)
+
+    monkeypatch.setattr(Agent, "chat", rec)
+    app = create_app(vault_dir=vault_dir, db_conn=db_conn,
+             ledger_conn=ledger_conn, ai_config=ai_config)
+    gate = threading.Event()
+    with TestClient(app) as tc, _mock_openai_gated(gate):
+        tc.post("/api/agent/chat", json={"message": "m1", "session_id": "s1"})
+        tc.post("/api/agent/chat", json={"message": "m2", "session_id": "s1",
+                                         "proposal_id": rec_p["id"]})
+        tc.post("/api/agent/chat", json={"message": "m3", "session_id": "s1",
+                                         "proposal_id": rec_q["id"]})
+        ledger_conn.execute("DELETE FROM proposals WHERE id = ?", (rec_p["id"],))
+        ledger_conn.commit()
+        # m3 出队前改状态：reminder 必须按出队时刻现值（非入队时刻）。
+        proposals.advance(ledger_conn, vault_dir, rec_q["id"], "processing", actor="t")
+        proposals.advance(ledger_conn, vault_dir, rec_q["id"], "adopted", actor="t")
+        gate.set()
+        _drain(tc, "s1")
+    by_msg = {c["message"]: c for c in calls}
+    assert by_msg["m1"].get("proposal") is None
+    assert by_msg["m2"].get("proposal") is None          # 记录没了 → 静默降级
+    prop3 = by_msg["m3"]["proposal"]
+    assert prop3 is not None and prop3["status"] == "adopted"
+    assert prop3["id"] == rec_q["id"]
+
+
 # ── GET /api/agent/stream ────────────────────────────────────────────────────
 
 def test_stream_snapshot_shape(vault_dir, db_conn, ledger_conn, ai_config):

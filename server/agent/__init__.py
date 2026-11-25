@@ -10,6 +10,7 @@ from .execute import execute_tool
 from .prompts import SYSTEM_PROMPT, _build_time_block, sse
 from .reminders import (
     DocPathUserReminder,
+    ProposalUserReminder,
     SystemReminder,
     TimeSystemReminder,
     UserReminder,
@@ -50,6 +51,7 @@ __all__ = [
     "UserReminder",
     "TimeSystemReminder",
     "DocPathUserReminder",
+    "ProposalUserReminder",
     # runtime
     "Runtime",
     "LoopRuntime",

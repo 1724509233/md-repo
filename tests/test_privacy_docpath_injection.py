@@ -166,12 +166,14 @@ def _agent_chat_app(vault_dir, db_conn, ledger_conn, ai_config, tmp_path, monkey
     return tc, agent
 
 
-def _post_chat(tc, *, message="hi", session_id="s1", doc_path=None):
+def _post_chat(tc, *, message="hi", session_id="s1", doc_path=None, proposal_id=None):
     """两拍助手（T3 迁移）：POST 投递 202 + GET stream snapshot=1 收到终帧——
     跑完才返回，agent.messages / evidence_paths 的断言仍在「轮末」时刻。"""
     body = {"message": message, "session_id": session_id}
     if doc_path is not None:
         body["doc_path"] = doc_path
+    if proposal_id is not None:
+        body["proposal_id"] = proposal_id
     with _mock_openai():
         r = tc.post("/api/agent/chat", json=body)
         assert r.status_code == 202, r.text
@@ -281,6 +283,41 @@ def test_agent_chat_privacy_doc_path_offdisk_no_409(vault_dir, db_conn, ledger_c
                                 monkeypatch, privacy=True)
     _post_chat(tc, doc_path="日记/ghost.md")  # 不在盘上，不 409
     assert [m["content"] for m in _open_doc_msgs(agent())] == [DOC_PRIVACY_NOTICE]
+
+
+def test_agent_chat_proposal_reminder_rendered_and_deduped(vault_dir, db_conn,
+                                                           ledger_conn, ai_config,
+                                                           tmp_path, monkeypatch):
+    """proposal_id 投递 → 恰有一条 [当前共审: 提醒：#id/状态中文/ref 装饰
+    （隐私占位 + 缺失已删尾标）齐全；同提案两轮不重复追加；evidence 只种
+    非隐私且存在的干净路径（spec §6 边界 4/5/7 + 去重同族）。"""
+    from server.services import proposals
+
+    tc, agent = _agent_chat_app(vault_dir, db_conn, ledger_conn, ai_config, tmp_path,
+                                monkeypatch, privacy=True)
+    rec = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="bgagent", run_id="r1",
+        source_refs=["notes/test.md", "日记/secret.md", "ghost.md"],
+        justification="j")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "awaiting_review", actor="t")
+
+    _post_chat(tc, message="一", proposal_id=rec["id"])
+    _post_chat(tc, message="二", proposal_id=rec["id"])
+
+    msgs = [m for m in agent().messages
+            if m.get("role") == "user"
+            and str(m.get("content", "")).startswith("[当前共审:")]
+    assert len(msgs) == 1                                # 去重：同内容不堆叠
+    line = msgs[0]["content"]
+    assert f"#{rec['id']}" in line
+    assert "状态: 待审" in line
+    assert "notes/test.md" in line
+    assert "[隐私]" in line and "日记/" not in line       # 隐私路径不出域
+    assert "ghost.md（已删）" in line
+    ev = agent().evidence_paths
+    assert "notes/test.md" in ev
+    assert "日记/secret.md" not in ev and "ghost.md" not in ev
 
 
 # ── /api/ai/chat legacy: current_doc content + rag_search ───────────────────

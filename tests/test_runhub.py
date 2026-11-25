@@ -62,7 +62,7 @@ class Hub:
     """
 
     def __init__(self, agent, *, retain=600.0, buffer_max=20000, queue_max=5,
-                 prepare_doc=None, persist_user=None, store=None):
+                 prepare_doc=None, prepare_proposal=None, persist_user=None, store=None):
         from server.agent.runhub import RunHub
 
         self.agent = agent
@@ -84,6 +84,7 @@ class Hub:
             persist=persist,
             load_messages=lambda sid: self.store.get(sid, []),
             prepare_doc=self.prep,
+            prepare_proposal=prepare_proposal,
             persist_user=persist_user,
             retain=retain, buffer_max=buffer_max, queue_max=queue_max,
         )
@@ -228,6 +229,40 @@ def test_queue_serial_drain():
         assert fake.calls[0] == ("m1", {"doc_path": "d1"})
         assert fake.calls[1] == ("m2", {"doc_path": "fresh"})
         assert fake.calls[2] == ("m3", {"doc_path": "d3"})
+
+    asyncio.run(go())
+
+
+def test_prepare_proposal_runs_at_dequeue():
+    """prepare_proposal 与 prepare_doc 同站位：出队时刻恰一次/条，
+    且拿到的是出队时刻的新值（入队后改动可见），merge 进 chat kwargs。"""
+    async def go():
+        g1 = asyncio.Event()
+        fake = FakeAgent(script={
+            "m1": [("wait", g1), ("token", {"text": "1"}), ("done", {})],
+            "m2": [("token", {"text": "2"}), ("done", {})],
+        })
+        prop_calls = []
+        prop_map: dict[int, dict] = {7: {"id": 7, "status": "awaiting_review"}}
+
+        def prepare_proposal(raw):
+            prop_calls.append(raw)
+            return {"proposal": prop_map[raw]} if raw in prop_map else {}
+
+        h = Hub(fake, prepare_proposal=prepare_proposal)
+        rid = h.hub.submit("s1", "m1", None, 7)
+        await h.wait_running("s1")
+        h.hub.submit("s1", "m2", None, 8)
+        # mutate AFTER enqueue, BEFORE dequeue: the hub must call
+        # prepare_proposal at dequeue time and hand the agent the fresh value.
+        prop_map[8] = {"id": 8, "status": "adopted"}
+        collected = asyncio.create_task(h.collect("s1", run_id=rid, cursor=0))
+        g1.set()
+        await h.settle()
+        await collected
+        assert prop_calls == [7, 8]
+        assert fake.calls[0][1]["proposal"] == {"id": 7, "status": "awaiting_review"}
+        assert fake.calls[1][1]["proposal"] == {"id": 8, "status": "adopted"}
 
     asyncio.run(go())
 

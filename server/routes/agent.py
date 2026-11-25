@@ -12,7 +12,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from ..agent import SessionManager
 from ..agent.agent import Agent
 from ..agent.prompts import SYSTEM_PROMPT, sse
-from ..agent.reminders import DocPathUserReminder, TimeSystemReminder
+from ..agent.reminders import (
+    DocPathUserReminder,
+    ProposalUserReminder,
+    TimeSystemReminder,
+)
 from ..agent.runhub import QueueFull, RunHub
 from ..agent.spec import AgentSpec, ModelConfig
 from ..agent.tools import TOOL_REGISTRY
@@ -98,7 +102,7 @@ def _build_agent_spec(ctx) -> AgentSpec:
         ),
         tools=tools,
         system_reminders=[TimeSystemReminder()],
-        user_reminders=[DocPathUserReminder()],
+        user_reminders=[DocPathUserReminder(), ProposalUserReminder()],
         max_rounds=ctx.ai_config.max_rounds,
         confirm_timeout=ctx.ai_config.confirm_timeout,
         vault_dir=ctx.vault_dir,
@@ -212,10 +216,43 @@ def register(app, ctx) -> None:
             return {}
         return {"doc_path": rel.as_posix(), "privacy_doc": False}
 
+    def _prepare_proposal(raw: int | None) -> dict:
+        """出队侧重验（spec 2026-11-25 §6 边界 6，与 _prepare_doc 同站位）：
+        排队期间提案被裁决/删除 → 注入前再验一遍；记录没了 = 静默无 proposal
+        （不出队 409——投递时前置检查仍在）。refs 逐条装饰（顺序承重：先隐私
+        后存在性，隐私路径永不带存在性尾标）：命中 → ``[隐私]``（路径不出域）；
+        盘上缺 → ``（已删）``。``_evidence`` = 非隐私且存在的干净路径集
+        （chat() 播种引用落地集）。"""
+        if raw is None:
+            return {}
+        from ..services import proposals
+
+        rec = proposals.record(ctx.ledger_conn, raw)
+        if rec is None:
+            return {}
+        refs: list[str] = []
+        evidence: list[str] = []
+        for ref in rec.get("source_refs") or []:
+            rel = _safe_rel_path(str(ref))
+            if rel is not None and _privacy_hit(ctx, rel):
+                refs.append("[隐私]")
+                continue
+            if rel is not None and (ctx.vault_dir / rel).is_file():
+                refs.append(rel.as_posix())
+                evidence.append(rel.as_posix())
+            else:
+                refs.append(f"{ref}（已删）")
+        return {"proposal": {
+            "id": rec["id"], "type": rec["type"], "actor": rec["actor"],
+            "title": proposals.display_title(rec), "refs": refs,
+            "status": rec["status"], "_evidence": evidence,
+        }}
+
     runhub = RunHub(get_agent=_get_agent, get_lock=session_mgr.get_lock,
                     persist=lambda sid: session_mgr.save(sid, _get_agent(sid).messages),
                     load_messages=_load_messages,
                     prepare_doc=_prepare_doc,
+                    prepare_proposal=_prepare_proposal,
                     # 取消信号账本 conn（通道二 §3 两写点）：本闭包已握
                     # ctx.ledger_conn——就近注入，无新布线；None = 无库形态
                     # （捕获静默跳过，stop 链路零变化）。
@@ -296,6 +333,13 @@ def register(app, ctx) -> None:
         message = body.get("message", "")
         session_id = body.get("session_id", "default")
         doc_path = body.get("doc_path", "")
+        proposal_id = body.get("proposal_id")
+        # 互斥契约（spec 2026-11-25 §6 边界 1）：双参同传 = 前端契约违例，
+        # 显式 400——静默择一必藏 bug。
+        if doc_path and proposal_id is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="doc_path and proposal_id are mutually exclusive")
 
         session_mgr.cleanup()
         # F15b: evict idle cached Agents alongside the session cleanup.
@@ -322,8 +366,26 @@ def register(app, ctx) -> None:
                 raise HTTPException(status_code=409,
                                     detail=f"doc_path '{rel.as_posix()}' not on disk")
 
+        # Pre-check proposal_id（spec 2026-11-25 §6 边界 2/3；出队侧由
+        # prepare_proposal 重验——排队期间被删/被裁决只降级不报错）：
+        # 畸形 → 静默跳过（doc_path 畸形家族）；查无 → 409。
+        if proposal_id is not None:
+            from ..services import proposals
+            try:
+                pid = int(proposal_id)
+                if pid <= 0:
+                    raise ValueError("non-positive")
+            except (TypeError, ValueError):
+                logger.info("proposal_id skipped: malformed %r", proposal_id)
+                pid = None
+            if pid is not None and proposals.record(ctx.ledger_conn, pid) is None:
+                raise HTTPException(status_code=409,
+                                    detail=f"proposal #{pid} not found")
+            proposal_id = pid
+
         try:
-            rid = runhub.submit(session_id, message, doc_path or None)
+            rid = runhub.submit(session_id, message, doc_path or None,
+                                proposal_id)
         except QueueFull:
             raise HTTPException(status_code=409,
                                 detail="session queue full (max 5 queued messages)")

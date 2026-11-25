@@ -100,6 +100,12 @@ class Agent:
         doc_path = ctx.get("doc_path")
         if doc_path:
             self._evidence_paths.add(doc_path)
+        # Co-review parity (spec 2026-11-25 §6): the proposal's clean,
+        # privacy-filtered source refs are a legitimate grounding source —
+        # _evidence is the route-side decorated-free subset.
+        prop = ctx.get("proposal")
+        if prop:
+            self._evidence_paths.update(prop.get("_evidence") or [])
         ctx["privacy_doc"] = privacy_doc
         for r in self._spec.user_reminders:
             content = r.render(self, ctx)
