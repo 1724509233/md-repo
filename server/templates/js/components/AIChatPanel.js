@@ -32,11 +32,16 @@ export const AIChatPanel = {
   props: {
     docPath: { type: String, default: '' },
     sessionId: { type: String, default: '' },
-    chatPinned: { type: Boolean, default: false }  // 图钉态（app 单一写面：翻转经 emit('togglePin') 上抛）
+    chatPinned: { type: Boolean, default: false },  // 图钉态（app 单一写面：翻转经 emit('togglePin') 上抛）
+    // 问管家共审（spec 2026-11-25 §6）：askId=共审中的提案记录 id（app 旗标透传）；
+    // prefillText/prefillSeq=模版句注入对（seq 驱动——同句重复点击也要触发）
+    askId: { type: [String, Number], default: '' },
+    prefillText: { type: String, default: '' },
+    prefillSeq: { type: Number, default: 0 }
     // 恢复载荷 prop 已退役（spec 2026-11-20 §5/§7）：恢复统一归 stream 快照订阅
     // （snapshot 帧 → chatRestore 前缀渲染管线），app 层不再「先取数后原子换」喂入
   },
-  emits: ['toolResult', 'newSession', 'switchSession', 'sessionActive', 'runDone', 'togglePin'],
+  emits: ['toolResult', 'newSession', 'switchSession', 'sessionActive', 'runDone', 'togglePin', 'askConsumed'],
   setup(props, { emit }) {
     const ICONS_LOCAL = ICONS
     const toolNames = toolShortNames
@@ -412,6 +417,20 @@ export const AIChatPanel = {
       if (subAbort) { subAbort.abort(); subAbort = null }
     }
 
+    // 问管家模版句注入（spec 2026-11-25 §6）：seq 驱动（同句重复 ask 也触发）；
+    // 只预填不发送——发送与否归用户。focus 带 preventScroll（键盘视口铁律）。
+    watch(() => props.prefillSeq, () => {
+      if (!props.prefillText) return
+      inputText.value = props.prefillText
+      nextTick(() => {
+        const el = inputEl.value
+        if (!el) return
+        el.focus({ preventScroll: true })
+        const n = el.value.length
+        el.setSelectionRange(n, n)
+      })
+    })
+
     // 发送消息 = 纯 POST 投递（spec §7.2：无 reader、无本地回显——气泡唯一来源是 user_message
     // 事件；运行中同一调用天然入服务端队列）。投递失败才回填输入框（用户已另敲字则不覆盖）
     async function sendChat() {
@@ -419,13 +438,18 @@ export const AIChatPanel = {
       if (!text) return
       inputText.value = ''
       try {
-        const body = { message: text, session_id: props.sessionId, doc_path: props.docPath }
+        const body = { message: text, session_id: props.sessionId }
+        // 互斥红线（spec 2026-11-25 §6）：共审投递只带提案戳，不带文档上下文
+        // （服务端 400 校验在前，前端不构造同传路径是第一道）
+        if (props.askId) body.proposal_id = props.askId
+        else body.doc_path = props.docPath
         // 全库搜索由agent自行调用工具获取结果，不做上下文注入；用户主动搜索功能由文件树顶部rag搜索功能替代
         const resp = await api.agentChat(body)
         if (!resp.ok) {
           console.error('[ai-chat] submit →', resp.status)
           if (!inputText.value.trim()) inputText.value = text
         } else {
+          if (props.askId) emit('askConsumed')   // 发送成功 → app 清 ppAskId 旗标（共审只带一次）
           // 投递成功（202）→ app 层第三写点落存储（2026-11-21 F5 断订阅流修复）：
           // 新开页面的会话里首发消息不 emit 则存储不落，F5 恢复回旧 sid/空态 → 面板空白
           emit('sessionActive', props.sessionId)

@@ -111,12 +111,18 @@ export const api = {
     return data.tags || []
   },
 
-  /** POST /api/agent/chat — Agent 聊天（SSE 流式，返回 Response） */
-  async agentChat(body, signal) {
+  /** POST /api/agent/chat — Agent 聊天投递（202；spec 2026-11-20 §7.2）。
+   *  opts.proposalId：问管家共审通道（spec 2026-11-25 §6）——服务端在投递口校验
+   *  与 doc_path 互斥（400），调用方二选一。 */
+  async agentChat(body, signal, opts = {}) {
+    const payload = { ...body }
+    if (opts.proposalId !== undefined && opts.proposalId !== null && opts.proposalId !== '') {
+      payload.proposal_id = opts.proposalId
+    }
     return fetch('/api/agent/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
       signal
     })
   },

@@ -285,3 +285,23 @@ def test_source_three_layers():
     assert "ppSrcOverlay: state.ppSrcOverlay" in app
     m = re.search(r"ppSrcOverlay[\s\S]{0,300}aiOpen|aiOpen[\s\S]{0,300}ppSrcOverlay", app)
     assert m, "来源浮层与 AI 面板互斥 watch 缺失"
+
+
+def test_ask_butler_wiring():
+    """问管家（spec §6，Task 7）：钮启用 → 模版句预填（不自动发送）→
+    下一次投递带 proposal_id 且不带 doc_path（前端互斥也成立）→ 发送成功清旗标。"""
+    page = _comp("ProposalsPage.js")
+    assert "帮我一起审这条提案，先列疑点：" in page
+    assert "emit('ask'" in page
+    assert 'class="pp-act pp-act-ask" disabled' not in page  # 占位 disabled 退役
+    api = (TPL / "js" / "api.js").read_text(encoding="utf-8")
+    assert "proposal_id" in api
+    ai = _comp("AIChatPanel.js")
+    assert "proposal_id" in ai and "askConsumed" in ai
+    for ln in ai.splitlines():
+        assert not ("proposal_id" in ln and "doc_path" in ln), \
+            "proposal_id 与 doc_path 不得同构造行（互斥红线）"
+    assert "focus({ preventScroll: true })" in ai or "focus({preventScroll:true})" in ai
+    app = _app()
+    assert "ppAskId" in app and "aiPrefillSeq" in app
+    assert "ask-consumed" in app

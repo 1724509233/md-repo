@@ -76,6 +76,8 @@ const state = reactive({
   ppTrail: false,         // 提案详情「变更轨迹」折叠展开旗标（Task 5）
   ppSrcOverlay: false,    // 来源列浮层旗标（1024–1279 档，Task 6 写入）
   ppAskId: null,          // 问管家共审上下文提案 id（Task 7 写入 chat 投递）
+  aiPrefillText: '',      // 问管家模版句注入（Task 7；seq 驱动重复触发）
+  aiPrefillSeq: 0,
   chatPinned: false,      // 沉浸式壳 W5（T7，spec §4A）：聊天面板图钉态——false=右缘 .chatwin 浮窗 /
                           // true=.chat-slot in-flow 右槽（并入 mdvault.shellSlots.right='ai' 持久化）
   peekReplies: [],        // 气泡栈「管家回话」源（浮窗不可见时完成的 assistant 行；cap5 同 run 戳去重）
@@ -233,6 +235,15 @@ function onProposalsPick(relpath) {
   // 换卡只清选中态浮层（驳回/轨迹）；筛选/帮助是队列级视图态，跨卡保留（spec S5「筛选只动队列」）
   state.ppReject = null; state.ppTrail = false
   history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
+}
+// 问管家（spec 2026-11-25 §6）：旗标+模版句注入 AI 输入框（不自动发送）；发送成功由
+// AIChatPanel emit('askConsumed') 清 ppAskId——共审 reminder 只随下一次投递带一次。
+function onProposalAsk(ev) {
+  if (!ev || ev.id === undefined || ev.id === null) return
+  state.ppAskId = ev.id
+  state.aiPrefillText = ev.prefill
+  state.aiPrefillSeq++
+  if (!state.aiOpen) toggleAI(true)
 }
 function openTrashFace() {
   activePanel.value = 'trash'
@@ -1421,7 +1432,7 @@ export function createApp() {
         onFabPick, fabBadges,
         onRunDone, onPeekPick, toggleChatPin,
         openDocFace, badgeParts, trashCount, openMonitorPage, exitMonitorPage, openSettingsPage, onSettingsClosed, pollMemory,
-        goHome, openTrashFace, openProposals, onProposalsPick,
+        goHome, openTrashFace, openProposals, onProposalsPick, onProposalAsk,
         searchDrawerTouchStart, searchDrawerTouchMove, searchDrawerTouchEnd,
         loadDocs, openDoc, saveWithRetry, downloadDoc, setMode,
         handleToolResult, startNewSession, toggleAI, renderMarkdown, onSwitchSession, onSessionActive,
@@ -1581,7 +1592,7 @@ export function createApp() {
               <!-- 提案独立页（spec 2026-11-25 §2）：队列⇄详情两列工作台；v-show 常驻 = 队列滚动位/选中离返不丢；
                    移动 ≤1023 堆栈形态同组件（媒体层切换，Task 8） -->
               <section class="pp-page flex-1 min-w-0" v-show="state.view === 'proposals'">
-                <ProposalsPage @pick="onProposalsPick($event)" @open-doc="openDoc($event)" />
+                <ProposalsPage @pick="onProposalsPick($event)" @open-doc="openDoc($event)" @ask="onProposalAsk($event)" />
               </section>
               <aside class="rel-side" :class="{ open: state.relOpen }">
                 <DocRelated v-if="state.relOpen" :path="state.currentPath"
@@ -1700,9 +1711,10 @@ export function createApp() {
             :class="{ open: state.aiOpen, chatwin: isDesktop && !state.chatPinned, 'chat-slot': isDesktop && state.chatPinned }">
             <AIChatPanel v-show="state.aiOpen" ref="aiChatRef"
               :doc-path="state.currentPath || ''" :session-id="state.sessionId" :chat-pinned="state.chatPinned"
+              :ask-id="state.ppAskId || ''" :prefill-text="state.aiPrefillText" :prefill-seq="state.aiPrefillSeq"
               @tool-result="handleToolResult" @new-session="startNewSession"
               @switchSession="onSwitchSession" @sessionActive="onSessionActive" @runDone="onRunDone"
-              @togglePin="toggleChatPin" @close="toggleAI(false)" />
+              @togglePin="toggleChatPin" @ask-consumed="state.ppAskId = null" @close="toggleAI(false)" />
           </div>
         </div>
 

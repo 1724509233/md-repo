@@ -16,6 +16,8 @@ const { ref, reactive, computed, inject, onMounted, onBeforeUnmount, watch, next
 
 /* 来源 chip hover → L1 预览浮卡延时（spec §5；触屏无 hover 自动跳过该层） */
 const SOURCE_HOVER_MS = 150
+/* 问管家模版句（spec §6：预填不自动发送——发送与否归用户） */
+const ASK_PREFILL = '帮我一起审这条提案，先列疑点：'
 /* 来源浮层拖拽宽度持久化键（localStorage，per-user 浏览器级） */
 const SRC_W_KEY = 'mdvault.ppsrcw'
 
@@ -52,7 +54,7 @@ const FILTER_STATUSES = ['awaiting_review', 'pending', 'adopted', 'merged', 'rej
 
 export const ProposalsPage = {
   name: 'ProposalsPage',
-  emits: ['pick', 'open-doc'],
+  emits: ['pick', 'open-doc', 'ask'],
   setup(props, { emit }) {
     const state = inject('state')
     const api = inject('api')
@@ -301,6 +303,10 @@ export const ProposalsPage = {
     }
     // 外点/Esc/AI 互斥收口都在 app 侧翻旗标——组件复位选中位，chip act 态不残留
     watch(() => state.ppSrcOverlay, (v) => { if (!v) { activeSrcIdx.value = -1; l1.show = false } })
+    function askButler() {
+      if (!detail.value || detail.value.id === undefined || detail.value.id === null) return
+      emit('ask', { id: detail.value.id, prefill: ASK_PREFILL })
+    }
     const activeDocHtml = computed(() => (activeS.value && docHtml.value[activeS.value.ref]) || '')
     onMounted(() => {
       srcWideMq.addEventListener('change', onSrcWideChange)
@@ -413,6 +419,7 @@ export const ProposalsPage = {
       srcList, activeS, activeSrcIdx, srcWide, srcW, l1, activeDocHtml, docErr,
       onSrcClick, srcHover, srcHoverOut, l1Keep, l1Leave,
       srcLabel, srcFmtMtime, srcExcerpt, srcTitle, closeSrc, gripStart,
+      askButler,
     }
   },
   template: `
@@ -559,7 +566,7 @@ export const ProposalsPage = {
             class="pp-act pp-act-reject" :disabled="busy" @click="openReject">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 3.4l9.2 9.2M12.6 3.4l-9.2 9.2"/></svg>驳回
           </button>
-          <button type="button" class="pp-act pp-act-ask" disabled title="即将开放">
+          <button type="button" class="pp-act pp-act-ask" @click="askButler">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8 2.8 5.3v5.4Z"/><path d="M9 8l4.2-2.7v5.4Z"/><circle cx="8" cy="8" r="1.3"/></svg>问管家
           </button>
         </div>
