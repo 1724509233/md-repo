@@ -75,7 +75,8 @@ def zero_hit_queries(index_db: Path) -> list[str]:
     try:
         return [r[0] for r in conn.execute(
             "SELECT query FROM recall_queries "
-            "WHERE hits = 0 AND traffic != 'synthetic' ORDER BY query")]
+            "WHERE hits = 0 AND COALESCE(traffic, '') != 'synthetic' "
+            "ORDER BY query")]
     except sqlite3.OperationalError:
         return []
     finally:
@@ -148,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\n## 词表死行自检（index/aliases.md）")
     aliases = vault / ALIASES_REL_PATH
     if aliases.is_file():
-        dl = dead_lines(aliases.read_text(encoding="utf-8"))
+        dl = dead_lines(aliases.read_text(encoding="utf-8-sig"))
         for lineno, line, reason in dl:
             print(f"- L{lineno}: {line}  ⇒ {reason}")
         if not dl:

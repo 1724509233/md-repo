@@ -40,10 +40,11 @@ def test_zero_hit_queries_filters_synthetic(tmp_path):
     conn.execute("CREATE TABLE recall_queries(traffic TEXT, query TEXT, hits INTEGER)")
     conn.executemany("INSERT INTO recall_queries VALUES (?,?,?)",
                      [("human", "swift", 0), ("synthetic", "zhishi", 0),
-                      ("on_demand", "丢链", 0), ("human", "mac", 3)])
+                      ("on_demand", "丢链", 0), ("human", "mac", 3),
+                      (None, "nulltraffic", 0)])  # NULL traffic 不得漏（<> 语义洞）
     conn.commit()
     conn.close()
-    assert ac.zero_hit_queries(db) == ["swift", "丢链"]
+    assert ac.zero_hit_queries(db) == ["nulltraffic", "swift", "丢链"]
     assert ac.zero_hit_queries(tmp_path / "missing.db") == []  # 缺失不抛
 
 

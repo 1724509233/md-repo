@@ -545,12 +545,18 @@ def segments_search(
             # semantics (spec §5.2/S4: 成员顶层 OR，单成员裸 phrase)。
             expr = group([phrase(m) for m in groups[0]])
         else:
-            combos = list(product(*groups))
-            if len(combos) > _NEAR_COMBO_CAP:
-                # FTS5 NEAR 不接受嵌套 OR——成员组合笛卡尔积封顶（S1 家族
-                # 扇出封界），超限降回 heads（= 无展开表达式，宁缺毋滥）。
-                combos = [tuple(g[0] for g in groups)]
-            expr = or_expr([near_expr([phrase(m) for m in combo], NEAR_DISTANCE)
+            # 扇出封界（S1 家族）：**乘法先判再物化**——词表合法上限
+            # （10 成员 × 7 head）的全积是 10⁷ 元组，先物化即 DoS 面。
+            total = 1
+            for g in groups:
+                total *= len(g)
+            if total > _NEAR_COMBO_CAP:
+                combos = [tuple(g[0] for g in groups)]  # 降回 heads = 无展开表达式
+            else:
+                combos = list(product(*groups))
+            # 成员裸渲染（与 main 的 near 档逐字节同形态，§5.5；成员与选中
+            # token 同一归一词汇表，裸形安全域一致）
+            expr = or_expr([near_expr(list(combo), NEAR_DISTANCE)
                             for combo in combos])
         return _search_single_match(conn, expr, top_k, expand, top_k * 3, paths,
                                     privacy_dirs=privacy_dirs)

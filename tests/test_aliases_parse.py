@@ -114,3 +114,26 @@ def test_load_reads_only_fixed_path(tmp_path):
     (tmp_path / "index" / "aliases.md").write_bytes("- 丢链, 断链\n".encode())
     (tmp_path / "index" / "aliases.conflict-mac.md").write_bytes("- aa, bb\n".encode())
     assert load_alias_families(tmp_path) == (frozenset({"丢链", "断链"}),)
+
+
+# ── 整枝审查 Minor 补钉 ──────────────────────────────────────────
+
+def test_missing_file_warns_once(caplog, tmp_path, monkeypatch):
+    """缺失 ⇒ ()+warn（含路径）是计划 Interfaces 契约；每进程 warn-once
+    （无表用户每查询全量读不得刷屏——warn-once 兼护 index/Aliases.md
+    大小写笔误这类「加了行还是不中」的首次可辨性）。"""
+    import server.vault.fs.aliases as al
+    monkeypatch.setattr(al, "_warned_missing", False)
+    caplog.set_level(logging.WARNING)
+    assert load_alias_families(tmp_path) == ()
+    assert load_alias_families(tmp_path) == ()
+    assert caplog.text.count("index/aliases.md") == 1
+
+
+def test_fullwidth_comma_is_not_a_separator_pin(caplog):
+    """全角逗号口径焊死（spec 委托计划定死而计划未言——此钉即口径）：
+    「，」不作成员分隔 ⇒ 整行成为 1 个畸形成员，归一 2 token → 整族忽略，
+    warn 含成员→产物对照可自救。将来若升格支持全角逗号，改此钉即契约变更。"""
+    caplog.set_level(logging.WARNING)
+    assert parse_alias_families("- 知识，zhishi\n") == []
+    assert "知识，zhishi" in caplog.text

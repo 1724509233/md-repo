@@ -54,7 +54,15 @@ def test_query_token_groups_tier_selection_with_families():
 
 
 def test_query_tokens_extension_empty_byte_identity():
+    # families=() ⇒ 扁平视图必须逐字节回到「档位原语链」——与旧实现内联体
+    # 同一函数同一判序（独立参照面；同函数自比无信息量，整枝审查 Minor 修正）
     q = "macStudio 设计 设计"
+    from server.vault.db.segments_sql import _query_tokens, _select_t2, _select_t3
+    assert query_tokens(q, "strict", families=()) == _select_t2(_query_tokens(q))
+    for tier in ("near", "relaxed"):
+        assert query_tokens(q, tier, families=()) == _select_t3(_query_tokens(q)), tier
+    assert (query_tokens(q, "fuzzy", families=())
+            == _select_t3(_query_tokens(q, keep_single_cjk=True)))
     for tier in ("strict", "near", "relaxed", "fuzzy"):
         assert query_tokens(q, tier, families=()) == query_tokens(q, tier), tier
 
@@ -109,18 +117,33 @@ def test_near_single_group_is_member_or(db_conn, captured_expr):
     assert captured_expr[0] == '("丢链" OR "断链")'
 
 
+def test_near_bare_token_rendering_byte_identity(db_conn, captured_expr):
+    from server.vault.db.segments_sql import segments_search as _ss
+    # §5.5 字节等价半边：main 的 near 档是裸 token（NEAR(t1 t2, N)）——
+    # 空表四组形态必须逐字节回落到同一形态（引用渲染破字节等价，整枝审查 Major-1）
+    fams = (frozenset({"kwaa"}), frozenset({"kwbb"}))
+    _ss(db_conn, "kwaa kwbb", recall="near", families=fams)
+    _ss(db_conn, "kwaa kwbb", recall="near")
+    assert captured_expr[0] == captured_expr[1] == "NEAR(kwaa kwbb, 5)"
+
+
 def test_near_combos_within_cap(db_conn, captured_expr):
     from server.vault.db.segments_sql import segments_search as _ss
     # 样本用不可分解纯字母词（kw00 类会被轨 1 自分解，稀释表达式断言）
     fams = (frozenset({"kwaa", "za"}), frozenset({"kwbb", "zb"}))
     _ss(db_conn, "kwaa kwbb", recall="near", families=fams)
     expr = captured_expr[0]
-    assert expr.startswith('NEAR("kwaa" "kwbb", 5) OR NEAR(')
+    assert expr.startswith("NEAR(kwaa kwbb, 5) OR NEAR(")
     assert expr.count("NEAR(") == 4  # 2×2 组合
 
 
-def test_near_combo_cap_degrades_to_heads(db_conn, captured_expr):
+def test_near_combo_cap_degrades_to_heads(db_conn, captured_expr, monkeypatch):
+    from itertools import product as _real_product
+    from server.vault.db import segments_sql as m
     from server.vault.db.segments_sql import segments_search as _ss
+    calls = []
+    monkeypatch.setattr(m, "product",
+                        lambda *a, **k: calls.append(1) or _real_product(*a, **k))
     # 成员用单字母：避免与查询 token 的子串互消（ma ⊂ kwaa 类碰撞改变组形）
     fams = (
         frozenset({"kwaa"} | {chr(97 + i) for i in range(5)}),
@@ -128,13 +151,48 @@ def test_near_combo_cap_degrades_to_heads(db_conn, captured_expr):
     )
     _ss(db_conn, "kwaa kwbb", recall="near", families=fams)
     # 6×6=36 > cap 32 ⇒ 降回 heads：表达式逐字节等于无展开形态
-    assert captured_expr[0] == 'NEAR("kwaa" "kwbb", 5)'
+    assert captured_expr[0] == "NEAR(kwaa kwbb, 5)"
+    assert not calls  # 超限时 product 根本不得被调用（乘法先判，不物化全积）
+
+
+def test_near_combo_cap_never_materializes_oversized_product(db_conn, captured_expr,
+                                                             monkeypatch):
+    """整枝审查 Major-2：词表合法上限（10 成员）× 7 head = 10⁷ 元组不得物化。"""
+    from itertools import product as _real_product
+    from server.vault.db import segments_sql as m
+    from server.vault.db.segments_sql import segments_search as _ss
+    calls = []
+    monkeypatch.setattr(m, "product",
+                        lambda *a, **k: calls.append(1) or _real_product(*a, **k))
+    heads = [f"kw{i}" for i in range(7)]
+    fams = tuple(frozenset({h} | {f"m{i}{chr(97 + j)}" for j in range(9)})
+                 for i, h in enumerate(heads))
+    _ss(db_conn, " ".join(heads), recall="near", families=fams)
+    assert not calls
+    assert captured_expr[0] == "NEAR(" + " ".join(heads) + ", 5)"
 
 
 def test_fuzzy_members_join_or(db_conn, captured_expr):
     from server.vault.db.segments_sql import segments_search as _ss
     _ss(db_conn, "丢链", recall="fuzzy", families=FAMS)
     assert captured_expr[0] == '-code : ("丢链" OR "断链")'
+
+
+# ── spec §8-6 退化形钉（relaxed/fuzzy 档补全，整枝审查 Minor）─────
+
+def test_degenerate_form_relaxed_fuzzy_keep_fullform(tmp_path, db_conn, captured_expr):
+    from server.vault.db.segments_sql import segments_search as _ss
+    # fuzzy 档表达式钉：全形 ios 不得被消成裸 os（守卫在 T3，fuzzy 走同链）
+    _ss(db_conn, "iOS os", recall="fuzzy")
+    # 全形 ios 幸存成前缀（守卫在则此形态；无守卫塌成 '-code : (os*)'）
+    assert captured_expr[0] == "-code : (ios* OR os*)"
+    # relaxed 档结果面钉（relaxed 不走 _search_single_match，用可判别形态）：
+    # 守卫在 ⇒ 选择为 {ios, os} 两组，仅含全形 ios 的文档以部分覆盖在列；
+    # 守卫不在 ⇒ 选择塌成裸 {os}，该文档整体缺席——此钉即判别位。
+    (tmp_path / "d.md").write_bytes("ios 内核调参\n".encode())
+    index_segments(db_conn, tmp_path, "d.md")
+    hits = _ss(db_conn, "iOS os", recall="relaxed")
+    assert "d.md" in [h["path"] for h in hits]
 
 
 # ── 真文件 e2e（装载面 + 检索面合流，strict 档跨词形命中）────────

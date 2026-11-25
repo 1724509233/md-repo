@@ -28,6 +28,11 @@ ALIASES_MAX_FAMILIES = 200
 #: 每族成员数区间（归一去重后；越界整族忽略 + warn）。
 _MIN_MEMBERS, _MAX_MEMBERS = 2, 10
 
+#: 词表缺失 warn-once 旗标（每进程）：缺失 ⇒ ()+warn（含路径）是计划契约，
+#: 但每查询全量读的消费模型下无表用户不得刷屏；warn-once 保留「登记了却
+#: 路径拼错（如 index/Aliases.md）」的首次可辨性。
+_warned_missing = False
+
 
 def _member_products(members: list[str]) -> str:
     """成员 → 归一产物对照串（warn 用；I5：两种病要可分辨）。"""
@@ -83,11 +88,17 @@ def load_alias_families(vault_dir: Path | str) -> tuple[frozenset[str], ...]:
     ``splitlines``/``utf-8-sig`` 兜住（Windows 同步面必现）。
     """
     path = Path(vault_dir) / ALIASES_REL_PATH
+    global _warned_missing
     try:
         text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:  # FileNotFoundError 在列；
-        # 任何 IO/解码错都 fail-open（词表笔误不得击穿检索面）
-        if not isinstance(exc, FileNotFoundError):
+    except (OSError, UnicodeDecodeError) as exc:
+        # 任何 IO/解码错都 fail-open（词表笔误不得击穿检索面）；缺失是
+        # 常态（多数用户无表）⇒ warn-once，其余错误每次都 warn（含路径）。
+        if isinstance(exc, FileNotFoundError):
+            if not _warned_missing:
+                _warned_missing = True
+                logger.warning("aliases 词表缺失（按空表降级；登记请用此路径）: %s", path)
+        else:
             logger.warning("aliases 读取失败（按空表降级）: %s — %s", path, exc)
         return ()
     return tuple(parse_alias_families(text))
