@@ -1,7 +1,7 @@
 # R1 · 查询词形与库内词形对齐（词形对齐）设计
 
 - 日期：2026-11-25
-- 状态：设计定稿 v2（用户批准设计 + oracle 评审 15 条修订已并入，待用户审文件后进实现计划）
+- 状态：设计定稿 v3（用户批准设计 + oracle 评审 15 条修订并入 + v3 修正 B1 降级为回归钉；待审后进实现计划）
 - 法源：vault 交接件 `1-项目/知识第二层/需求交接-召回词形对齐与观测埋点.md` §1（R1）；档位契约法源 `2026-10-15-tiered-recall-design`、`2026-11-13-recall-data-chain`、`2026-11-24-search-highlight-unification`
 - 范围：**仅 R1**。R2/R3/R4 不在本件；U1–U4 四项未决事项零触碰（本机制不碰层序/边权/排序权重/曝光集构成，与 U1–U4 无耦合，见 §11）。
 
@@ -134,9 +134,11 @@ vault `index/aliases.md`，人手编辑（Obsidian/web 均可），随 vault md 
 
 每查询读取 §5.4。回路形态：搜不到 → Obsidian/web 打开 `index/aliases.md` 加一行 → 重搜即中（秒级，无需重启任何进程）。
 
-### 4.5 索引面排除（承重，评审 B1）
+### 4.5 索引面排除（承重，评审 B1——v3 修正：既有排除面已覆盖）
 
-`index/aliases.md` **必须从 segments/FTS 索引面排除**（`_segment_rows` 对该路径返回 `[]`——注意不是 `None`，`None` 走「文件不存在删段」路）：该文件把全部族词压缩在相邻数行内，词密度冠绝全库，不排除则任何已登记族词的查询几乎必自命中且排名靠前；更致命的是它把 `hits=0` 台账污染成 `hits>0`——**即使成员拼错族被忽略，零命中信号也被自命中满足，§6 通道③ 与 §8 哨兵验收在「最需要信号的失败模式」下失明**。图谱抽取顺带排除。同步面/文件树/change_log 不受影响（它仍是普通 vault md）。回归钉：该路径零 segments 行。
+`index/aliases.md` 的索引面排除**零新实现**：顶层 `index/`（连同 `suggestions/`）已被 `EXCLUDED_INDEX_DIRS`（`fs/vault_ops.py`，memory-runtime v1 既有排除）从全（`_iter_vault_md`）增（`file_ops._is_index_excluded` 守 `apply_change` 各分支）两路 segments/graph 写面排除——files 表与 change_log 仍照常维护（它仍是普通 vault md，同步/文件树不受影响）。全库实测 `index/%` 零 segments 行佐证。
+
+B1 的风险本体仍真实（aliases.md 词密度冠绝全库，一旦入索引则 `hits=0` 台账被自命中污染、§6 通道③ 与 §8 哨兵验收在最需要信号的失败模式下失明），只是消解方为既有面而非新代码——**必须以回归钉锁死**（若 `EXCLUDED_INDEX_DIRS` 语义被改动，词表会静默入索引）：全量重建与 watcher 修改事件两路后该路径零 segments 行；已登记族词的查询无自命中。
 
 跨设备分叉备案：md 冲突产生 `aliases.conflict-<device>.md` 副本不被读取（解析只认固定路径），两机族集静默分叉属「删除不同步」同族既有意志，人工并表。
 
@@ -266,7 +268,7 @@ near 档单成员组（单 token 查询 + 表命中）= 等价 strict 组语义�
 | `server/vault/db/segments_sql.py` | `_query_tokens` 改走共享函数 + T3 退化形守卫 + 全形保留（§5.3）；新增 `expand_groups`；`segments_search` 加 `families` 参与四档构建 |
 | `server/vault/db/fts_query.py` | 新增 `group()` 组合子（≥2 成员加括号；单成员裸 phrase） |
 | `server/vault/fs/aliases.py` | 新增：解析/装载（纯函数，永不抛；warn 含原文+成员归一产物） |
-| `server/vault/orchestration/indexer.py` | `_segment_rows` 对 `index/aliases.md` 返回 `[]`（§4.5 索引面排除）；图谱抽取同步排除 |
+| `server/vault/orchestration/indexer.py` | 索引面排除**零改动**（`EXCLUDED_INDEX_DIRS` 既有面已覆盖 `index/`，v3 修正——§4.5 只剩回归钉） |
 | `server/ai/search.py` | `rag_search` 装载 families 并下传 |
 | `server/routes/recall.py` | `tokens` 键按 §5.1a 口径（原序含重复，成员去重追加） |
 | `server/vault/orchestration/indexer.py` + db 元数据 | `tokenizer_version` 标记与 `ensure_indexed` 门（后写序 + busy 重读 meta） |
@@ -276,3 +278,5 @@ near 档单成员组（单 token 查询 + 表命中）= 等价 strict 组语义�
 ## 13. 评审修订记录
 
 2026-11-25 @oracle 送审（评审人实证：jieba 实测 0-token 成员真实存在；FTS5 文法确认 NEAR 参数仅短语、AND 绑定紧于 OR；既有 fixture 词面无分解边界）。结论「需修订后进计划」，发现 2 阻塞 + 5 重要 + 8 建议，**15 条全采纳**：B1→§4.5；B2→§5.3-1；I1→§5.5/§9；I2→§5.1a；I3→§5.3-2；I4→§3.3 发布时序；I5→§4.1-2/§6；S1→§5.1 group()；S2/S3→§3.3；S4→§5.2；S5→§4.1-1/6；S6→§4.5；S7→§5.2 高亮行；S8→§3.2 诚实面。
+
+**v3 修正（2026-11-25 用户复核）**：B1 的「实现要求」撤回——`EXCLUDED_INDEX_DIRS`（memory-runtime v1）既已把顶层 `index/`/`suggestions/` 从全量（`_iter_vault_md`）与增量（`apply_change` 经 `_is_index_excluded`）两路 segments/graph 写面排除（实测真实库 `index/%` 零 segments 行），B1 降级为既有面的行为证明（回归钉家族）。教训入计划 Review Focus：**送审发现的「实现项」须先对表既有排除/守卫面再落 spec**——评审人不熟悉 codebase 的隐性护栏，设计者有义务先核。
