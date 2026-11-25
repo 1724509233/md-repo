@@ -347,7 +347,7 @@ def test_empty_families_all_tiers_identical(vault_dir, db_conn):
 | `zhishi` | strict/relaxed | 命中《第一性原理》《L1-在线化》等（此前零） |
 | `mac 128G` / `mac studio` / `macStudio128G` | strict | **库内无含 macStudio/128G 词形的文档**（FTS `macstudio` 零行、grep 全库无「Mac Studio」）——内容缺失非词形缺口；机制在合成库矩阵钉（`test_tokenize_decompose::test_matrix_strict_hits`）覆盖 |
 
-**高亮目检（Review Focus-5）**：搜索抽屉搜「丢链」，首命中底色 + 同句 `断链/死链/孤链` 加粗分层渲染正确（截图 `.openchamber/screenshots/alias-marks-2026-11-25T06-35-29-957.jpg`）；前端 alternation 不分大小写、长词优先（既有钉），无词边界事故。
+**高亮目检（Review Focus-5）**：搜索抽屉搜「丢链」，首命中底色 + 同句 `断链/死链/孤链` 加粗分层渲染正确（截图 `.openchamber/screenshots/alias-marks-2026-11-25T06-35-29-957.jpg`）；前端 alternation 不分大小写、长词优先（既有钉），无词边界事故。**用户复核二次返工（5e70811）**：交接件首卡「丢链」未高亮——原文全部反引号包裹被「代码内不标」旧契约吞掉；翻转半契约（代码/粗体内命中词进 mark，星号免疫保留），node 探针翻钉 + 目检/DOM inspect 双证。
 
 **发布时序（Review Focus-1）**：按 §3.3 演练——停旧主服务器 → 门重建 → 起新版，全程单一写者。runbook 已入 README「索引」节（代际升级先停长驻写面再起新版）。**遗留**：长驻 MCP stdio 进程仍跑旧代码（宿主管理，重载后查询侧展开才生效；索引侧部件对新旧代码同时可见，无断裂）。
 
