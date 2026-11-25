@@ -3,8 +3,8 @@
    命名纪律（用户拍板）：用户可见文案统一「提案」。
    键盘全集只有 j/k（换卡，联动选择与深链）；Esc 归壳链（Task 5 登记浮层）。
    列表拉取 = api.getMemoryProposals()（plain fetch，!ok 即 throw——禁 ETag-null 封装）。 */
-import { TYPE_ICONS, TYPE_ICON_DEFAULT } from '../utils/typeIcons.js'
-import { fmtRel, fmtMD } from '../utils/format.js'
+import { TYPE_ICONS, TYPE_ICON_DEFAULT, TYPE_ZH, TYPE_ZH_DEFAULT } from '../utils/typeIcons.js'
+import { fmtRel, fmtMD, fmtHM } from '../utils/format.js'
 
 const { ref, computed, inject, onMounted, onBeforeUnmount, watch } = Vue
 
@@ -24,6 +24,17 @@ const STATUS_LABEL = {
   awaiting_review: '待审', adopted: '待落地', failed: '失败',
   pending: '处理中', processing: '处理中', merged: '已落地',
   rejected: '已驳回', expired: '已过期',
+}
+/* 状态 pill 色调（预览稿 .spill 家族；色谱同色点：待审=黄铜呼吸，
+   待落地=黄铜静止，处理中=灰，失败/驳回=红点，已落地=绿点，已过期=灰） */
+const SPILL_CLASS = {
+  awaiting_review: 'pp-sp-awaiting',
+  adopted: 'pp-sp-land',
+  pending: 'pp-sp-pending',
+  processing: 'pp-sp-pending',
+  failed: 'pp-sp-fail',
+  rejected: 'pp-sp-no',
+  merged: 'pp-sp-ok',
 }
 
 export const ProposalsPage = {
@@ -86,11 +97,13 @@ export const ProposalsPage = {
     // 进页重拉（页面 v-show 常驻，离返不留陈旧队列）
     watch(() => state.view, (v) => { if (v === 'proposals') refresh() })
 
-    const relTime = (p) => fmtRel(p.created_ts) || fmtMD(p.created_ts)
+    const relTime = (p) => fmtRel(p.created_ts) || (fmtMD(p.created_ts) + ' ' + fmtHM(p.created_ts))
     const iconOf = (p) => TYPE_ICONS[p.type] || TYPE_ICON_DEFAULT
+    const zhOf = (p) => TYPE_ZH[p.type] || TYPE_ZH_DEFAULT
     const dotOf = (p) => DOT_CLASS[p.status] || 'pp-dot-done'
+    const spillOf = (p) => SPILL_CLASS[p.status] || ''
 
-    return { items, selected, select, loading, loadError, relTime, iconOf, dotOf,
+    return { items, selected, select, refresh, loading, loadError, relTime, iconOf, zhOf, dotOf, spillOf,
       STATUS_LABEL, TYPE_ICON_DEFAULT }
   },
   template: `
@@ -98,9 +111,6 @@ export const ProposalsPage = {
     <aside class="pp-queue">
       <div class="pp-q-head">
         <span class="pp-q-title">提案 <span class="pp-q-n" v-if="!loading && !loadError">{{ items.length }}</span></span>
-        <button type="button" class="pp-q-refresh" title="刷新" aria-label="刷新提案队列" @click="refresh">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-        </button>
       </div>
       <div class="pp-q-body">
         <p v-if="loading" class="pp-quiet" role="status">正在载入…</p>
@@ -108,14 +118,15 @@ export const ProposalsPage = {
         <p v-else-if="!items.length" class="pp-quiet">暂无提案</p>
         <button v-for="p in items" :key="p.relpath" type="button"
           class="pp-card" :class="{ sel: p.relpath === (selected && selected.relpath) }"
-          :data-rel="p.relpath" :title="p.short_title + ' · ' + p.type"
+          :data-rel="p.relpath" :title="p.short_title + ' · ' + p.actor"
           @click="select(p)">
-          <span class="pp-card-top">
-            <span class="pp-ic" v-html="iconOf(p)"></span>
-            <span class="pp-dot" :class="dotOf(p)"></span>
+          <span class="pp-fmeta">
+            <span class="pp-tchip"><span v-html="iconOf(p)"></span>{{ zhOf(p) }}</span>
+            <span class="pp-actor">{{ p.actor }}</span>
+            <span class="pp-spill" :class="spillOf(p)">{{ STATUS_LABEL[p.status] || p.status }}</span>
+            <span class="pp-time">{{ relTime(p) }}</span>
           </span>
           <span class="pp-card-title">{{ p.short_title }}</span>
-          <span class="pp-card-meta">{{ STATUS_LABEL[p.status] || p.status }} · {{ relTime(p) }}</span>
         </button>
       </div>
     </aside>

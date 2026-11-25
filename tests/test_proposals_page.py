@@ -96,3 +96,17 @@ def test_queue_keyboard_only_jk():
     src = _comp("ProposalsPage.js")
     assert re.search(r"case 'j'|=== 'j'", src) and re.search(r"case 'k'|=== 'k'", src)
     assert "preventScroll" in src  # 焦点操作沿键盘铁律（卡片滚动不劫持视口）
+
+
+def test_queue_card_visual_parity():
+    """卡面 = 设计稿口径（用户目检 2026-11-25 指出骨架与稿差距后的对齐钉）：
+    类型 chip（图标+中文单源 TYPE_ZH）、actor、状态 pill、时间等宽右位、衬线标题。"""
+    src = _comp("ProposalsPage.js")
+    assert "TYPE_ZH" in src, "类型中文名未接单源"
+    for cls in ("pp-tchip", "pp-actor", "pp-spill", "pp-time"):
+        assert cls in src, f"卡面缺 {cls}"
+    assert "pp-card-meta" not in src, "状态文本拼接行应退役（状态进 pill）"
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    for cls in (".pp-tchip", ".pp-actor", ".pp-spill", ".pp-time", ".pp-card-title"):
+        assert cls in css, f"style.css 缺 {cls}"
+    assert ".pp-card-title {" in css and "var(--serif)" in css
