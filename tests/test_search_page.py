@@ -115,11 +115,12 @@ def test_s2_snippet_render_pure():
         "let h=m.renderInline('<a>&amp;</a>',['amp']);"
         "if(h.includes('<a>')){console.error('raw tag leaked');process.exit(1)}"
         "eq(h.includes('&lt;a&gt;&amp;<mark class=\"hit-first\">amp</mark>;&lt;/a&gt;'),true,'entity split ok');"
-        # --- code span 免疫：代码内星号/命中词不进 bold/mark ---
+        # --- code span 免疫（2026-11-25 R1 翻转半契约）：代码内星号不进 bold，
+        #     但查询词同样进 mark——高亮=命中口径，行内代码不豁免 ---
         "h=m.renderInline('`**x**` and **y**',['x']);"
-        "eq(h.includes('<code>**x**</code>'),true,'code immune');"
+        "eq(h.includes('<code>**<mark class=\"hit-first\">x</mark>**</code>'),true,'code term marked');"
         "eq(h.includes('<strong>y</strong>'),true,'bold outside code');"
-        "if(h.includes('<mark')){console.error('term inside code matched');process.exit(1)}"
+        "eq(h.includes('<strong><mark'),false,'no term no mark in bold');"
         # --- 首处/后续分层 ---
         "h=m.renderInline('foo bar foo',['foo']);"
         "eq((h.match(/hit-first/g)||[]).length,1,'exactly one hit-first');"
@@ -599,6 +600,13 @@ def test_s8_render_inline_terms_probe():
         # CJK 混长词元表（双字+单字同表）：首处分层与全词命中位皆按排序后 alternation
         "h=m.renderInline('\u641c\u7d22 \u9ad8\u4eae \u641c\u7d22\u9ad8\u4eae',['\u641c\u7d22','\u641c\u7d22\u9ad8\u4eae','\u9ad8\u4eae','\u4eae']);"
         "eq(h,'<mark class=\"hit-first\">\u641c\u7d22</mark> <mark class=\"hit\">\u9ad8\u4eae</mark> <mark class=\"hit\">\u641c\u7d22\u9ad8\u4eae</mark>','cjk mixed lengths');"
+        # 代码/粗体内命中进 mark（R1 翻转）：code 内星号仍字面、首处 hit-first 跨子趟守恒、
+        # 子趟 lastIndex 不复位即漏第二处（reT 跨调用复用面钉）
+        "eq(m.renderInline('\u4ec5\u5199\u4e86`\u4e22\u94fe/\u65ad\u94fe`',["
+        "'\u4e22\u94fe','\u65ad\u94fe']),"
+        "'\u4ec5\u5199\u4e86<code><mark class=\"hit-first\">\u4e22\u94fe</mark>/<mark class=\"hit\">\u65ad\u94fe</mark></code>','inner code marks');"
+        "h=m.renderInline('**\u4e22\u94fe** \u4e0e \u4e22\u94fe',['\u4e22\u94fe']);"
+        "eq(h,'<strong><mark class=\"hit-first\">\u4e22\u94fe</mark></strong> \u4e0e <mark class=\"hit\">\u4e22\u94fe</mark>','inner strong mark + cross-pass first');"
         "process.exit(0)})") % mod
     _run_node(js)
 

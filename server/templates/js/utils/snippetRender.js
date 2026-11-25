@@ -3,7 +3,10 @@
  * 零依赖引入、零框架、零 DOM——node 可直读文件动态求值测（tests/test_search_page.py 探针）。
  * 管线铁律（评审定稿，防两类 XSS 形态）：
  *   单趟总 regex（alternation：code span | **粗** | 行首 # 标记 | 命中词）+ 逐段 escapeHtml 再包标签。
- *   - code 分支排最前：代码内星号不被 bold 误伤、代码内查询词不进 mark；
+ *   - code 分支排最前：代码内星号不被 bold 误伤；
+ *   - 代码/粗体内的查询词**同样进 mark**（2026-11-25 R1 用户评审翻转：高亮=命中口径，
+ *     FTS 命中不论文本载体——`丢链` 这类反引号包裹的词形正是 R1 的主命中形态；
+ *     子趟只跑词命中，嵌套 bold/code 语义不放开）；
  *   - 匹配间隙文本同样 escapeHtml：查询词命中 `&amp;` 实体字符序列时，实体在间隙里被整体转义，
  *     绝不在已转义文本上二次插标签/二次转义。
  */
@@ -55,14 +58,33 @@ export function renderInline(slice, terms) {
     .map(escapeRe)
   const termAlt = esc.length ? esc.join('|') : '(?!\\u0000)'   // 无命中词 = 永不匹配占位（纯转义直落）
   const re = new RegExp('(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(^#{1,6}[ \\t]+)|(' + termAlt + ')', 'gmi')
+  const reT = new RegExp(termAlt, 'gmi')
   let out = ''
   let last = 0
   let first = true
   let mm
+
+  // 子趟（code/strong 内部）：只跑词命中、逐段转义；与主趟共享 first 分层旗标。
+  // lastIndex 每趟归零（reT 跨子趟复用）。
+  const markInner = (raw) => {
+    reT.lastIndex = 0
+    let s = ''
+    let l = 0
+    let m2
+    while ((m2 = reT.exec(raw)) !== null) {
+      s += escapeHtml(raw.slice(l, m2.index))
+      s += '<mark class="' + (first ? 'hit-first' : 'hit') + '">' + escapeHtml(m2[0]) + '</mark>'
+      first = false
+      l = reT.lastIndex
+      if (m2.index === reT.lastIndex) reT.lastIndex++
+    }
+    return s + escapeHtml(raw.slice(l))
+  }
+
   while ((mm = re.exec(slice)) !== null) {
     out += escapeHtml(slice.slice(last, mm.index))
-    if (mm[1]) out += '<code>' + escapeHtml(mm[1].slice(1, -1)) + '</code>'
-    else if (mm[2]) out += '<strong>' + escapeHtml(mm[2].slice(2, -2)) + '</strong>'
+    if (mm[1]) out += '<code>' + markInner(mm[1].slice(1, -1)) + '</code>'
+    else if (mm[2]) out += '<strong>' + markInner(mm[2].slice(2, -2)) + '</strong>'
     else if (mm[3]) { /* 行首 # 标记：剥离，文本留在后续 gap 里 */ }
     else if (mm[4]) {
       out += '<mark class="' + (first ? 'hit-first' : 'hit') + '">' + escapeHtml(mm[4]) + '</mark>'
