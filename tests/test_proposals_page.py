@@ -325,3 +325,16 @@ def test_mobile_stack():
     assert ".pp-back" in blk
     # 来源列在窄屏恒不渲染（display none 收口在同块或 T6 的 1023 块）
     assert "display: none" in blk or "display:none" in blk
+
+
+def test_review_flag_guards():
+    """送审整改回归钉（2026-11-26 S1/S2/S3）：浮层/旗标收口三处必须成钉——
+    这三条是「隐形层吃 Esc / 陈旧共审戳搭上无关消息」两类静默回归的唯一防线。"""
+    page = _comp("ProposalsPage.js")
+    assert "state.ppReject || state.ppSrcOverlay" in page, \
+        "j/k 让位守卫须含来源层（开列中换卡=焦点与浮层打架）"
+    app = _app()
+    assert "state.ppSrcOverlay = false; state.ppFilter = false; state.ppHelp = false" in app, \
+        "离提案页必清三旗标（doc/检索面首个 Esc 不吃隐形层）"
+    assert "if (!open) state.ppAskId = null" in app, \
+        "AI 面板未投递即关=共审戳作废（reminder 只随一次真实投递）"
