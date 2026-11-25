@@ -16,7 +16,8 @@
 ## 2 · 路由与挂载
 
 - `state.view` 增 `'proposals'`，与 home/doc/search 平级；深链 `#prop` 与 `#prop/{URL-encode(relpath)}`（形态对齐既有 `#doc/`）。
-- 入口两处：首页 G4 待办行、FAB 扇弧「记忆」子钮。badge 数 = `awaiting_review + failed`，桌面常驻。同改跳 `#prop`，原 open-memory 路径退役。
+- 入口两处：首页 G4 待办行、FAB 扇弧「提案」子钮（实况：现扇弧无记忆子钮，badge 骑在设置子钮上——本次新增独立 `proposals` 子钮并迁入 badge；设置子钮摘 badge）。badge 数 = `awaiting_review + failed`，桌面常驻。同改跳 `#prop`，原 open-memory 路径退役。
+- **命名纪律（用户拍板）**：一切用户可见文案统一「提案」，不出现「记忆」。
 - 退役面：设置页 memory 槽 tab 删；`MemoryConsole.js` 整删；移动端 memory 抽屉旗标（`memoryOpen`）退役——提案页在移动壳里是**页面**（view 切换）不是抽屉。跨断点清零规则按沉浸式壳纪律登记（旗标壳卸载点清零）。
 - **z 层新增「页内控制带 44」**（动作胶囊）：握把/气泡 40 之上、聊天浮窗 45 之下；驳回层 89/90、toast 100 照旧在其上。壳层序表补一行。
 
