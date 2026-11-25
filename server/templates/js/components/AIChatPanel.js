@@ -439,12 +439,11 @@ export const AIChatPanel = {
       inputText.value = ''
       try {
         const body = { message: text, session_id: props.sessionId }
-        // 互斥红线（spec 2026-11-25 §6）：共审投递只带提案戳，不带文档上下文
-        // （服务端 400 校验在前，前端不构造同传路径是第一道）
-        if (props.askId) body.proposal_id = props.askId
-        else body.doc_path = props.docPath
+        // 互斥红线（spec 2026-11-25 §6）：共审投递只带提案戳（api 封装 opts 透传），
+        // 不带文档上下文（服务端 400 校验在前，前端不构造同传路径是第一道）
+        if (!props.askId) body.doc_path = props.docPath
         // 全库搜索由agent自行调用工具获取结果，不做上下文注入；用户主动搜索功能由文件树顶部rag搜索功能替代
-        const resp = await api.agentChat(body)
+        const resp = await api.agentChat(body, undefined, { proposalId: props.askId || undefined })
         if (!resp.ok) {
           console.error('[ai-chat] submit →', resp.status)
           if (!inputText.value.trim()) inputText.value = text

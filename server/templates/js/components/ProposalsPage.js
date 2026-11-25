@@ -133,7 +133,7 @@ export const ProposalsPage = {
       // 输入态 / 浮层态让位（IME 与浮层优先级红线；Esc 出栈归 app 壳链）
       const t = e.target
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-      if (state.ppFilter || state.ppHelp || state.ppReject) return
+      if (state.ppFilter || state.ppHelp || state.ppReject || state.ppSrcOverlay) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === 'j' || e.key === 'k') { step(e.key === 'j' ? 1 : -1); e.preventDefault() }
     }

@@ -252,7 +252,7 @@ export const api = {
     return res.json()
   },
 
-  // ── 记忆控制台（spec 2026-10-21 §7：console 只移状态，执行器落文件）──
+  // ── 提案审查数据（spec 2026-10-21 §7：审查面只移状态，执行器落文件）──
 
   /** GET /api/memory/status — 脉搏：by_status 九态 + awaiting 队列 + 触发态 + 召回需求 */
   async getMemoryStatus() {

@@ -53,6 +53,7 @@ const state = reactive({
   relOpen: false,         // 关联面开合（spec §6.4 候选①；≥1024 桌面浮层 / 861–1023 平板侧栏两态，2026-11-23 浮层化；内容 = 当前文档）
   relSheetOpen: false,    // 关联 bottom sheet 开合（spec §6.4 候选① 移动 ≤860px：80vh 抽屉）
   memoryStatus: null,     // GET /api/memory/status（九态 + 触发 + 召回 + snapshot 降级计数）
+  memoryProposals: null,  // GET /api/memory/proposals（null = 尚未轮询）——MonitorPage 异常清单/采纳提案卡面数据源
   recallDataVersion: 0,   // 召回数据版本号：每次搜索完成 / search_docs tool_result ++（§2 D2 事件失效：监控页 L2 静默重拉的客户端信号）
   monitoring: false,      // 后台监控页 L1（独立页面，与 L0 控制台面板互斥；入口 window.openMonitorPage）
   settingsOpen: false,     // 设置浮层（spec 2026-11-22 §6 modal 改版：侧栏底部齿轮 + 深链 #settings；不占主页面，可与任何页面共存）
@@ -544,6 +545,12 @@ async function pollMemory() {
   try {
     state.memoryStatus = await api.getMemoryStatus()
   } catch (e) { /* silent：保留旧脉搏 */ }
+  try {
+    // MonitorPage 存活消费者（异常清单/采纳提案卡面唯一数据源，2026-11-26 终审 M1）：
+    // 设置弹窗退役删的是 console 接线，不是这份数据供给——撤供=静默断粮家族现行实例。
+    const dp = await api.getMemoryProposals()
+    state.memoryProposals = (dp && dp.proposals) || []
+  } catch (e) { /* silent：保留旧列表 */ }
   try {
     const rc = await api.getRollbackCalls(20)
     state.rollbackCalls = (rc && rc.calls) || []
@@ -1058,6 +1065,12 @@ export function createApp() {
       watch(() => state.aiOpen, (v) => {
         if (v && isDesktop.value && window.innerWidth < 1280 && state.ppSrcOverlay) state.ppSrcOverlay = false
       })
+      // 离页/面板收口（2026-11-26 终审 S2/S3）：提案页浮层旗标不跨页残留（doc 面首个 Esc
+      // 不吃「隐形层」）；问管家旗标未被投递消费即随面板关闭作废（reminder 只随一次真实投递）。
+      watch(() => state.view, (v) => {
+        if (v !== 'proposals') { state.ppSrcOverlay = false; state.ppFilter = false; state.ppHelp = false }
+      })
+      watch(() => state.aiOpen, (open) => { if (!open) state.ppAskId = null })
 
       // 跨断点双旗标迁移（Review Focus 2）：state.drawer 桌面唯一源、移动旗标另路——
       // 两路各归各家，resize 跨断点不得出现两面板同开或全死。isDesktop 由 matchMedia 驱动，

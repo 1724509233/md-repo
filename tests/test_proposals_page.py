@@ -115,8 +115,10 @@ def test_queue_card_visual_parity():
 # ── Task 4：MemoryConsole 整体退役 ────────────────────────────────────────────
 
 def _all_js_texts() -> dict[str, str]:
-    """app.js + components/*.js + utils/*.js 全量文本（退役扫面口径）。"""
-    out = {"app.js": _app()}
+    """app.js + api.js + components/*.js + utils/*.js 全量文本（退役扫面口径）。
+    api.js 曾漏出扫面集（2026-11-26 终审 S5：钉面有洞比违例更危险）。"""
+    out = {"app.js": _app(),
+           "api.js": (TPL / "js" / "api.js").read_text(encoding="utf-8")}
     for p in sorted((JS / "components").glob("*.js")):
         out[p.name] = p.read_text(encoding="utf-8")
     for p in sorted((JS / "utils").glob("*.js")):
@@ -141,13 +143,17 @@ def test_entry_retarget_locks():
 
 def test_memory_console_retired():
     """Task 4 退役钉：全 js/ 无 MemoryConsole 符号；app.js 无 memoryOpen/memoryDetail/memoryReport/
-    isConsoleMobile/memoryProposals/memoryReports；SettingsPage 无 memory 段；style.css 无 console 面规则。"""
+    isConsoleMobile/memoryReports（设置弹窗接线族）；SettingsPage 无 memory 段；style.css 无 console 面规则。
+    注意 memoryProposals 不在退役名单——它是 MonitorPage 异常清单/采纳提案卡面的存活数据源
+    （2026-11-26 终审 M1：退役钉口径曾把「清接线」写成「断数据供给」，静默回归的教训）。"""
     for name, src in _all_js_texts().items():
         assert "MemoryConsole" not in src, f"{name} 仍含 MemoryConsole 符号"
     app = _app()
     for dead in ("memoryOpen", "memoryDetail", "memoryReport", "isConsoleMobile",
-                 "memoryProposals", "memoryReports"):
+                 "memoryReports"):
         assert dead not in app, f"app.js 仍引用 {dead}"
+    assert "memoryProposals" in app and "getMemoryProposals" in app, \
+        "pollMemory→state.memoryProposals 供给是 MonitorPage 两卡面命脉，断供=静默回归"
     sp = _comp("SettingsPage.js")
     assert "section === 'memory'" not in sp, "SettingsPage 仍有 memory 段"
     assert "memoryBadge" not in sp, "SettingsPage 仍有 memoryBadge"
@@ -297,10 +303,10 @@ def test_ask_butler_wiring():
     api = (TPL / "js" / "api.js").read_text(encoding="utf-8")
     assert "proposal_id" in api
     ai = _comp("AIChatPanel.js")
-    assert "proposal_id" in ai and "askConsumed" in ai
+    assert "proposalId" in ai and "askConsumed" in ai  # opts 透传路活（终审 S4：禁死选项）
     for ln in ai.splitlines():
-        assert not ("proposal_id" in ln and "doc_path" in ln), \
-            "proposal_id 与 doc_path 不得同构造行（互斥红线）"
+        assert not (("proposal_id" in ln or "proposalId" in ln) and "doc_path" in ln), \
+            "提案戳与文档上下文不得同构造行（互斥红线）"
     assert "focus({ preventScroll: true })" in ai or "focus({preventScroll:true})" in ai
     app = _app()
     assert "ppAskId" in app and "aiPrefillSeq" in app
