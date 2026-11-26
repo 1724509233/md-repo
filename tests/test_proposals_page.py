@@ -338,3 +338,13 @@ def test_review_flag_guards():
         "离提案页必清三旗标（doc/检索面首个 Esc 不吃隐形层）"
     assert "if (!open) state.ppAskId = null" in app, \
         "AI 面板未投递即关=共审戳作废（reminder 只随一次真实投递）"
+
+
+def test_prop_view_hides_right_dock():
+    """用户拍板（2026-11-26）：提案页隐藏右侧文件工具栏（dock）。
+    dock 渲染门与气泡栈 has-dock 让位类必须同口径排除 'prop'——
+    两处失配即气泡悬空定位。"""
+    app = _app()
+    gate = "state.view !== 'search' && state.view !== 'proposals'"
+    assert app.count(gate) >= 2, \
+        "right-dock v-if 与 bubble-peek has-dock 类须同串排除 prop"

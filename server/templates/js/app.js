@@ -1685,7 +1685,7 @@ export function createApp() {
                Home 态零 chrome。移动零触达（≤1023px 顶栏「更多」菜单原样）。
                文件/重命名钮走 revealTree（定位树内行，移动等操作由 ⋯ 菜单执行）；删除 = docActions 同款直调
                + revealTree 定位（组件内零第二实现）。样式 .dock 分节 z-index:10（spec §7） -->
-          <right-dock v-if="isDesktop && hasDoc && state.view !== 'search'" class="hidden lg:flex"
+          <right-dock v-if="isDesktop && hasDoc && state.view !== 'search' && state.view !== 'proposals'" class="hidden lg:flex"
             :has-doc="hasDoc" :mode="state.previewMode ? 'preview' : 'edit'" :dirty="state.dirty"
             :doc-missing="state.docMissing" :rel-open="state.relOpen" :toc-open="state.tocOpen"
             :file-open="state.drawer === 'file' || treePinned"
@@ -1696,7 +1696,7 @@ export function createApp() {
           <!-- 沉浸式壳 W5（plan Task 7，spec §4A）：右缘暗金半隐握把 + 管家气泡栈——桌面专属（红线：
                ≤1023px 零触达）。visible=!aiOpen：聊天（浮窗/占槽）在场时握把让位；expand=点握把开聊天，
                pick=点气泡按 dest 分派（onPeekPick）；pill 合计 = 铃铛未读 + 未读回话 -->
-          <bubble-peek v-if="isDesktop" :class="{ 'has-dock': hasDoc && state.view !== 'search' }" :visible="!state.aiOpen"
+          <bubble-peek v-if="isDesktop" :class="{ 'has-dock': hasDoc && state.view !== 'search' && state.view !== 'proposals' }" :visible="!state.aiOpen"
             :unread="state.unreadCount" :replies="state.peekReplies" :doc-missing="state.docMissing"
             @expand="toggleAI(true)" @pick="onPeekPick" />
 

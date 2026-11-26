@@ -25,8 +25,8 @@ def test_s1_view_state_and_five_gates():
     assert m and "state.view !== 'search'" in m.group(1), "treePinned 缺 view 门"
     assert 'v-if="!state.currentPath && state.view !== \'search\' && state.view !== \'proposals\'"' in app, "Home v-if 缺 view 门"
     assert 'v-show="!!state.currentPath && state.view !== \'search\' && state.view !== \'proposals\'"' in app, "doc 列 v-show 缺 view 门"
-    assert 'v-if="isDesktop && hasDoc && state.view !== \'search\'"' in app, "right-dock 缺 view 门"
-    assert "{ 'has-dock': hasDoc && state.view !== 'search' }" in app, "peek has-dock 缺 view 门"
+    assert 'v-if="isDesktop && hasDoc && state.view !== \'search\' && state.view !== \'proposals\'"' in app, "right-dock 缺 view 门"
+    assert "{ 'has-dock': hasDoc && state.view !== 'search' && state.view !== 'proposals' }" in app, "peek has-dock 缺 view 门"
 
 
 def test_s1_hash_three_complements():
