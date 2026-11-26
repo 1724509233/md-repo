@@ -1,5 +1,5 @@
 /* BubblePeek 组件（沉浸式壳 T7，spec §4A / 预览稿场景 2·8）：右缘暗金半隐握把 + 管家气泡栈——桌面专属。
-   握把 = 44px 暗金圆钮一半探出右缘（right:-22px，CSS .grip，2026-11-23 拍板由 30 加大），纸色线性领结（ICONS.bowtie 单点）居可见半区；
+   握把 = 44px 圆钮一半探出右缘（right:-22px，CSS .grip），配色以面板 ai-brand 为准（淡金 wash 底/暗金描边），暗金线性领结（ICONS.bowtie 单点）居可见半区；
    pill = 铃铛未读 + 管家回复合计（纸底黄铜字 .gpill，≥10 封顶「9+」——角标宽不超可见半区）。hover 握把/气泡浮出气泡栈
    （buildPeek 纯函数：最近 3 条摘要 + 「还有 N 条」）；点气泡 emit('pick', item)、点握把 emit('expand')。
    挂载条件 v-if="isDesktop" 在 app 模板（≤1023px 零触达红线）；visible = !aiOpen（浮窗开着握把让位）。

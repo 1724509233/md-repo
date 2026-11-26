@@ -2317,16 +2317,18 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 @media (min-width: 1024px) {
   :root { --dock-h: 268px; } /* dock 确定性高（钮数导出）——dock 钮增减须同改（test_dock 钉钮数 8） */
   .grip {
+    /* 2026-11-26 用户拍板：握把配色以面板 ai-brand 为准——淡金 wash 底 + 暗金描边，
+       领结暗金线性（原暗金实心底/纸色领结退役） */
     position: fixed; right: -22px; top: 50%; transform: translateY(-50%); z-index: 40;
     width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
-    background: color-mix(in srgb, var(--brass) 82%, var(--ink));
-    box-shadow: 0 4px 12px -4px rgba(33, 29, 24, .35), inset 0 0 0 1px color-mix(in srgb, var(--paper) 16%, transparent);
+    background: color-mix(in srgb, var(--brass) 8%, transparent);
+    box-shadow: 0 4px 12px -4px rgba(33, 29, 24, .35), inset 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line));
   }
   .grip:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
   /* 领结居「可见半区」（左向 22px 实面，2026-11-23 用户拍板加大 30→44 并同步图标 11→15）：
      绝对定位于钮体，出屏半侧不参与 */
   .grip .grip-ic { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; }
-  .grip .grip-ic svg { width: 15px; height: 15px; fill: none; stroke: color-mix(in srgb, var(--paper) 92%, transparent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  .grip .grip-ic svg { width: 14px; height: 14px; fill: none; stroke: color-mix(in srgb, var(--brass) 82%, var(--ink)); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
   .grip .gpill {
     position: absolute; top: -7px; left: -8px; min-width: 16px; height: 16px; padding: 0 4px;
     border-radius: 999px; background: var(--surface); color: var(--brass);
