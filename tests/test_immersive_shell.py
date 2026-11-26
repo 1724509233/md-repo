@@ -431,14 +431,123 @@ def test_peek_surface_pins():
     assert "emit('runDone'" in ai
 
     assert re.search(r"\.grip\s*\{", css), ".grip 画谱缺"
-    # 握把配色以 ai-brand 为准（2026-11-26 用户拍板）：淡金 wash 底同现两处，
-    # 领结描边走暗金档——纸色描边/暗金实心底退役
-    g = css[css.index(".grip {"):css.index(".grip:focus-visible")]
-    assert "var(--brass) 8%, transparent" in g and "var(--brass) 40%, var(--line)" in g
+    # 2026-11-26 振荡修复：.grip = 纯命中盒（66px = 44 视觉宽 + 22 滑程，静止位∪滑入位并集——指针不追滑移）；
+    # 配色（wash 底 + inset 环，以 ai-brand 为准）与 .26s 滑移全部下沉 .grip-face，钮体不再画圆不再动
+    g = css[css.index(".grip {"):css.index(".grip-face {")]
+    assert "width: 66px" in g and "box-shadow" not in g and "transition" not in g, \
+        "钮体须纯命中盒（底/环/动效全部移出——命中区站桩）"
+    gf = css[css.index(".grip-face {"):css.index(".grip:focus-visible")]
+    assert "var(--brass) 8%, transparent" in gf and "var(--brass) 40%, var(--line)" in gf \
+        and "pointer-events: none" in gf \
+        and "transition: transform .26s cubic-bezier(.32,.72,0,1)" in gf, \
+        "grip-face 缺圆视觉 + pointer-events:none + .26s 滑移（只 transform 红线）"
+    assert ".grip:focus-visible .grip-face { outline: 2px solid var(--brass)" in css \
+        and ".grip:focus-visible { outline" not in css, \
+        "focus 环须挂视觉层（钮体上的 outline 声明已删）"
     gs = css[css.index(".grip .grip-ic svg"):css.index(".grip .gpill")]
     assert "--brass) 82%, var(--ink)" in gs and "--paper) 92%" not in gs
+    assert css.count(".grip .grip-ic svg {") == 1, "尺寸与描边必须同条规则（拆两条=后者静默覆写）"
+    assert "width: 22px" in gs, "握把领结 22px（用户三轮「再大一点」拍板值）"
+    # v-html svg 禁坐文字基线（2026-11-26 live 实测）：brand 圈/领结包装走 flex 居中；
+    # grip-ic 按飞行 spec §1.2/§5.2 让位 transform 居中（left:50% + translate(-50%,-50%) 钉钮体几何中心）
+    assert ".ai-brand > span { display: flex" in css
+    gi = css[css.index(".grip .grip-ic {"):css.index(".grip .grip-ic svg")]
+    assert "left: 50%" in gi and "translate(-50%, -50%)" in gi and "left: 4px" not in gi, \
+        "grip-ic 须 transform 居中（居「可见半区」的 left:4px 方案已退役）"
+    assert "display: flex" in gi and "align-items: center" in gi, \
+        "grip-ic 内 svg 须 flex 垂直居中（inline-block 坐基线老病，2026-11-26 用户复验再修）"
+    ab = css[css.index(".ai-bowtie {"):css.index(".ai-bowtie {") + 200]
+    assert "justify-content: center" in ab
     assert re.search(r"right:\s*-22px", css), "握把半隐 right:-22px 缺（44px 钮，2026-11-23 拍板加大）"
     assert re.search(r"total > 9 \? '9\+'", bb), "pill ≥10 封顶 9+ 缺（角标宽守可见半区）"
+
+
+def test_grip_flight_to_brand_pins():
+    # 2026-11-26 握把飞行 spec（grip-flight-to-brand §5 落点）+ 同日振荡修复静态钉六组：
+    # ① bp-in 滑移规则只挂 .grip-face 视觉层（.bp-in .grip / .has-dock .bp-in .grip 旧规则不得再现——
+    #    命中区站桩）与两条气泡规则、位于既有 .has-dock .grip, .has-dock .bubbles 之后
+    #    （同特异度源码序决胜，承重）；② chatwin 开合淡入双规则（关闭陷阱：closed 侧
+    #    transform 0s .3s 延迟 / open 侧 0s 0s，双 transition 各含 opacity+transform）；
+    # ③ 幽灵两层 .bp-fly-circle/.bp-fly-ic 存在且 z-index:46（盖 chatwin 45、压下拉 50）；
+    # ④ RM 块既有两行保留（§4.1 直切兜底链）；⑤ BubblePeek：bp-in 绑定 + gripEl/onGripClick/
+    #    flyToBrand/centerOf/RM 旗标/520ms 兜底 + nextTick 解构，arm/disarm/buildPeek/emits 一字未动；
+    # ⑥ ≤1023 零触达红线：bp-in/bp-fly 全部落 min-width:1024 块内、max-width:1023 块零出现。
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    blocks = _media_blocks(css, "@media (min-width: 1024px)")
+    bubble = [b for b in blocks if ".bp-in .grip-face" in b]
+    assert bubble, "bp-in 规则缺（且必须在 @media min-width:1024 气泡面块内）"
+    rules = _css_rules(bubble[0])
+    sels = [s for s, _ in rules]
+    vals = dict(rules)
+    bp_sels = (".bp-in .grip-face", ".bp-in .bubbles", ".has-dock .bp-in .bubbles")
+    for sel in bp_sels:
+        assert sel in sels, sel + " 规则缺"
+    for sel in (".bp-in .grip", ".has-dock .bp-in .grip"):
+        assert sel not in sels, sel + " 振荡旧规则不得再现（滑移不得打在命中盒上——命中区站桩）"
+    hd_i = sels.index(".has-dock .grip, .has-dock .bubbles")
+    for sel in bp_sels:
+        assert hd_i < sels.index(sel), sel + " 必须写在 .has-dock 基线行之后（同特异度靠源码序决胜）"
+    assert "translateX(-22px)" in vals[".bp-in .grip-face"] and "translateY" not in vals[".bp-in .grip-face"], \
+        "face 相对命中盒滑 22px（dock 与否同一表达，face 无 Y 度量）"
+    assert "translateY(-50%) translateX(-22px)" in vals[".bp-in .bubbles"], ".bp-in .bubbles 位移值错"
+    assert "translateX(-22px)" in vals[".has-dock .bp-in .bubbles"] \
+        and "translateY" not in vals[".has-dock .bp-in .bubbles"], \
+        "has-dock hover 态气泡不得带上 translateY（dock 无 Y 居中度量）"
+    closed = [b for s, b in rules if s == "#ai-panel.chatwin"]
+    opened = [b for s, b in rules if s == "#ai-panel.chatwin.open"]
+    assert closed and opened, "chatwin closed/open 双规则缺"
+    for b in closed:
+        assert "opacity: 0" in b and "opacity .3s" in b and "transform 0s .3s" in b, \
+            "closed 缺淡入 transition 或未带 transform 延迟（关闭陷阱：淡出走完才许跳屏外）"
+        assert "translateX(calc(100% + var(--dock-w) + 14px))" in b, "closed 藏身 translate 一字不改"
+    for b in opened:
+        assert "opacity: 1" in b and "transform: none" in b and "opacity .3s" in b \
+            and "transform 0s 0s" in b, "open 缺淡入 transition 或未带 transform 0s 0s（先入位再淡入）"
+    fc = [b for s, b in rules if s == ".bp-fly-circle"]
+    fi = [b for s, b in rules if s == ".bp-fly-ic"]
+    assert fc and fi, "幽灵两层 .bp-fly-circle/.bp-fly-ic 缺"
+    assert "width: 22px" in fi[0], "幽灵领结 22px 起飞（与握把同尺）"
+    assert "scale(.6364)" in (TPL / "js/components/BubblePeek.js").read_text(encoding="utf-8"), \
+        "幽灵领结须 16→14 scale(.875) 落 ai-brand"
+    for b in fc + fi:
+        assert "z-index: 46" in b and "position: fixed" in b
+    assert "color-mix(in srgb, var(--brass) 8%, transparent)" in fc[0] \
+        and "inset 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line))" in fc[0], \
+        "幽灵圈须复刻 grip 的 background/box-shadow"
+    assert "transform .42s cubic-bezier(.32,.72,0,1)" in fc[0] \
+        and "opacity 120ms linear 280ms" in fc[0], "幽灵圈 transition 缺位移/延迟淡出双挂"
+    assert "transform .42s cubic-bezier(.32,.72,0,1)" in fi[0] and "opacity" not in fi[0], \
+        "幽灵领结恒尺只位移（不得挂 opacity/整体 scale）"
+    rms = _media_blocks(css, "@media (prefers-reduced-motion: reduce)")
+    assert any(".grip, .grip-face, .bubbles { transition: none; }" in r for r in rms), \
+        "RM 行须追加 .grip-face 且保留既有选择器（§4.1 滑移直切兜底）"
+    assert any("#ai-panel.chatwin, #ai-panel.chatwin.open { transition: none; }" in r for r in rms), \
+        "RM 块 chatwin 行不许删（§4.1 淡入与 transform 延迟一并归零）"
+    # ⑥ 红线：新类只活在 1024 块内（出现次数 = 块内总和；1023 块零出现）。
+    #    grip-face 允许块外引用的仅有 RM 块一行——等式钉封死其余去向
+    assert sum(b.count("bp-in") for b in blocks) == css.count("bp-in"), "bp-in 泄漏到 1024 块外"
+    assert sum(b.count("bp-fly") for b in blocks) == css.count("bp-fly"), "bp-fly 泄漏到 1024 块外"
+    assert sum(b.count("grip-face") for b in blocks) + sum(r.count("grip-face") for r in rms) \
+        == css.count("grip-face"), "grip-face 出现在 1024 块与 RM 块之外"
+    for m in _media_blocks(css, "@media (max-width: 1023px)"):
+        assert "bp-in" not in m and "bp-fly" not in m and "grip-face" not in m
+    # ⑤ JS 面
+    bb = (TPL / "js/components/BubblePeek.js").read_text(encoding="utf-8")
+    assert ':class="{ \'bp-in\': hover }"' in bb, "根缺 bp-in 旗标绑定（hover ref 唯一状态源）"
+    assert 'ref="gripEl"' in bb and '@click="onGripClick"' in bb
+    assert "querySelector('.grip-face')" in bb, \
+        "起飞 rect 须量视觉层圆身（命中盒比圆宽 22px，量按钮盒圆心必歪）"
+    face_seg = bb[bb.index('class="grip-face"'):bb.index("</button>")]
+    assert 'class="grip-ic"' in face_seg and 'class="gpill"' in face_seg, \
+        "grip-ic/gpill 须在 grip-face 内（徽标跟视觉走）"
+    assert "$emit('expand')" not in bb, "握把点击须经 onGripClick 编排飞行（$emit 直连退役）"
+    assert re.search(r"const \{[^}]*nextTick[^}]*\} = Vue", bb), "nextTick 须从全局 Vue 解构"
+    for sym in ("function onGripClick", "function flyToBrand", "function centerOf",
+                "prefers-reduced-motion", "setTimeout(remove, 520)"):
+        assert sym in bb, sym + " 缺"
+    for keep in ("function arm()", "function disarm()", "buildPeek(", "emits: ['expand', 'pick']"):
+        assert keep in bb, keep + "（既有契约一字不动）"
+
 
 def test_fab_notif_toggle_guard_exemption():
     # FAB「通知」子钮开下拉后，同一次 click 冒泡进 document 外点监听被关（一闪而过，

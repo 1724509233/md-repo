@@ -479,10 +479,11 @@ pre code.hljs { background: transparent; padding: 0; }
 .ai-head { position: relative; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; font-family: 'Inter', sans-serif; }
 .ai-brand { width: 32px; height: 32px; border-radius: 9999px; border: 1px solid color-mix(in srgb, var(--brass) 40%, var(--line)); background: color-mix(in srgb, var(--brass) 8%, transparent); color: color-mix(in srgb, var(--brass) 82%, var(--ink)); display: flex; align-items: center; justify-content: center; flex-shrink: 0; } /* 配色评审③：摘要面（ai-brand/气泡栈）用暗金=brass 掺墨，与详情徽标（亮黄铜 pill/聚合点）明度分档——同色两档读作一事的轻重说，同色同档读作三件事 */
 .ai-brand .icon { width: 14px; height: 14px; }
+.ai-brand > span { display: flex; align-items: center; justify-content: center; } /* v-html svg 禁坐文字基线（下沉 bug，2026-11-26 live 实测） */
 .ai-id { flex: 1; min-width: 0; }
 .ai-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ai-title { font-size: 14px; font-weight: 600; letter-spacing: .01em; flex-shrink: 0; }
-.ai-bowtie { display: inline-flex; align-items: center; color: var(--brass); }
+.ai-bowtie { display: inline-flex; align-items: center; justify-content: center; color: var(--brass); }
 .ai-doc { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; color: var(--ink-soft); }
 .ai-doc .icon { width: 12px; height: 12px; opacity: .8; flex-shrink: 0; }
 .ai-doc-path { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; line-height: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2317,18 +2318,29 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 @media (min-width: 1024px) {
   :root { --dock-h: 268px; } /* dock 确定性高（钮数导出）——dock 钮增减须同改（test_dock 钉钮数 8） */
   .grip {
-    /* 2026-11-26 用户拍板：握把配色以面板 ai-brand 为准——淡金 wash 底 + 暗金描边，
-       领结暗金线性（原暗金实心底/纸色领结退役） */
+    /* 纯命中盒（2026-11-26 振荡修复，用户实测「反复横跳」根因）：宽 66px = 44 视觉宽（贴右）+ 22 滑程（向左）。
+       命中盒 = 静止位∪滑入位的并集——滑移只发生在内部视觉层（.grip-face），命中区站桩不动，
+       指针永不因滑移丢/得命中 → enter/leave 追逐振荡结构性消除（150ms 迟滞不再需要吸收）；
+       代价 = 静止态向左 22px 空手即可触发 hover（提前量手感，设计已接受）。
+       配色 2026-11-26 用户拍板以面板 ai-brand 为准——淡金 wash 底 + 暗金描边（画在 .grip-face 上） */
     position: fixed; right: -22px; top: 50%; transform: translateY(-50%); z-index: 40;
-    width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
+    width: 66px; height: 44px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
+    background: transparent;
+  }
+  /* 圆形视觉层（命中盒内贴右缘 = 原钮位）：携原 .grip 底/环与滑移动效（只 transform；RM 块归零）。
+     grip-ic/gpill 的 containing block 自动切到本层，定位声明值不变、语义不变 */
+  .grip-face {
+    position: absolute; right: 0; top: 0; width: 44px; height: 44px; border-radius: 50%;
     background: color-mix(in srgb, var(--brass) 8%, transparent);
     box-shadow: 0 4px 12px -4px rgba(33, 29, 24, .35), inset 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line));
+    pointer-events: none; transition: transform .26s cubic-bezier(.32,.72,0,1);
   }
-  .grip:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
-  /* 领结居「可见半区」（左向 22px 实面，2026-11-23 用户拍板加大 30→44 并同步图标 11→15）：
-     绝对定位于钮体，出屏半侧不参与 */
-  .grip .grip-ic { position: absolute; left: 4px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; }
-  .grip .grip-ic svg { width: 14px; height: 14px; fill: none; stroke: color-mix(in srgb, var(--brass) 82%, var(--ink)); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  /* focus 环挂视觉层（命中盒不再画圆，环必须跟圆走） */
+  .grip:focus-visible .grip-face { outline: 2px solid var(--brass); outline-offset: 1px; }
+  /* 领结居钮体几何中心（2026-11-26 飞行 spec §1.2 改掉居「可见半区」的 left:4px；transform 居中承接）：
+     静止态钮体右半出屏 → 领结骑视口右缘被裁半——「半隐」语言延伸到图标，hover 凑齐后完整成形（验收截图 #1） */
+  .grip .grip-ic { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; } /* flex 居中真 svg（inline-block 坐基线不垂直居中的老病，2026-11-26 用户复验再犯再修）；盒 24 ≥ 结 22 */
+  .grip .grip-ic svg { width: 22px; height: 22px; fill: none; stroke: color-mix(in srgb, var(--brass) 82%, var(--ink)); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; } /* 领结 18px 暗金线性（12→16→18→22，2026-11-26 用户三轮「再大一点」；飞行幽灵同尺起飞）——单条规则，禁拆两条（同特异度后者静默覆写尺寸，2026-11-26 亲历） */
   .grip .gpill {
     position: absolute; top: -7px; left: -8px; min-width: 16px; height: 16px; padding: 0 4px;
     border-radius: 999px; background: var(--surface); color: var(--brass);
@@ -2353,9 +2365,22 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
   .bmore { align-self: flex-end; font-size: 11px; color: var(--ink-soft); padding: 0 4px; }
   /* dock 在场（.has-dock 由 app 模板 hasDoc 下挂 bubble-peek 根）：握把/气泡从居中改贴 dock 下缘
      （dock 底 = 64+268，+8 缝 → 340）——任何屏高下零相撞（居中制在矮屏会压 dock 中段钮，取舍详见块头注） */
-  .has-dock .grip, .has-dock .bubbles { top: calc(72px + var(--dock-h)); transform: none; }
+  /* 72 = dock 上锚 64 + 下缘留白 28（2026-11-26 用户「挨得太紧」由 8 加大）：dock 底缘 332 → 握把顶 360 */
+  .has-dock .grip, .has-dock .bubbles { top: calc(92px + var(--dock-h)); transform: none; }
+  /* ── hover 滑入（2026-11-26 飞行 spec §1 + 振荡修复）──：bp-in 旗标类 = hover 唯一状态源
+     （BubblePeek hover ref，视觉层与气泡栈同帧同源位移，与 150ms 迟滞天然同步——:hover 伪类两套时序打架，拍板弃用）。
+     滑移只打在 .grip-face 视觉层（.grip 命中盒站桩——命中区不随滑移走，追逐振荡结构性消除），
+     face 相对命中盒滑 22px，dock 与否同一表达；气泡栈仍 fixed 定位，has-dock 无 Y 居中度量
+     （transform:none 语义），hover 态不得带上 translateY。滑入后圆右缘恰好贴视口右缘。
+     选择器顺序承重：与 .has-dock .grip 基线同特异度的规则必须写在上行之后靠源码序决胜 */
+  .bp-in .grip-face { transform: translateX(-22px); }
+  .bp-in .bubbles { transform: translateY(-50%) translateX(-22px); }
+  .has-dock .bp-in .bubbles { transform: translateX(-22px); }
   /* ── chatwin 浮窗态（默认）──：桌面覆盖基础 #ai-panel（right:0 / translateX(100%)）；
-     关闭态 translateX 加自身 dock 槽距完全藏入右缘外（plain 100% 会露 --dock-w+14 截边）。
+     关闭态 translateX 加自身 dock 槽距完全藏入右缘外（plain 100% 会露 --dock-w+14 截边）——
+     2026-11-26 飞行 spec §3 起该 translate 从「动画载体」降级为「隐藏手段」，开合改淡入。
+     关闭陷阱（承重）：transition 在「迁出目标状态」的规则里取值——closed 侧 transform 必须 0s .3s
+     延迟到淡出走完再跳（否则关面板当帧闪出屏、opacity 屏外空演）；open 侧 0s 0s 先瞬移入位再淡入。
      顶底内缩 + 圆角阴影 = 预览稿场景 9「悬浮不占栏」画法 */
   #ai-panel.chatwin {
     top: 60px; bottom: 24px; right: calc(var(--dock-w) + 14px);
@@ -2363,19 +2388,35 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
     border: 1px solid var(--line); border-left: 1px solid var(--line); border-radius: 14px;
     box-shadow: -18px 0 48px -22px rgba(33, 29, 24, .30), 0 16px 40px -18px rgba(33, 29, 24, .22);
     transform: translateX(calc(100% + var(--dock-w) + 14px));
+    opacity: 0; transition: opacity .3s cubic-bezier(.32,.72,0,1), transform 0s .3s;
   }
-  #ai-panel.chatwin.open { transform: none; }
+  #ai-panel.chatwin.open { opacity: 1; transform: none; transition: opacity .3s cubic-bezier(.32,.72,0,1), transform 0s 0s; }
   /* ── chat-slot 图钉态 ──：作为 .flex-1 容器 in-flow 成员（右槽二选一，宽度复用现 50%）；
      开合是一次性宽度变化（宽度逐帧过渡 = 重排红线 → transition:none），让位由 flex 完成 */
   #ai-panel.chat-slot { position: static; right: auto; top: auto; bottom: auto; transform: none; transition: none; width: 0; flex-shrink: 0; border-left: 2px solid var(--brass); }
   #ai-panel.chat-slot.open { width: 50%; max-width: 560px; }
+  /* ── 点击飞行幽灵（2026-11-26 飞行 spec §2.1）──：body 级两层定层 span（BubblePeek JS 建层/收口，
+     不克隆 gpill——落点无对应物）。circle = 44px 钮外壳（复刻 grip 的 background/box-shadow 两声明），
+     负责位移 + 缩到 32px（scale .7273=32/44）+ 末段淡出（opacity 280ms 延迟 120ms，消解 grip 外投影
+     与 ai-brand 无投影之差）；ic = 14px 领结（ICONS.bowtie 单源）恒尺只位移——两端点尺寸本就相同，
+     恒尺才是正确插值（整体 scale 会 10.2→14px 跳变，禁用）。z 46：盖过淡入中的 chatwin(45)、
+     压在可操作层（下拉 50/confirm 90/toast 100）之下——领结必须飞在面板之上，藏进半透明面板=演出断裂 */
+  .bp-fly-circle {
+    position: fixed; left: 0; top: 0; width: 44px; height: 44px; border-radius: 50%;
+    z-index: 46; pointer-events: none;
+    background: color-mix(in srgb, var(--brass) 8%, transparent);
+    box-shadow: 0 4px 12px -4px rgba(33, 29, 24, .35), inset 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line));
+    transition: transform .42s cubic-bezier(.32,.72,0,1), opacity 120ms linear 280ms;
+  }
+  .bp-fly-ic { position: fixed; left: 0; top: 0; width: 22px; height: 22px; z-index: 46; pointer-events: none; transition: transform .42s cubic-bezier(.32,.72,0,1); }
+  .bp-fly-ic svg { width: 22px; height: 22px; fill: none; stroke: color-mix(in srgb, var(--brass) 82%, var(--ink)); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; } /* 起飞 16 与握把领结同尺，transform scale(.875) 落至 ai-brand 14——两端点仍像素级对齐 */
   /* 旧 overlay 面板的 main.ai-open padding-right:50% 补偿对两种新形态皆作废：chatwin 悬浮不占栏、
      chat-slot in-flow 已挤压——保留即 doc 列错位（chatwin 平白左移 / chat-slot 双 squeeze 零宽） */
   main.ai-open { padding-right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   /* RM 降级直切：chatwin 出入 transform 直切；气泡栈/握把无动效基线（hover 出栈经 display，本就直切） */
-  .grip, .bubbles { transition: none; }
+  .grip, .grip-face, .bubbles { transition: none; }
   #ai-panel.chatwin, #ai-panel.chatwin.open { transition: none; }
 }
 
