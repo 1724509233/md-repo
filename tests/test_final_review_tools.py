@@ -114,3 +114,20 @@ def test_list_proposals_empty_shape(ledger_conn, vault_dir):
         ListProposalsArgs(status="awaiting_review", type=None, actor=None, since=None), ctx)
     assert out.startswith("[]")
     assert "by_status=" in out
+
+
+def test_get_proposal_exposes_failure_reason(ledger_conn, vault_dir):
+    """failed 提案的可操作失败原因（executor 落 reject_reason）必须从
+    get_proposal 出口可见——提案戳共审链路的天然下钻口不得比
+    list_proposals 少键（问管家排查模版句的数据支撑）。"""
+    rec = proposals.create(ledger_conn, vault_dir, "relatedness", actor="consolidator",
+                           run_id="r9", source_refs=["notes/a.md"],
+                           justification="j", payload={"target": "notes/b.md"})
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing", actor="executor")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "failed", actor="executor",
+                      reject_reason="boom: 目标端点缺失")
+    ctx = ToolContext(vault_dir=vault_dir, write_source="agent", run_id="",
+                      verbs=None, ledger_conn=ledger_conn)
+    data = json.loads(GetProposalTool()._execute(GetProposalArgs(id=rec["id"]), ctx))
+    assert data["status"] == "failed"
+    assert "boom: 目标端点缺失" in data["reject_reason"]

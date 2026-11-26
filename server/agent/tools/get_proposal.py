@@ -47,6 +47,9 @@ class GetProposalTool(Tool):
             },
             "payload": rec["payload"],
             "source_refs": rec["source_refs"],
+            # failed/rejected 的可操作原因（executor 失败时 park 的 str(e)；
+            # 与 list_proposals 同键——提案戳共审链路下钻口不得少键）
+            "reject_reason": rec["reject_reason"],
             "risk": None,  # placeholder: the main agent fills this in itself
         }
         ctx.last_meta = {"id": rec["id"], "status": rec["status"]}
