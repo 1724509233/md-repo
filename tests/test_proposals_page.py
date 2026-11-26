@@ -363,6 +363,10 @@ def test_ask_prefill_matrix():
     for frag in ("正在处理中", "已落地", "已合并", "已被驳回", "已过期", "处理失败"):
         assert frag in page, f"状态模版缺问句：{frag}"
     assert "replace('{t}'" in page
+    # 兜底话术：未知类型/未知状态都落同一条独立成句（不拼接生造句）
+    assert "ASK_FALLBACK" in page
+    assert "卡在哪一步" in page
+    assert page.count("ASK_FALLBACK") >= 3  # 定义 + 两分支引用
     # 中文名单源复用（禁第二张类型名表）
     assert "TYPE_ZH" in page
     assert "buildAskPrefill(detail.value.type, detail.value.status)" in page

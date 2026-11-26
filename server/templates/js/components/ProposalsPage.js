@@ -34,13 +34,12 @@ const ASK_BY_STATUS = {
   expired: '这条{t}提案已过期，帮我评估：事项是否还有时效、需不需要重新挂起：',
   failed: '这条{t}提案处理失败了，帮我排查：失败原因是什么、能否安全重试：',
 }
+/* 兜底话术：类型/状态落在已知值域之外时的独立成句（不拼接生造句） */
+const ASK_FALLBACK = '这条提案的情况比较特殊，帮我看看：它是什么、现在卡在哪一步、下一步怎么处理：'
 function buildAskPrefill(type, status) {
   const t = TYPE_ZH[type] || TYPE_ZH_DEFAULT
-  if (status === 'awaiting_review') {
-    return ASK_AWAITING[type] || ('帮我审这条' + t + '提案，先列疑点：')
-  }
-  const tpl = ASK_BY_STATUS[status] || ('帮我一起审这条' + t + '提案，先列疑点：')
-  return tpl.replace('{t}', t)
+  if (status === 'awaiting_review') return ASK_AWAITING[type] || ASK_FALLBACK
+  return (ASK_BY_STATUS[status] || ASK_FALLBACK).replace('{t}', t)
 }
 /* 来源浮层拖拽宽度持久化键（localStorage，per-user 浏览器级） */
 const SRC_W_KEY = 'mdvault.ppsrcw'
