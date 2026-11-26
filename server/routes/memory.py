@@ -73,9 +73,10 @@ def _source_state(ctx, rec: dict) -> list[dict]:
     return out
 
 
-def _sort_key(item: dict) -> tuple:
-    """(status rank, -age_days): review queue first, then newest within rank."""
-    return (proposals.STATUS_ORDER.get(item["status"], 100), -item["age_days"])
+def _sort_key(item: dict) -> float:
+    """created_at descending — pure time order, newest first (2026-11-26 user
+    ruling; replaces the old (status rank, -age) queue grouping)."""
+    return -item["created_ts"]
 
 
 def _guard_proposal_relpath(relpath: str) -> str:

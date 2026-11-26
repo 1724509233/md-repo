@@ -43,15 +43,18 @@ def _to_awaiting(vault_dir, conn, rec, actor="tester"):
 # ── GET /api/memory/proposals ──────────────────────────────────────────────
 
 def test_list_shape_sort_age(client, vault_dir, ledger_conn):
-    # awaiting_review (review type → summary), created now.
-    r_ar = _create(vault_dir, ledger_conn, type="summary")
+    # 2026-11-26 用户拍板：列表纯按 created_at 倒序（最新在上），不再按状态分组。
+    now = time.time()
+    # awaiting_review (review type → summary), created 1d ago.
+    r_ar = _create(vault_dir, ledger_conn, type="summary", now=now - 86400)
     _to_awaiting(vault_dir, ledger_conn, r_ar)
-    # two pending proposals with distinct ages (tiebreak: age desc).
+    # two pending proposals with distinct ages.
     r_old = _create(vault_dir, ledger_conn, type="entity_index",
-                    now=time.time() - 5 * 86400)
-    r_new = _create(vault_dir, ledger_conn, type="entity_index")
-    # adopted (auto type → relatedness).
-    r_adopted = _create(vault_dir, ledger_conn, type="relatedness")
+                    now=now - 5 * 86400)
+    r_new = _create(vault_dir, ledger_conn, type="entity_index", now=now)
+    # adopted (auto type → relatedness), created 2d ago.
+    r_adopted = _create(vault_dir, ledger_conn, type="relatedness",
+                        now=now - 2 * 86400)
     proposals.advance(ledger_conn, vault_dir, r_adopted["id"], "processing", actor="t")
     proposals.advance(ledger_conn, vault_dir, r_adopted["id"], "adopted", actor="t")
 
@@ -60,12 +63,11 @@ def test_list_shape_sort_age(client, vault_dir, ledger_conn):
     items = resp.json()["proposals"]
     assert len(items) == 4
 
-    # awaiting_review first.
-    assert items[0]["relpath"] == r_ar["relpath"]
-    assert items[0]["status"] == "awaiting_review"
-    # within pending, older-before-newer (age desc).
-    pend = [i["relpath"] for i in items if i["status"] == "pending"]
-    assert pend == [r_old["relpath"], r_new["relpath"]]
+    # Pure created_at descending across all statuses (newest first).
+    assert [i["relpath"] for i in items] == [
+        r_new["relpath"], r_ar["relpath"], r_adopted["relpath"], r_old["relpath"]]
+    ts = [i["created_ts"] for i in items]
+    assert ts == sorted(ts, reverse=True)
 
     # field shape on a normal item.
     old_item = next(i for i in items if i["relpath"] == r_old["relpath"])
