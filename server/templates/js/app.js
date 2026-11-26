@@ -81,6 +81,9 @@ const state = reactive({
   aiPrefillSeq: 0,
   chatPinned: false,      // 沉浸式壳 W5（T7，spec §4A）：聊天面板图钉态——false=右缘 .chatwin 浮窗 /
                           // true=.chat-slot in-flow 右槽（并入 mdvault.shellSlots.right='ai' 持久化）
+  aiMorph: false,         // container-transform（spec 2026-11-26 §7.3 拍板⑦）：false | 'forward' | 'reverse'——
+                          // morph 交接窗口握把让位（visible=!aiOpen&&!aiMorph）+ 面板 ct-morph/ct-out 瞬态规则挂载源；
+                          // 落定/快融同点清除（BubblePeek 收口处理器唯一写 false 位）
   peekReplies: [],        // 气泡栈「管家回话」源（浮窗不可见时完成的 assistant 行；cap5 同 run 戳去重）
   searchHighlight: null,  // 搜索跳转正文高亮落账（spec 2026-11-24 §4）：{ path, terms } | null——
                           // onSearchPick 写；非搜索 openDoc / 编辑态清零；terms=后端召回词元（小写，可空）
@@ -703,6 +706,22 @@ function toggleAI(open) {
   state.aiOpen = open
 }
 
+// ─── 关面统一出口（container-transform spec 2026-11-26 §7.1）───
+// 「用户主动 vs 程序触发」的信息只存在于调用点，state watcher 里拿不到 via（倒推来源=脆弱启发式，
+// 弃 watcher 判据）。判据链全真才反向 morph：aiOpen 在场 · 桌面 · 非图钉（拍板①图钉双向直切）·
+// 无 morph 在飞（§6 中止语义接管，不级联）· 非 RM（§8 直切）；via='user'（X/Esc）。
+// 判据通过 = 同 tick 先置 aiMorph='reverse' 再 aiOpen=false（一次 patch；BubblePeek pre watcher
+// 趁 DOM 开态同刻量两盒建反向幽灵）。via='system'（<1280 来源浮层互斥自动关等程序触发）恒直切——
+// 不配强调动效。toggleAI 保留给开路径原样（boot/开面调用点零改动）。
+function requestAIClose(via) {
+  const rm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (via === 'user' && state.aiOpen && isDesktop.value && !state.chatPinned
+      && state.aiMorph === false && !rm) {
+    state.aiMorph = 'reverse'
+  }
+  toggleAI(false)
+}
+
 // ─── 沉浸式壳 W5 · 管家消息面（plan Task 7，spec §4A）────────────────────────
 // onRunDone：AIChatPanel done 终帧单点上抛（{id=run 戳, text=正文截 60 字}）。
 // 仅「桌面 && 聊天不可见」时入栈——可见态用户正看着流，不需要纸条；重开浮窗/游标回放
@@ -1060,7 +1079,7 @@ export function createApp() {
       // 来源浮层（1024–1279 浮形态，z50）与 AI 面板同带互斥（spec 2026-11-25 §5 S6 开一收一）。
       // innerWidth<1280 守卫：in-flow 档（≥1280）来源列是常规列，不与 AI 争位（档位让位=先转浮层再开 AI）。
       watch(() => state.ppSrcOverlay, (v) => {
-        if (v && isDesktop.value && window.innerWidth < 1280 && state.aiOpen) toggleAI(false)
+        if (v && isDesktop.value && window.innerWidth < 1280 && state.aiOpen) requestAIClose('system')
       })
       watch(() => state.aiOpen, (v) => {
         if (v && isDesktop.value && window.innerWidth < 1280 && state.ppSrcOverlay) state.ppSrcOverlay = false
@@ -1195,7 +1214,7 @@ export function createApp() {
           else if (state.relSheetOpen) state.relSheetOpen = false
           else if (state.relOpen) state.relOpen = false
           else if (state.tocOpen) toggleToc()
-          else if (state.aiOpen) toggleAI(false)
+          else if (state.aiOpen) requestAIClose('user')
           else if (state.monitoring) exitMonitorPage()
           else if (state.searchDrawerOpen) state.searchDrawerOpen = false
         })
@@ -1448,7 +1467,7 @@ export function createApp() {
         goHome, openTrashFace, openProposals, onProposalsPick, onProposalAsk,
         searchDrawerTouchStart, searchDrawerTouchMove, searchDrawerTouchEnd,
         loadDocs, openDoc, saveWithRetry, downloadDoc, setMode,
-        handleToolResult, startNewSession, toggleAI, renderMarkdown, onSwitchSession, onSessionActive,
+        handleToolResult, startNewSession, toggleAI, requestAIClose, renderMarkdown, onSwitchSession, onSessionActive,
         toggleNotifDropdown, markAllRead, openNotif, relativeTime,
         onEditorInput, acceptConflict, skipToMain,
         tocItems, toggleToc, onTocClickItem
@@ -1691,9 +1710,10 @@ export function createApp() {
             @toggle-toc="toggleToc" @open-doc-face="openDocFace" @reveal-tree="onRevealTree" />
 
           <!-- 沉浸式壳 W5（plan Task 7，spec §4A）：右缘暗金半隐握把 + 管家气泡栈——桌面专属（红线：
-               ≤1023px 零触达）。visible=!aiOpen：聊天（浮窗/占槽）在场时握把让位；expand=点握把开聊天，
-               pick=点气泡按 dest 分派（onPeekPick）；pill 合计 = 铃铛未读 + 未读回话 -->
-          <bubble-peek v-if="isDesktop" :class="{ 'has-dock': hasDoc && state.view !== 'search' && state.view !== 'proposals' }" :visible="!state.aiOpen"
+               ≤1023px 零触达）。visible=!aiOpen && !aiMorph：聊天（浮窗/占槽）在场时握把让位，morph 交接
+               窗口同让位（反向全程无双影、落定帧同帧换手——spec 2026-11-26 §7.3 拍板⑦）；expand=点握把开聊天
+               （chatwin 态组件内先起正向 morph），pick=点气泡按 dest 分派（onPeekPick）；pill 合计 = 铃铛未读 + 未读回话 -->
+          <bubble-peek v-if="isDesktop" :class="{ 'has-dock': hasDoc && state.view !== 'search' && state.view !== 'proposals' }" :visible="!state.aiOpen && !state.aiMorph"
             :unread="state.unreadCount" :replies="state.peekReplies" :doc-missing="state.docMissing"
             @expand="toggleAI(true)" @pick="onPeekPick" />
 
@@ -1718,13 +1738,13 @@ export function createApp() {
                图钉钮在面板头部上抛 togglePin）；双态类仅 isDesktop 挂——移动 ≤1023px 既有 sheet 体系零改动。
                握把/气泡栈见下方 bubble-peek（入口从右缘 #ai-btn tab 升格为暗金半隐握把，spec §4A） -->
           <div id="ai-panel" class="bg-surface border-border flex flex-col"
-            :class="{ open: state.aiOpen, chatwin: isDesktop && !state.chatPinned, 'chat-slot': isDesktop && state.chatPinned }">
+            :class="{ open: state.aiOpen, chatwin: isDesktop && !state.chatPinned, 'chat-slot': isDesktop && state.chatPinned, 'ct-morph': state.aiMorph === 'forward', 'ct-out': state.aiMorph === 'reverse' }">
             <AIChatPanel v-show="state.aiOpen" ref="aiChatRef"
               :doc-path="state.currentPath || ''" :session-id="state.sessionId" :chat-pinned="state.chatPinned"
               :ask-id="state.ppAskId || ''" :prefill-text="state.aiPrefillText" :prefill-seq="state.aiPrefillSeq"
               @tool-result="handleToolResult" @new-session="startNewSession"
               @switchSession="onSwitchSession" @sessionActive="onSessionActive" @runDone="onRunDone"
-              @togglePin="toggleChatPin" @ask-consumed="state.ppAskId = null" @close="toggleAI(false)" />
+              @togglePin="toggleChatPin" @ask-consumed="state.ppAskId = null" @close="requestAIClose('user')" />
           </div>
         </div>
 

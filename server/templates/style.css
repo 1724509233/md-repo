@@ -2391,25 +2391,43 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
     opacity: 0; transition: opacity .3s cubic-bezier(.32,.72,0,1), transform 0s .3s;
   }
   #ai-panel.chatwin.open { opacity: 1; transform: none; transition: opacity .3s cubic-bezier(.32,.72,0,1), transform 0s 0s; }
+  /* ── morph 面板侧瞬态规则（2026-11-26 container-transform v2）──：旗标（state.aiMorph）在场才现身，
+     清除即规则蒸发、closed/open 原规则复位——「morph 参与」与「直切」的差量只有这两条，可钉可撤。
+     ct-morph（正向 §5.1）：表面扩展到六成时内容承接——140ms 延迟起 220ms 淡入（140→360）；
+     选择器带 .open 尾巴承重：中止拆帧时 .open 先掉即整体失配，closed 规则无条件接管，
+     开路径污染面板为结构性不可能。
+     ct-out（反向 §7.2）：内容 120ms 先走、表面后缩——opacity 提速 .12s，transform 跳屏外延迟对齐
+     320（= 表面旅程终刻，届时 opacity 已 0 跳跃不可见，既有关闭陷阱机关同族）；
+     transform 藏身值不重复声明（closed 规则单一事实源） */
+  #ai-panel.chatwin.ct-morph.open { opacity: 1; transform: none; transition: opacity .16s linear .10s; }
+  #ai-panel.chatwin.ct-out { opacity: 0; transition: opacity .10s linear, transform 0s .24s; }
   /* ── chat-slot 图钉态 ──：作为 .flex-1 容器 in-flow 成员（右槽二选一，宽度复用现 50%）；
      开合是一次性宽度变化（宽度逐帧过渡 = 重排红线 → transition:none），让位由 flex 完成 */
   #ai-panel.chat-slot { position: static; right: auto; top: auto; bottom: auto; transform: none; transition: none; width: 0; flex-shrink: 0; border-left: 2px solid var(--brass); }
   #ai-panel.chat-slot.open { width: 50%; max-width: 560px; }
-  /* ── 点击飞行幽灵（2026-11-26 飞行 spec §2.1）──：body 级两层定层 span（BubblePeek JS 建层/收口，
-     不克隆 gpill——落点无对应物）。circle = 44px 钮外壳（复刻 grip 的 background/box-shadow 两声明），
-     负责位移 + 缩到 32px（scale .7273=32/44）+ 末段淡出（opacity 280ms 延迟 120ms，消解 grip 外投影
-     与 ai-brand 无投影之差）；ic = 14px 领结（ICONS.bowtie 单源）恒尺只位移——两端点尺寸本就相同，
-     恒尺才是正确插值（整体 scale 会 10.2→14px 跳变，禁用）。z 46：盖过淡入中的 chatwin(45)、
-     压在可操作层（下拉 50/confirm 90/toast 100）之下——领结必须飞在面板之上，藏进半透明面板=演出断裂 */
-  .bp-fly-circle {
-    position: fixed; left: 0; top: 0; width: 44px; height: 44px; border-radius: 50%;
-    z-index: 46; pointer-events: none;
-    background: color-mix(in srgb, var(--brass) 8%, transparent);
-    box-shadow: 0 4px 12px -4px rgba(33, 29, 24, .35), inset 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line));
-    transition: transform .42s cubic-bezier(.32,.72,0,1), opacity 120ms linear 280ms;
+  /* ── Container Transform 幽灵两层（2026-11-26 container-transform v2 §3；同日飞行 spec 的点击幽灵家族
+     本轮整体退役清零，本族为其双向全替代）──
+     body 级克隆件双向共用：建层/删层各一次/次、正反永不并存 → 合成层预算恒 2。
+     surface（z46）= 圆钮 ⇄ 面板盒形状旅程：transform（FLIP scale）+ border-radius（§4 R-A 注册例外——
+     感知圆角 = CSS 圆角 × scale，两端反算式由 JS inline；例外仅限 body 级 morph 幽灵，常驻元素永禁）。
+     全程实底 var(--surface)、无 border 无 inset 环（非均匀 scale 拉粗线宽，禁挂）；box-shadow 抄 chatwin 双值。
+     ic（z47）= 领结回巢/出巢（ICONS.bowtie 单源，22px 盒=握把领结本尺）：正向 scale(1)→.6364 落 14 感知、
+     反向 .6364 起步→identity 落 22——同一元素类，方向只是 inline 端点互换。
+     z 46/47：盖过淡出/淡入中的 chatwin(45)、压在可操作层（下拉 50/confirm 90/toast 100）之下；
+     pointer-events:none。will-change 写死幽灵 CSS：建层即加、remove 即绝迹（常驻元素永禁，§9）。
+     base transition = 正向全参数（280ms 族 + 220ms 延迟 60ms 尾淡出，v3 用户「再快一点」×0.7）；反向时长/延迟由 JS inline 覆写 */
+  .bp-morph-surface {
+    position: fixed; left: 0; top: 0; width: 44px; height: 44px; border-radius: 22px;
+    z-index: 46; pointer-events: none; will-change: transform, opacity;
+    background: var(--surface);
+    box-shadow: -18px 0 48px -22px rgba(33, 29, 24, .30), 0 16px 40px -18px rgba(33, 29, 24, .22);
+    transition: transform .28s cubic-bezier(.32,.72,0,1), border-radius .28s cubic-bezier(.32,.72,0,1), opacity 60ms linear 220ms;
   }
-  .bp-fly-ic { position: fixed; left: 0; top: 0; width: 22px; height: 22px; z-index: 46; pointer-events: none; transition: transform .42s cubic-bezier(.32,.72,0,1); }
-  .bp-fly-ic svg { width: 22px; height: 22px; fill: none; stroke: color-mix(in srgb, var(--brass) 82%, var(--ink)); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; } /* 起飞 16 与握把领结同尺，transform scale(.875) 落至 ai-brand 14——两端点仍像素级对齐 */
+  .bp-morph-ic { position: fixed; left: 0; top: 0; width: 22px; height: 22px; z-index: 47; pointer-events: none; will-change: transform, opacity; transition: transform .28s cubic-bezier(.32,.72,0,1); }
+  .bp-morph-ic svg { width: 22px; height: 22px; fill: none; stroke: color-mix(in srgb, var(--brass) 82%, var(--ink)); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+  /* 快融（§6.1 abortMorph 统一收口，双向共用）：只挂 opacity 100ms——transform 不挂 transition =
+     冻结当前插值；JS 同时 inline 重写同一声明（反向期 inline transition 在场，类规则压不过，双保险） */
+  .bp-morph-surface.bp-morph-out, .bp-morph-ic.bp-morph-out { transition: opacity 100ms linear; opacity: 0; }
   /* 旧 overlay 面板的 main.ai-open padding-right:50% 补偿对两种新形态皆作废：chatwin 悬浮不占栏、
      chat-slot in-flow 已挤压——保留即 doc 列错位（chatwin 平白左移 / chat-slot 双 squeeze 零宽） */
   main.ai-open { padding-right: 0; }

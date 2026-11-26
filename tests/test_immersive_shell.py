@@ -462,23 +462,31 @@ def test_peek_surface_pins():
     assert re.search(r"total > 9 \? '9\+'", bb), "pill ≥10 封顶 9+ 缺（角标宽守可见半区）"
 
 
-def test_grip_flight_to_brand_pins():
-    # 2026-11-26 握把飞行 spec（grip-flight-to-brand §5 落点）+ 同日振荡修复静态钉六组：
-    # ① bp-in 滑移规则只挂 .grip-face 视觉层（.bp-in .grip / .has-dock .bp-in .grip 旧规则不得再现——
-    #    命中区站桩）与两条气泡规则、位于既有 .has-dock .grip, .has-dock .bubbles 之后
-    #    （同特异度源码序决胜，承重）；② chatwin 开合淡入双规则（关闭陷阱：closed 侧
-    #    transform 0s .3s 延迟 / open 侧 0s 0s，双 transition 各含 opacity+transform）；
-    # ③ 幽灵两层 .bp-fly-circle/.bp-fly-ic 存在且 z-index:46（盖 chatwin 45、压下拉 50）；
-    # ④ RM 块既有两行保留（§4.1 直切兜底链）；⑤ BubblePeek：bp-in 绑定 + gripEl/onGripClick/
-    #    flyToBrand/centerOf/RM 旗标/520ms 兜底 + nextTick 解构，arm/disarm/buildPeek/emits 一字未动；
-    # ⑥ ≤1023 零触达红线：bp-in/bp-fly 全部落 min-width:1024 块内、max-width:1023 块零出现。
+def test_grip_container_transform_pins():
+    # 2026-11-26 container-transform（v2 终稿）§11 钉家族——旧 grip-flight-to-brand 点击链路退役后重写：
+    # ① 幸存件：bp-in hover 滑入全套（只挂 .grip-face + 源码序承重）+ chatwin closed/open 淡入双规则
+    #    一字不改（反向继续借道，§7.2 差量只有 ct-out）；
+    # ② morph 面板侧瞬态：ct-morph.open（.open 尾巴承重 + 延迟淡入 .16s linear .10s）+
+    #    ct-out（opacity .10s linear, transform 0s .24s，禁 translateX 藏身值——单一事实源）；
+    # ③ morph 幽灵家族：.bp-morph-surface（z46/radius22/--surface 实底无 inset 环/chatwin 双 box-shadow/
+    #    will-change/三挂含 border-radius .28s——R-A 例外）+ .bp-morph-ic（z47/22px）+ .bp-morph-out 快融；
+    # ④ 退役钉：.bp-fly 全仓清零（CSS+JS 全域）；flyToBrand 不再现身 BubblePeek；
+    # ⑤ RM 块既有两行保留且块内零新增选择器（§10「RM 块不动」——RM 下新过渡永不出场）；
+    # ⑥ ≤1023 零触达：bp-in/grip-face/bp-morph/ct-morph/ct-out 全部 1024 块内等式钉；
+    # ⑦ app.js：aiMorph 旗标 + requestAIClose 判据链三守卫 + 三关面点改道（旧 toggleAI(false) 直调清零）
+    #    + 模板旗标（visible 扩展 + ct-morph/ct-out 双绑定）；
+    # ⑧ BubblePeek：startContainerMorph/startReverseMorph/abortMorph/rectOfLayout + pre flush 承重注释 +
+    #    480/400/120 三兜底 + §4 两端反算式 inline；arm/disarm/buildPeek/emits 一字未动。
     css = (TPL / "style.css").read_text(encoding="utf-8")
+    bb = (TPL / "js/components/BubblePeek.js").read_text(encoding="utf-8")
+    app = (TPL / "js/app.js").read_text(encoding="utf-8")
     blocks = _media_blocks(css, "@media (min-width: 1024px)")
     bubble = [b for b in blocks if ".bp-in .grip-face" in b]
     assert bubble, "bp-in 规则缺（且必须在 @media min-width:1024 气泡面块内）"
     rules = _css_rules(bubble[0])
     sels = [s for s, _ in rules]
     vals = dict(rules)
+    # ① 幸存件：hover 滑移命中区站桩 + 源码序承重
     bp_sels = (".bp-in .grip-face", ".bp-in .bubbles", ".has-dock .bp-in .bubbles")
     for sel in bp_sels:
         assert sel in sels, sel + " 规则缺"
@@ -487,64 +495,104 @@ def test_grip_flight_to_brand_pins():
     hd_i = sels.index(".has-dock .grip, .has-dock .bubbles")
     for sel in bp_sels:
         assert hd_i < sels.index(sel), sel + " 必须写在 .has-dock 基线行之后（同特异度靠源码序决胜）"
-    assert "translateX(-22px)" in vals[".bp-in .grip-face"] and "translateY" not in vals[".bp-in .grip-face"], \
-        "face 相对命中盒滑 22px（dock 与否同一表达，face 无 Y 度量）"
-    assert "translateY(-50%) translateX(-22px)" in vals[".bp-in .bubbles"], ".bp-in .bubbles 位移值错"
+    assert "translateX(-22px)" in vals[".bp-in .grip-face"] and "translateY" not in vals[".bp-in .grip-face"]
+    assert "translateY(-50%) translateX(-22px)" in vals[".bp-in .bubbles"]
     assert "translateX(-22px)" in vals[".has-dock .bp-in .bubbles"] \
-        and "translateY" not in vals[".has-dock .bp-in .bubbles"], \
-        "has-dock hover 态气泡不得带上 translateY（dock 无 Y 居中度量）"
+        and "translateY" not in vals[".has-dock .bp-in .bubbles"]
     closed = [b for s, b in rules if s == "#ai-panel.chatwin"]
     opened = [b for s, b in rules if s == "#ai-panel.chatwin.open"]
-    assert closed and opened, "chatwin closed/open 双规则缺"
+    assert closed and opened, "chatwin closed/open 双规则缺（幸存件）"
     for b in closed:
-        assert "opacity: 0" in b and "opacity .3s" in b and "transform 0s .3s" in b, \
-            "closed 缺淡入 transition 或未带 transform 延迟（关闭陷阱：淡出走完才许跳屏外）"
+        assert "opacity: 0" in b and "opacity .3s" in b and "transform 0s .3s" in b
         assert "translateX(calc(100% + var(--dock-w) + 14px))" in b, "closed 藏身 translate 一字不改"
     for b in opened:
-        assert "opacity: 1" in b and "transform: none" in b and "opacity .3s" in b \
-            and "transform 0s 0s" in b, "open 缺淡入 transition 或未带 transform 0s 0s（先入位再淡入）"
-    fc = [b for s, b in rules if s == ".bp-fly-circle"]
-    fi = [b for s, b in rules if s == ".bp-fly-ic"]
-    assert fc and fi, "幽灵两层 .bp-fly-circle/.bp-fly-ic 缺"
-    assert "width: 22px" in fi[0], "幽灵领结 22px 起飞（与握把同尺）"
-    assert "scale(.6364)" in (TPL / "js/components/BubblePeek.js").read_text(encoding="utf-8"), \
-        "幽灵领结须 16→14 scale(.875) 落 ai-brand"
-    for b in fc + fi:
-        assert "z-index: 46" in b and "position: fixed" in b
-    assert "color-mix(in srgb, var(--brass) 8%, transparent)" in fc[0] \
-        and "inset 0 0 0 1px color-mix(in srgb, var(--brass) 40%, var(--line))" in fc[0], \
-        "幽灵圈须复刻 grip 的 background/box-shadow"
-    assert "transform .42s cubic-bezier(.32,.72,0,1)" in fc[0] \
-        and "opacity 120ms linear 280ms" in fc[0], "幽灵圈 transition 缺位移/延迟淡出双挂"
-    assert "transform .42s cubic-bezier(.32,.72,0,1)" in fi[0] and "opacity" not in fi[0], \
-        "幽灵领结恒尺只位移（不得挂 opacity/整体 scale）"
+        assert "opacity: 1" in b and "transform: none" in b and "opacity .3s" in b and "transform 0s 0s" in b
+    # ② morph 面板侧瞬态双规则
+    assert "#ai-panel.chatwin.ct-morph.open" in sels, "ct-morph 正向延迟淡入缺"
+    ct = vals["#ai-panel.chatwin.ct-morph.open"]
+    assert "opacity: 1" in ct and "transform: none" in ct and "opacity .16s linear .10s" in ct, \
+        "ct-morph 缺延迟淡入（100ms 起 160ms，v3 ×0.7——表面扩展到六成内容承接）"
+    assert "#ai-panel.chatwin.ct-out" in sels, "ct-out 反向缺"
+    co = vals["#ai-panel.chatwin.ct-out"]
+    assert "opacity: 0" in co and "opacity .10s linear" in co and "transform 0s .24s" in co, \
+        "ct-out 缺 opacity .10s linear, transform 0s .24s（v3 ×0.7；家具先走/跳位对齐表面旅程终刻）"
+    assert "translateX" not in co, "ct-out 禁声明藏身 translate 值（closed 规则单一事实源，§7.2）"
+    # ③ 幽灵两层 + 快融
+    surf = [b for s, b in rules if s == ".bp-morph-surface"]
+    icl = [b for s, b in rules if s == ".bp-morph-ic"]
+    assert surf and icl, ".bp-morph-surface/.bp-morph-ic 缺"
+    assert "position: fixed" in surf[0] and "z-index: 46" in surf[0] \
+        and "width: 44px" in surf[0] and "height: 44px" in surf[0] and "border-radius: 22px" in surf[0]
+    assert "background: var(--surface)" in surf[0] and "inset" not in surf[0], \
+        "表面层须 --surface 实底、无 inset 环（非均匀 scale 拉粗线宽，禁挂）"
+    assert "-18px 0 48px -22px rgba(33, 29, 24, .30), 0 16px 40px -18px rgba(33, 29, 24, .22)" in surf[0], \
+        "表面层 box-shadow 须抄 chatwin 双值"
+    assert "pointer-events: none" in surf[0] and "will-change: transform, opacity" in surf[0]
+    assert "transform .28s cubic-bezier(.32,.72,0,1)" in surf[0] \
+        and "border-radius .28s cubic-bezier(.32,.72,0,1)" in surf[0] \
+        and "opacity 60ms linear 220ms" in surf[0], \
+        "表面层 transition 三挂缺（R-A 例外仅幽灵层：radius 过渡随元素删除绝迹）"
+    assert "z-index: 47" in icl[0] and "width: 22px" in icl[0] and "pointer-events: none" in icl[0], \
+        "领结层 z47/22px/不接指针缺"
+    out = [b for s, b in rules if s == ".bp-morph-surface.bp-morph-out, .bp-morph-ic.bp-morph-out"]
+    assert out, ".bp-morph-out 快融规则缺（§6.1）"
+    assert "transition: opacity 100ms linear" in out[0] and "opacity: 0" in out[0] \
+        and "transform" not in out[0], "快融只挂 opacity 100ms（transform 不挂 transition=冻结插值）"
+    # ④ 退役钉：.bp-fly 全仓清零 + flyToBrand 退役
+    assert "bp-fly" not in css, ".bp-fly 须从 style.css 清零（§10.6 并存禁入）"
+    assert "bp-fly" not in bb and "flyToBrand" not in bb, "bp-fly/flyToBrand 须从 BubblePeek 清零"
+    strays = [str(p.relative_to(TPL)) for p in sorted(TPL.rglob("*.js"))
+              if "bp-fly" in p.read_text(encoding="utf-8")]
+    assert not strays, f"bp-fly 残留：{strays}"
+    # ⑤ RM 块既有两行保留且零新增（§10「RM 块不动」——RM 下 morph 与 ct 规则永不出场，既有两行覆盖双向）
     rms = _media_blocks(css, "@media (prefers-reduced-motion: reduce)")
     assert any(".grip, .grip-face, .bubbles { transition: none; }" in r for r in rms), \
-        "RM 行须追加 .grip-face 且保留既有选择器（§4.1 滑移直切兜底）"
+        "RM 块 grip 族行不许删"
     assert any("#ai-panel.chatwin, #ai-panel.chatwin.open { transition: none; }" in r for r in rms), \
-        "RM 块 chatwin 行不许删（§4.1 淡入与 transform 延迟一并归零）"
-    # ⑥ 红线：新类只活在 1024 块内（出现次数 = 块内总和；1023 块零出现）。
-    #    grip-face 允许块外引用的仅有 RM 块一行——等式钉封死其余去向
+        "RM 块 chatwin 行不许删（淡入与 transform 延迟一并归零）"
+    for r in rms:
+        assert "bp-morph" not in r and "ct-out" not in r and "ct-morph" not in r, "RM 块禁追加（§10 RM 块不动）"
+    # ⑥ 红线：新类只活在 1024 块内（次数等式；1023 块零出现）；grip-face 块外仅 RM 一行
     assert sum(b.count("bp-in") for b in blocks) == css.count("bp-in"), "bp-in 泄漏到 1024 块外"
-    assert sum(b.count("bp-fly") for b in blocks) == css.count("bp-fly"), "bp-fly 泄漏到 1024 块外"
+    assert sum(b.count("bp-morph") for b in blocks) == css.count("bp-morph"), "bp-morph 泄漏到 1024 块外"
+    assert sum(b.count("ct-morph") for b in blocks) == css.count("ct-morph"), "ct-morph 泄漏到 1024 块外"
+    assert sum(b.count("ct-out") for b in blocks) == css.count("ct-out"), "ct-out 泄漏到 1024 块外"
     assert sum(b.count("grip-face") for b in blocks) + sum(r.count("grip-face") for r in rms) \
         == css.count("grip-face"), "grip-face 出现在 1024 块与 RM 块之外"
     for m in _media_blocks(css, "@media (max-width: 1023px)"):
-        assert "bp-in" not in m and "bp-fly" not in m and "grip-face" not in m
-    # ⑤ JS 面
-    bb = (TPL / "js/components/BubblePeek.js").read_text(encoding="utf-8")
-    assert ':class="{ \'bp-in\': hover }"' in bb, "根缺 bp-in 旗标绑定（hover ref 唯一状态源）"
-    assert 'ref="gripEl"' in bb and '@click="onGripClick"' in bb
-    assert "querySelector('.grip-face')" in bb, \
-        "起飞 rect 须量视觉层圆身（命中盒比圆宽 22px，量按钮盒圆心必歪）"
-    face_seg = bb[bb.index('class="grip-face"'):bb.index("</button>")]
-    assert 'class="grip-ic"' in face_seg and 'class="gpill"' in face_seg, \
-        "grip-ic/gpill 须在 grip-face 内（徽标跟视觉走）"
-    assert "$emit('expand')" not in bb, "握把点击须经 onGripClick 编排飞行（$emit 直连退役）"
-    assert re.search(r"const \{[^}]*nextTick[^}]*\} = Vue", bb), "nextTick 须从全局 Vue 解构"
-    for sym in ("function onGripClick", "function flyToBrand", "function centerOf",
-                "prefers-reduced-motion", "setTimeout(remove, 520)"):
+        assert not any(k in m for k in ("bp-in", "bp-morph", "ct-morph", "ct-out", "grip-face"))
+    # ⑦ app.js：旗标 + 判据函数 + 三关面点改道 + 模板双绑定
+    assert "aiMorph: false" in app, "state.aiMorph 旗标缺"
+    assert "function requestAIClose(via)" in app, "关面统一出口 requestAIClose 缺（§7.1 via 只存在于调用点）"
+    rs = app[app.index("function requestAIClose"):app.index("function requestAIClose") + 900]
+    for guard in ("via === 'user'", "state.aiOpen", "isDesktop.value", "!state.chatPinned",
+                  "state.aiMorph === false", "prefers-reduced-motion", "state.aiMorph = 'reverse'"):
+        assert guard in rs, "requestAIClose 判据链缺守卫：" + guard
+    assert "@close=\"requestAIClose('user')\"" in app, "面板头 X 未经 requestAIClose('user')"
+    assert "else if (state.aiOpen) requestAIClose('user')" in app, "Esc 支未经 requestAIClose('user')"
+    assert "requestAIClose('system')" in app, "<1280 自动关未经 requestAIClose('system')"
+    assert "state.aiOpen) toggleAI(false)" not in app, "三关面点旧 toggleAI(false) 直调不得再现（§11.1）"
+    assert "@ask-consumed=\"state.ppAskId = null\" @close=\"toggleAI(false)\"" not in app, \
+        "AIChatPanel @close 旧直调残留（MobileSheet 移动系另路，不在本钉范围）"
+    assert ':visible="!state.aiOpen && !state.aiMorph"' in app, "握把让位旗标缺（§7.3 双影唯一解封条）"
+    assert "'ct-out': state.aiMorph === 'reverse'" in app, "ai-panel :class 缺 ct-out 绑定"
+    assert "'ct-morph': state.aiMorph === 'forward'" in app, "ai-panel :class 缺 ct-morph 绑定（v1 未落码本轮补，§5.1 .open 尾巴需此类现身）"
+    # ⑧ BubblePeek：双向编排体 + 快融 + 兜底 + §4 反算式 inline
+    for sym in ("function startContainerMorph", "function startReverseMorph", "function abortMorph",
+                "function rectOfLayout", "function onGripClick", "function centerOf",
+                "prefers-reduced-motion", "setTimeout(finish, 360)", "setTimeout(finish, 300)",
+                "setTimeout(remove, 120)", "bp-morph-out", "pre flush 承重"):
         assert sym in bb, sym + " 缺"
+    assert re.search(r"const \{[^}]*watch[^}]*nextTick[^}]*\} = Vue|const \{[^}]*nextTick[^}]*watch[^}]*\} = Vue", bb), \
+        "watch/nextTick 须从全局 Vue 解构"
+    assert "{ flush: 'pre' }" in bb, "aiMorph watcher 须显式 pre flush（§2 承重：量测窗口在打补丁之前）"
+    assert "14 / sx" in bb and "22 * pb.w / 44" in bb, "§4 圆角两端反算式（正向 14/sx·14/sy；反向 22·W/44）须在 inline"
+    assert "scale(.6364)" in bb, "领结 22⇄14 感知换算 .6364 缺"
+    seg = bb[bb.index("function onGripClick"):bb.index("function onGripClick") + 500]
+    assert "state.chatPinned" in seg and "startContainerMorph()" in seg, \
+        "onGripClick 须分流：chatwin=正向 morph、图钉态=直切（拍板①）"
+    assert ':class="{ \'bp-in\': hover }"' in bb, "根缺 bp-in 旗标绑定（幸存件 hover 滑入）"
+    assert "querySelector('.grip-face')" in bb, "起/落点须量视觉层圆身（命中盒比圆宽 22px）"
     for keep in ("function arm()", "function disarm()", "buildPeek(", "emits: ['expand', 'pick']"):
         assert keep in bb, keep + "（既有契约一字不动）"
 
