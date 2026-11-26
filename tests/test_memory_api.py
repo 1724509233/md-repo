@@ -26,11 +26,11 @@ from server.vault.db.changes import log_change
 # ── helpers ────────────────────────────────────────────────────────────────
 
 def _create(vault_dir, conn, type="entity_index", source_refs=None,
-            now=None, actor="consolidator", run_id="batch-test"):
+            now=None, actor="consolidator", run_id="batch-test", title=""):
     return proposals.create(
         conn, vault_dir, type, actor=actor, run_id=run_id,
         source_refs=source_refs or ["notes/test.md"],
-        justification="proposal body", payload=None, now=now,
+        justification="proposal body", payload=None, now=now, title=title,
     )
 
 
@@ -82,25 +82,58 @@ def test_list_shape_sort_age(client, vault_dir, ledger_conn):
 
 
 def test_short_title_unit_rule():
-    # display_title = relpath 去 suggestions/ 前缀与 .md 后缀；空回退 type。
+    # display_title 四级链（plan 2026-11-26-proposal-title-column）：
+    # title 列主源 → justification 首非空行截 40 加“…” → 非合成 stem → type。
+    # ① 列为主源：title 列非空即胜出，即使 justification 不同。
+    assert proposals.display_title({
+        "title": "列标题优先", "justification": "理由正文不该出镜",
+        "relpath": "suggestions/同步通道术语勘误.md", "type": "errata",
+    }) == "列标题优先"
+    # 列值 strip 后判空；空/纯空白 title 落到下一层。
+    assert proposals.display_title(
+        {"title": "  带空白  ", "justification": "正文", "relpath": "", "type": "t"}
+    ) == "带空白"
+    for blank in ("", "   ", "\t\n "):
+        assert proposals.display_title(
+            {"title": blank, "justification": "正文", "relpath": "", "type": "t"}
+        ) == "正文"
+    # ② justification 首非空行（跳过空行；行内容 strip），截 40 加“…”。
+    assert proposals.display_title({
+        "title": "", "justification": "\n\n  第一行正文  \n第二行不该出镜",
+        "relpath": "", "type": "t",
+    }) == "第一行正文"
+    a40 = "x" * 40
+    assert proposals.display_title({"justification": a40, "type": "t"}) == a40
+    a41 = "x" * 41
+    assert proposals.display_title({"justification": a41, "type": "t"}) == a41[:40] + "…"
+    c40 = "字" * 40  # 40 字边界同规则（len 按字符计）
+    assert proposals.display_title({"justification": c40, "type": "t"}) == c40
+    assert proposals.display_title(
+        {"justification": c40 + "多", "type": "t"}
+    ) == c40 + "…"
+    # ③ title + justification 均空 → 非合成 stem 仍然出镜（存量投影文件口径）。
     assert proposals.display_title(
         {"relpath": "suggestions/同步通道术语勘误.md", "type": "errata"}
     ) == "同步通道术语勘误"
+    # ④ 合成 slug relpath（^\d{4}-\d{2}-\d{2}_.+_p\d+$）不落 stem → 落 type。
     assert proposals.display_title(
         {"relpath": "suggestions/2026-01-01_summary_p14.md", "type": "summary"}
-    ) == "2026-01-01_summary_p14"
+    ) == "summary"
+    # 全空 → type 兜底。
     assert proposals.display_title({"relpath": "", "type": "errata"}) == "errata"
+    assert proposals.display_title({"relpath": "", "type": ""}) == ""
 
 
 def test_short_title_and_id_in_payloads(client, vault_dir, ledger_conn):
-    rec = _create(vault_dir, ledger_conn, type="summary")
-    stem = rec["relpath"].removeprefix("suggestions/").removesuffix(".md")
+    # 列为主源（plan 2026-11-26）：带 title 的行 list/detail 的 short_title 即列值，
+    # justification「proposal body」不再参与派生。
+    rec = _create(vault_dir, ledger_conn, type="summary", title="真实短标题")
     items = client.get("/api/memory/proposals").json()["proposals"]
     it = next(i for i in items if i["relpath"] == rec["relpath"])
-    assert it["short_title"] == stem
+    assert it["short_title"] == "真实短标题"
     assert isinstance(it["created_ts"], float)   # 卡片相对时间要时刻粒度
     d = client.get(f"/api/memory/proposals/{rec['relpath']}").json()
-    assert d["short_title"] == stem
+    assert d["short_title"] == "真实短标题"
     # Task 7（问管家投递）依赖：detail 暴露数值 id。
     assert d["id"] == rec["id"]
 

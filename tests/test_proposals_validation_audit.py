@@ -22,7 +22,7 @@ Coverage map (audit objects 1-5 of the plan):
    covers: entity empty-attrs, relatedness empty-refs, summary no-form,
    summary assertion-refs, unknown type, privilege, retired redirect,
    v1 prose shape, MCP-surface errata-missing-candidate).
-2. trusted stamps: ProposeArgs exposes exactly the four LLM-supplied
+2. trusted stamps: ProposeArgs exposes exactly the five LLM-supplied
    fields — actor/run_id are NOT model inputs (runner-injected via
    ToolContext; stamp behavior pinned in
    test_proposals.py::test_propose_success_auto_and_review and
@@ -71,7 +71,7 @@ def _zero_disk(vault_dir: Path, ledger_conn, before_files: int, before_rows: int
 
 def _call(tool, vault_dir: Path, type_: str, payload, source_refs=None, verbs=None):
     out = tool.call(
-        {"type": type_, "payload": payload,
+        {"type": type_, "title": "audit", "payload": payload,
          "source_refs": source_refs if source_refs is not None else ["notes/test.md"],
          "justification": "audit"},
         _ctx(vault_dir, verbs=verbs))
@@ -264,12 +264,13 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
 
 def test_envelope_args_surface_has_no_actor_or_run_id():
     """Actor and run_id cannot be forged by the model: the propose
-    tool's argument schema exposes exactly the four content fields.
+    tool's argument schema exposes exactly the five content fields
+    (title required at the pydantic layer; plan 2026-11-26).
     (The stamping half — ctx values winning on the landed record — is
     pinned in test_proposals.py::test_propose_success_auto_and_review
     and test_mcp_gate.py::test_mcp_propose_creates_stamped_record.)"""
     assert set(ProposeArgs.model_fields) == {
-        "type", "payload", "source_refs", "justification"}
+        "type", "payload", "source_refs", "title", "justification"}
 
 
 # ── audit object 4: channel surface (composite check) ────────────────────

@@ -45,24 +45,27 @@ def create(
     source_refs_json: str,
     justification: str,
     now: float,
+    title: str = "",
 ) -> int:
     """Insert a new proposal record with ``status='pending'``; returns the id.
 
     Compound in ONE lock: INSERT → lastrowid → relpath UPDATE (the card
     relpath derives from the PK: deterministic, collision-free) → the
     creation ``proposal_transitions`` row. The caller validates the type /
-    source_refs and shapes the JSON before calling.
+    source_refs and shapes the JSON before calling. ``title`` is the card's
+    short display title (plan 2026-11-26-proposal-title-column); ``""`` =
+    absent/legacy, stored verbatim (normalization lives in the tool layer).
     """
     with _ledger_lock:
         cur = conn.execute(
             """
             INSERT INTO proposals
                 (type, actor, run_id, status, payload, source_refs, justification,
-                 reject_reason, created_at, updated_at, merged_at, relpath)
-            VALUES (?, ?, ?, 'pending', ?, ?, ?, '', ?, ?, '', '')
+                 reject_reason, created_at, updated_at, merged_at, relpath, title)
+            VALUES (?, ?, ?, 'pending', ?, ?, ?, '', ?, ?, '', '', ?)
             """,
             (type, actor, run_id, payload_json, source_refs_json,
-             justification, now, now),
+             justification, now, now, title),
         )
         record_id = cur.lastrowid
         date = datetime.fromtimestamp(now).strftime("%Y-%m-%d")

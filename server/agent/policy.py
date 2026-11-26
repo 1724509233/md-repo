@@ -122,7 +122,7 @@ class SuggestionsGate(WriteGate):
     _TERRITORY_ERROR = (
         "Error: suggestions/ is the proposal channel — proposals cannot be "
         "written/moved/deleted by direct tool writes. Create proposals with "
-        "the propose tool: propose(type, payload, source_refs, justification). "
+        "the propose tool: propose(type, payload, source_refs, title, justification). "
         "State transitions belong to the proposal state machine; human "
         "adopt/reject actions go through the memory console."
     )

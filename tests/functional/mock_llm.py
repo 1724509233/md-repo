@@ -81,6 +81,7 @@ def consolidator_propose_args() -> dict:
     stem = CONSOL_SOURCE.removeprefix("notes/").removesuffix(".md")
     return {
         "type": "summary",
+        "title": "cold-doc 部署结论蒸馏",
         "payload": {
             "form": "cache",
             "body": (

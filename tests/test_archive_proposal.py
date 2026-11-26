@@ -97,7 +97,7 @@ def test_propose_archive_redirect_read_only(vault_dir, ledger_conn):
     read-only sentinel report, not a bare ban. Zero disk writes."""
     tool = ProposeTool()
     out = tool.call(
-        {"type": "archive", "payload": {"path": "notes/test.md"},
+        {"type": "archive", "title": "t", "payload": {"path": "notes/test.md"},
          "source_refs": ["notes/test.md"], "justification": "dormant"},
         _ctx(vault_dir))
     assert out.startswith("Error:")

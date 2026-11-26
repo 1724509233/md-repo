@@ -233,3 +233,96 @@ def test_dual_process_concurrent_first_boot_not_corrupted(vault_dir, tmp_path):
     # exactly one writer dropped the source tables; the final state is
     # consistent either way (all four gone — the loser's no-op confirms it)
     assert not ({t for t in TABLES} & _index_tables(index_path))
+
+
+# ── anchor 5: legacy 13-column proposals (pre-title) migrates ──────────────
+# Plan 2026-11-26-proposal-title-column: the ledger target gained the
+# ``title`` column; a real-world pre-split index.db still carries the OLD
+# 13-column shape, so the copy must name columns explicitly (the
+# _SESSION_COLS idiom) — the positional ``SELECT *`` copy raised
+# OperationalError (table ledger.proposals has 14 columns but the SELECT
+# expression provides 13 values). title migrates as '' (no backfill).
+
+_LEGACY_PROPOSALS_DDL = """
+    CREATE TABLE proposals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        run_id TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        payload TEXT DEFAULT '',
+        source_refs TEXT DEFAULT '[]',
+        justification TEXT NOT NULL DEFAULT '',
+        reject_reason TEXT NOT NULL DEFAULT '',
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        merged_at TEXT NOT NULL DEFAULT '',
+        relpath TEXT NOT NULL
+    )
+"""
+
+
+def _build_legacy_proposals_db(index_path: Path) -> float:
+    """Pre-split index.db whose proposals table is the OLD 13-column shape
+    (the DDL of HEAD before the title column landed, verbatim). The other
+    three ledger tables are simply absent — the migration reports them
+    "skipped". Returns the seeded row's timestamps."""
+    conn = init_db(index_path)
+    conn.execute(_LEGACY_PROPOSALS_DDL)
+    now = time.time()
+    conn.execute(
+        "INSERT INTO proposals (id, type, actor, run_id, status, payload, "
+        "source_refs, justification, reject_reason, created_at, updated_at, "
+        "merged_at, relpath) VALUES (7, 'summary', 't', 'r', "
+        "'awaiting_review', 'body', '[\"notes/a.md\"]', 'j', '', ?, ?, "
+        "'', 'suggestions/legacy.md')",
+        (now, now),
+    )
+    conn.commit()
+    conn.close()
+    return now
+
+
+def test_legacy_proposals_without_title_migrates(vault_dir):
+    index_path = vault_dir / ".sync" / "index.db"
+    now = _build_legacy_proposals_db(index_path)
+    ledger_path = vault_dir / ".sync" / "ledger.db"
+
+    index_conn = init_db(index_path)
+    report = migrate_ledger(index_conn, ledger_path)
+    assert report == {
+        "proposals": "migrated",
+        "proposal_transitions": "skipped",
+        "snapshots": "skipped",
+        "relatedness": "skipped",
+    }
+
+    # the row survived with its values; title defaults to '' (no backfill)
+    lconn = _ledger_conn(ledger_path)
+    row = lconn.execute("SELECT * FROM proposals").fetchone()
+    assert row is not None
+    d = dict(row)
+    assert d["id"] == 7
+    assert d["type"] == "summary"
+    assert d["actor"] == "t"
+    assert d["run_id"] == "r"
+    assert d["status"] == "awaiting_review"
+    assert d["payload"] == "body"
+    assert d["source_refs"] == '["notes/a.md"]'
+    assert d["justification"] == "j"
+    assert d["reject_reason"] == ""
+    assert d["created_at"] == now
+    assert d["updated_at"] == now
+    assert d["merged_at"] == ""
+    assert d["relpath"] == "suggestions/legacy.md"
+    assert d["title"] == ""
+    # source table dropped from index.db
+    assert "proposals" not in _index_tables(index_path)
+
+    # idempotent: the second run is a no-op (anchor 2's pattern)
+    before = _all_rows(lconn, "proposals")
+    assert len(before) == 1
+    assert migrate_ledger(index_conn, ledger_path) == {t: "skipped" for t in TABLES}
+    assert _all_rows(lconn, "proposals") == before
+    lconn.close()
+    index_conn.close()

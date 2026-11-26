@@ -1,9 +1,9 @@
 """propose tool: the agent's only write path into the proposal channel (v2a).
 
-The LLM supplies exactly four parameters (type, payload, source_refs,
-justification). ``actor`` and ``run_id`` are *trusted stamps* injected via
-ToolContext by the runner (spec §三.3.1): the model can neither claim an
-identity nor forge a batch id.
+The LLM supplies exactly five parameters (type, payload, source_refs,
+title, justification). ``actor`` and ``run_id`` are *trusted stamps*
+injected via ToolContext by the runner (spec §三.3.1): the model can neither
+claim an identity nor forge a batch id.
 
 Validation (every failure returns an error to the agent — ZERO disk writes):
 
@@ -35,6 +35,14 @@ class ProposeArgs(BaseModel):
     type: str = Field(
         description="Proposal type: entity_index | relatedness | summary | errata | reminder"
     )
+    title: str = Field(
+        description=(
+            "Short human-readable title for the proposal card: one line, "
+            "≤80 chars (extra is silently truncated); blank/multi-line input "
+            "is soft-normalized (first non-empty line, stripped) — never "
+            "rejected"
+        ),
+    )
     payload: dict | None = Field(
         default=None,
         description=(
@@ -51,6 +59,27 @@ class ProposeArgs(BaseModel):
     justification: str = Field(
         default="", description="Why this proposal is warranted (card body; human-readable)"
     )
+
+
+_TITLE_MAX = 80
+
+
+def _normalize_title(raw: str) -> str:
+    """Tool-layer soft title normalization (plan 2026-11-26): services.
+    create() only ever receives the finished product.
+
+    ``\\r\\n``/``\\r`` → ``\\n``, then the first line whose ``strip()`` is
+    non-empty (else ``""``), stripped, hard-truncated to 80 chars — no
+    ellipsis. Never raises, never rejects: a blank title lands as ``""``
+    and the read-side display_title fallback chain covers it. The 80-char
+    truncation is silent to the model (the Field description states it).
+    """
+    text = raw.replace("\r\n", "\n").replace("\r", "\n")
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped[:_TITLE_MAX]
+    return ""
 
 
 # Operational redirects for the three retired verbs (D5, spec §四). Checked
@@ -237,6 +266,7 @@ class ProposeTool(Tool):
             rec = create(
                 conn, ctx.vault_dir, args.type, actor, ctx.run_id,
                 list(args.source_refs), args.justification, args.payload,
+                title=_normalize_title(args.title),
             )
             final = process_proposal(conn, ctx.vault_dir, rec["id"], actor=actor)
         except ValueError as e:

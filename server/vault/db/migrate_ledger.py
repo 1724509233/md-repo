@@ -51,6 +51,17 @@ logger = logging.getLogger("md-vault.migrate")
 
 TABLES = ("proposals", "proposal_transitions", "snapshots", "relatedness")
 
+# Explicit column list (plan 2026-11-26-proposal-title-column; the
+# _SESSION_COLS idiom): the ledger target gained the ``title`` column, but
+# a pre-split index.db's proposals table is still the OLD 13-column shape —
+# a positional ``SELECT *`` copy mismatches the 14-column target
+# (OperationalError). ``title`` migrates as '' (no backfill, same rule as
+# the read-side fallback chain). The other three tables gained no column,
+# so the generic positional copy stays correct for them.
+_PROPOSAL_COLS = ("id", "type", "actor", "run_id", "status", "payload",
+                  "source_refs", "justification", "reject_reason",
+                  "created_at", "updated_at", "merged_at", "relpath")
+
 
 def _table_exists(conn: sqlite3.Connection, schema: str, name: str) -> bool:
     row = conn.execute(
@@ -111,9 +122,17 @@ def migrate_ledger(index_conn: sqlite3.Connection, ledger_path: Path) -> dict[st
                     "migration", table, n,
                 )
                 continue
-            index_conn.execute(
-                "INSERT INTO ledger.%s SELECT * FROM main.%s" % (table, table)
-            )
+            if table == "proposals":
+                # explicit columns on BOTH sides — see _PROPOSAL_COLS
+                cols = ", ".join(_PROPOSAL_COLS)
+                index_conn.execute(
+                    f"INSERT INTO ledger.proposals ({cols}) "
+                    f"SELECT {cols} FROM main.proposals"
+                )
+            else:
+                index_conn.execute(
+                    "INSERT INTO ledger.%s SELECT * FROM main.%s" % (table, table)
+                )
             index_conn.execute("DROP TABLE main.%s" % table)
             report[table] = "migrated"
             # Per-machine audit trail (spec §2.4-1): every boot that still

@@ -13,12 +13,14 @@ rejected by the vault gate).
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import time
 from pathlib import Path
 
 import pytest
 
 from server.services import proposals
+from server.vault.db.schema import ensure_ledger_tables
 from server.agent.policy import ChannelPolicy, validate_tool_call
 from server.agent.tools.propose import ProposeTool
 from server.agent.tools.tool import ToolContext
@@ -76,6 +78,143 @@ def test_create_unknown_type_rejected_zero_writes(vault_dir, ledger_conn):
         _create(vault_dir, ledger_conn, type="bogus")
     assert ledger_conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
     assert not (vault_dir / "suggestions").is_dir()
+
+
+# ── title column (2026-11-26: persistent column + idempotent migration) ────
+#
+# The pre-title ``proposals`` shape (the _LEDGER_DDL CREATE minus the title
+# column — same 13-column table shipped since the 2026-10-31 ledger split).
+# Migration idiom: schema._ensure_proposal_cols (PRAGMA table_info → ALTER
+# only when missing), run from ensure_ledger_tables.
+
+_OLD_PROPOSALS_DDL = """
+CREATE TABLE proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    run_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    payload TEXT DEFAULT '',
+    source_refs TEXT DEFAULT '[]',
+    justification TEXT NOT NULL DEFAULT '',
+    reject_reason TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    merged_at TEXT NOT NULL DEFAULT '',
+    relpath TEXT NOT NULL
+)
+"""
+
+
+def test_proposals_title_column_migration_idempotent(tmp_path):
+    """Old ledger DB (proposals without the title column + one existing row)
+    → ensure_ledger_tables adds the column idempotently; the existing row
+    gets title == '' (no backfill); a second run is a no-op. Same idiom as
+    the _ensure_notification_cols / _ensure_session_cols test family."""
+    db = tmp_path / "ledger-legacy.db"
+    conn = sqlite3.connect(db)
+    conn.execute(_OLD_PROPOSALS_DDL)
+    conn.execute(
+        "INSERT INTO proposals (type, actor, run_id, status, payload, "
+        "source_refs, justification, reject_reason, created_at, updated_at, "
+        "merged_at, relpath) VALUES "
+        "('summary', 't', 'r', 'awaiting_review', '', '[]', 'j', '', ?, ?, '', "
+        "'suggestions/2026-10-31_summary_p1.md')",
+        (100.0, 100.0),
+    )
+    conn.commit()
+
+    ensure_ledger_tables(conn)
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(proposals)")]
+    assert "title" in cols
+    row = conn.execute("SELECT title FROM proposals WHERE id = 1").fetchone()
+    assert row[0] == ""  # existing row keeps the default ('' — no backfill)
+
+    ensure_ledger_tables(conn)  # idempotent: column present, no re-ALTER
+    cols2 = [r[1] for r in conn.execute("PRAGMA table_info(proposals)")]
+    assert cols2 == cols
+    conn.close()
+
+
+def test_create_record_with_title(vault_dir, ledger_conn):
+    """services.create(title=...) lands the column and the record dict."""
+    rec = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="consolidator", run_id="r",
+        source_refs=["notes/test.md"], justification="body text",
+        title="短标题",
+    )
+    assert rec["title"] == "短标题"
+    assert proposals.record(ledger_conn, rec["id"])["title"] == "短标题"
+
+
+def test_create_record_title_defaults_empty(vault_dir, ledger_conn):
+    """No title (direct callers / fixtures): the default keeps them working
+    and the record carries title == '' (the read-side fallback chain's job)."""
+    rec = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="consolidator", run_id="r",
+        source_refs=["notes/test.md"], justification="body text",
+    )
+    assert rec["title"] == ""
+    assert proposals.record(ledger_conn, rec["id"])["title"] == ""
+
+
+# ── propose tool: title 必填 + 工具层软归一（Task 2, plan 2026-11-26）─────
+#
+# 必填 = pydantic（缺失即 Error 自纠，零落库）；软归一 = 工具层
+# （ProposeTool._execute → _normalize_title）：\r\n/\r → \n，取首非空行
+# （strip），硬截 80 不加省略号，归一后全空落 ''——永不因标题拒绝提案，
+# 读时四级链兜底（Task 3）。services.create() 只收成品。
+
+def _propose_stored_title(vault_dir, ledger_conn, title):
+    """Propose through the tool; assert success; return the stored title."""
+    out = ProposeTool().call(
+        {"type": "reminder", "payload": {"body": "b"}, "title": title,
+         "source_refs": [], "justification": "j"},
+        _ctx(vault_dir, ledger_conn=ledger_conn))
+    assert out.startswith("proposal #"), out
+    rec = proposals.scan(ledger_conn)[-1]
+    return proposals.record(ledger_conn, rec["id"])["title"]
+
+
+def test_propose_missing_title_rejected(vault_dir, ledger_conn):
+    """title 必填（pydantic required）：缺失 → Error 串点名 title，零落库。"""
+    tool = ProposeTool()
+    out = tool.call({"type": "reminder", "payload": {"body": "b"},
+                     "source_refs": [], "justification": "j"},
+                    _ctx(vault_dir, ledger_conn=ledger_conn))
+    assert out.startswith("Error:")
+    assert "title" in out
+    assert ledger_conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
+
+
+def test_propose_title_multiline_first_nonempty_line_wins(vault_dir, ledger_conn):
+    """多行 title → 落库只含首个 strip 后非空行（\r\n 与 \r 先行归一为 \n）。"""
+    assert _propose_stored_title(vault_dir, ledger_conn, "  \n第一行\r\n第二行  ") == "第一行"
+
+
+def test_propose_title_whitespace_stripped(vault_dir, ledger_conn):
+    """前后空白（含制表/换行）strip 后进列。"""
+    assert _propose_stored_title(vault_dir, ledger_conn, "  \t 短标题 \t ") == "短标题"
+
+
+def test_propose_title_hard_truncated_to_80_no_ellipsis(vault_dir, ledger_conn):
+    """100 字符 → 恰 80，硬截不加省略号（存储侧纯净；截断对模型静默，
+    Field 描述言明）。"""
+    out = _propose_stored_title(vault_dir, ledger_conn, "x" * 100)
+    assert out == "x" * 80
+    assert len(out) == 80
+    assert not out.endswith("…")
+
+
+def test_propose_title_blank_soft_normalized_to_empty(vault_dir, ledger_conn):
+    """软归一永不拒绝：全空白/纯换行 title → 提案照常创建，落库 ''
+    （读时链兜底）。"""
+    assert _propose_stored_title(vault_dir, ledger_conn, "\n   \t  \n") == ""
+
+
+def test_propose_title_roundtrip(vault_dir, ledger_conn):
+    """正常单行 title → record['title'] 即成品。"""
+    assert _propose_stored_title(vault_dir, ledger_conn, "部署结论待归档") == "部署结论待归档"
 
 
 # ── state machine ───────────────────────────────────────────────────────
@@ -365,17 +504,18 @@ def test_propose_malformed_payload_zero_disk(vault_dir, ledger_conn):
 
     tool = ProposeTool()
     # entity_index with an empty 'attrs' dict
-    out = tool.call({"type": "entity_index",
+    out = tool.call({"type": "entity_index", "title": "t",
                      "payload": {"entity": "e", "attrs": {}},
                      "source_refs": ["notes/test.md"],
                      "justification": "j"}, _ctx(vault_dir, ledger_conn=ledger_conn))
     assert out.startswith("Error:")
     # relatedness without source_refs
-    out = tool.call({"type": "relatedness", "payload": {"target": "notes/x.md"},
+    out = tool.call({"type": "relatedness", "title": "t",
+                     "payload": {"target": "notes/x.md"},
                      "source_refs": [], "justification": "j"}, _ctx(vault_dir, ledger_conn=ledger_conn))
     assert out.startswith("Error:")
     # summary without a form
-    out = tool.call({"type": "summary", "payload": {},
+    out = tool.call({"type": "summary", "title": "t", "payload": {},
                      "source_refs": ["notes/test.md"], "justification": "j"},
                     _ctx(vault_dir, ledger_conn=ledger_conn))
     assert out.startswith("Error:")
@@ -386,7 +526,7 @@ def test_propose_malformed_payload_zero_disk(vault_dir, ledger_conn):
 
 def test_propose_unknown_type_rejected(vault_dir, ledger_conn):
     tool = ProposeTool()
-    out = tool.call({"type": "bogus", "payload": None,
+    out = tool.call({"type": "bogus", "title": "t", "payload": None,
                      "source_refs": [], "justification": "j"}, _ctx(vault_dir, ledger_conn=ledger_conn))
     assert out.startswith("Error:")
     assert "unknown proposal type" in out
@@ -396,7 +536,7 @@ def test_propose_unknown_type_rejected(vault_dir, ledger_conn):
 def test_propose_privileged_verb_rejected(vault_dir, ledger_conn):
     """type ∉ the role's verbs (config) → actionable error, zero writes."""
     tool = ProposeTool()
-    out = tool.call({"type": "reminder", "payload": {"body": "at 07:00"},
+    out = tool.call({"type": "reminder", "title": "t", "payload": {"body": "at 07:00"},
                      "source_refs": ["notes/test.md"], "justification": "j"},
                     _ctx(vault_dir, verbs=("entity_index", "relatedness", "summary"), ledger_conn=ledger_conn))
     assert out.startswith("Error:")
@@ -408,7 +548,8 @@ def test_propose_privileged_verb_rejected(vault_dir, ledger_conn):
 def test_propose_success_auto_and_review(vault_dir, ledger_conn):
     tool = ProposeTool()
     out = tool.call(
-        {"type": "entity_index", "payload": {"entity": "e", "attrs": {"f": "v"}},
+        {"type": "entity_index", "title": "mirror-x 版本字段",
+         "payload": {"entity": "e", "attrs": {"f": "v"}},
          "source_refs": ["notes/test.md"], "justification": "why"},
         _ctx(vault_dir, verbs=("entity_index",), ledger_conn=ledger_conn))
     assert out.startswith("proposal #")
@@ -416,16 +557,19 @@ def test_propose_success_auto_and_review(vault_dir, ledger_conn):
     assert rec["status"] == "adopted"  # auto channel
     assert rec["actor"] == "consolidator"  # stamped from ctx.write_source
     assert rec["run_id"] == "consolidator-20261026T000000"
+    assert rec["title"] == "mirror-x 版本字段"  # title 进列（成品，Task 2）
     # v2a (D25): the propose channel lands no projection file.
     assert not (vault_dir / rec["relpath"]).is_file()
 
     out2 = tool.call(
-        {"type": "summary", "payload": {"form": "cache", "body": "decision draft"},
+        {"type": "summary", "title": "决策草稿",
+         "payload": {"form": "cache", "body": "decision draft"},
          "source_refs": ["notes/test.md"], "justification": "why"},
         _ctx(vault_dir, verbs=("summary",), ledger_conn=ledger_conn))
     assert out2.startswith("proposal #")
     rec2 = proposals.scan(ledger_conn, status="awaiting_review")[0]
     assert rec2["status"] == "awaiting_review"  # review channel
+    assert rec2["title"] == "决策草稿"
 
 
 def test_propose_retired_types_redirect_operational(vault_dir, ledger_conn):
@@ -438,7 +582,7 @@ def test_propose_retired_types_redirect_operational(vault_dir, ledger_conn):
     for t, needle in (("link", "relatedness"),
                       ("correction", "errata"),
                       ("archive", "read-only")):
-        out = tool.call({"type": t, "payload": None, "source_refs": [],
+        out = tool.call({"type": t, "title": "t", "payload": None, "source_refs": [],
                          "justification": "j"}, _ctx(vault_dir, ledger_conn=ledger_conn))
         assert out.startswith("Error:")
         assert "retired" in out, f"{t} must be named retired"
@@ -451,7 +595,7 @@ def test_propose_entity_v1_prose_shape_rejected(vault_dir, ledger_conn):
     """D7: the v1 prose shape {entity, value} is rejected structurally at
     the propose entry — attrs are fields, not narrative."""
     tool = ProposeTool()
-    out = tool.call({"type": "entity_index",
+    out = tool.call({"type": "entity_index", "title": "t",
                      "payload": {"entity": "e", "value": "some prose"},
                      "source_refs": ["notes/test.md"], "justification": "j"},
                     _ctx(vault_dir, ledger_conn=ledger_conn))
@@ -466,7 +610,7 @@ def test_propose_summary_report_refs_rejected(vault_dir, ledger_conn):
     supporting paths is not landable."""
     tool = ProposeTool()
     # Empty refs on the assertion.
-    out = tool.call({"type": "summary",
+    out = tool.call({"type": "summary", "title": "t",
                      "payload": {"form": "report", "body": "b",
                                  "assertions": [{"text": "t", "refs": []}]},
                      "source_refs": ["notes/test.md"], "justification": "j"},
@@ -474,7 +618,7 @@ def test_propose_summary_report_refs_rejected(vault_dir, ledger_conn):
     assert out.startswith("Error:")
     assert "refs" in out
     # assertions missing entirely.
-    out = tool.call({"type": "summary",
+    out = tool.call({"type": "summary", "title": "t",
                      "payload": {"form": "report", "body": "b"},
                      "source_refs": ["notes/test.md"], "justification": "j"},
                     _ctx(vault_dir, ledger_conn=ledger_conn))

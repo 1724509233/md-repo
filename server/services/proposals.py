@@ -47,6 +47,7 @@ validator touches ``row["type"]`` on reads; only ``create`` and the
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 
@@ -124,6 +125,10 @@ def _row_to_record(row) -> dict:
         "updated_at": row["updated_at"],
         "merged_at": row["merged_at"],
         "relpath": row["relpath"],
+        # Display title (plan 2026-11-26-proposal-title-column): the column
+        # is the primary source; '' = legacy/absent → display_title's
+        # fallback chain. ``or ""`` guards NULL on externally-shaped rows.
+        "title": row["title"] or "",
     }
 
 
@@ -187,13 +192,17 @@ def create(
     justification: str,
     payload: dict | None = None,
     now: float | None = None,
+    title: str = "",
 ) -> dict:
     """Insert a new proposal record with ``status: pending``.
 
     Returns the created record dict. v2a (D25): no file is written — the
     channel books no change_log row; the record + the creation transition
     row are the whole state. ``now`` is injectable (tests) and fixes both
-    created_at and the card relpath's date.
+    created_at and the card relpath's date. ``title`` is the card's short
+    display title — stored verbatim (the tool layer owns normalization);
+    the default keeps direct callers/tests working, '' marks a
+    legacy/absent title for the read-side fallback chain.
     """
     if type not in VALID_TYPES:
         raise ValueError(f"unknown proposal type: {type!r}")
@@ -208,7 +217,7 @@ def create(
         conn, type, actor, str(run_id or ""),
         json.dumps(payload) if payload is not None else "",
         json.dumps([str(r) for r in source_refs], ensure_ascii=False),
-        justification, now)
+        justification, now, title=title)
     rec = record(conn, record_id)
     return rec
 
@@ -377,17 +386,33 @@ def title(record: dict) -> str:
     return refs[0] if refs else (record.get("type") or "")
 
 
+# Synthetic card-slug stem (v2a: ``suggestions/YYYY-MM-DD_<type>_p<id>.md``)
+# — never a meaningful heading, so the stem fallback layer skips it.
+_SYN_STEM = re.compile(r"^\d{4}-\d{2}-\d{2}_.+_p\d+$")
+
+
 def display_title(record: dict) -> str:
     """Human-facing short title for queue cards and the co-review reminder:
-    the card relpath's stem (``suggestions/<stem>.md`` → ``<stem>``), falling
-    back to the type when the relpath is empty. Distinct from ``title()``
-    (the source-ref pointer) — the proposals page never shows a bare ref
-    path as a heading. True stored titles remain open (todo: title column).
+    the four-level chain (plan 2026-11-26-proposal-title-column) — the
+    persisted ``title`` column is the primary source (propose 必填保证新行
+    恒命中此层), and the three fallback layers only serve legacy/abnormal
+    rows: justification's first non-empty stripped line (truncated to 40
+    chars + ``…``), the card relpath's stem unless it is a synthetic slug,
+    and the type. Distinct from ``title()`` (the source-ref pointer) — the
+    proposals page never shows a bare ref path as a heading. Pure; tolerant
+    of partial record dicts.
     """
-    stem = (record.get("relpath") or "").split("/")[-1]
-    if stem.endswith(".md"):
-        stem = stem[:-3]
-    return stem or (record.get("type") or "")
+    t = (record.get("title") or "").strip()
+    if t:
+        return t
+    for line in (record.get("justification") or "").splitlines():
+        line = line.strip()
+        if line:
+            return line if len(line) <= 40 else line[:40] + "…"
+    stem = (record.get("relpath") or "").split("/")[-1].removesuffix(".md")
+    if stem and not _SYN_STEM.match(stem):
+        return stem
+    return record.get("type") or ""
 
 
 def list_trails(ledger_conn, index_conn, items: list[dict]) -> list[list[dict]]:

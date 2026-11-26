@@ -182,7 +182,7 @@ def _mcp_edit(vault_dir: Path, db_conn, path: str, old_string: str, new_string: 
 
 
 def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[str],
-                 justification: str, privacy=None,
+                 title: str, justification: str = "", privacy=None,
                  db_conn=None, ledger_conn=None) -> str:
     """The MCP channel's propose entry (oracle gate P0-Q6a).
 
@@ -197,13 +197,17 @@ def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[st
     ``db_conn``/``ledger_conn`` (card 11, 案 β): the stdio process's own
     registered pair, passed in from the tool wrapper (channel-entry
     injection; the tool never fetches the registry itself).
+
+    ``title`` (plan 2026-11-26): required on both write channels; the soft
+    normalization (first non-empty line, stripped, hard-truncated to 80)
+    lives in the tool layer, not here — the channel entry passes it through.
     """
     from server.agent.tools.propose import ProposeTool
     from server.agent.tools.tool import ToolContext
 
     return ProposeTool().call(
         {"type": type, "payload": payload, "source_refs": source_refs,
-         "justification": justification},
+         "title": title, "justification": justification},
         ToolContext(vault_dir=vault_dir, write_source="mcp", privacy=privacy,
                     db_conn=db_conn, ledger_conn=ledger_conn))
 
@@ -446,9 +450,10 @@ def main():
     
     @mcp.tool()
     async def propose(type: str, payload: dict, source_refs: list[str],
-                      justification: str = "") -> str:
-        """Create a proposal record — the only write path into the proposal channel (direct writes into suggestions/ are rejected). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
-        return _mcp_propose(vault_dir, type, payload, source_refs, justification,
+                      title: str, justification: str = "") -> str:
+        """Create a proposal record — the only write path into the proposal channel (direct writes into suggestions/ are rejected). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
+        return _mcp_propose(vault_dir, type, payload, source_refs, title,
+                            justification,
                             privacy=privacy, db_conn=db_conn, ledger_conn=ledger_conn)
     
     mcp.run(transport="stdio")

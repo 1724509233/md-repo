@@ -164,6 +164,30 @@ def _ensure_recall_session_cols(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN session_id TEXT")
 
 
+def _ensure_proposal_cols(conn: sqlite3.Connection, schema: str = "") -> None:
+    """Idempotent migration: add the title column to the proposals table.
+
+    The display title (plan 2026-11-26-proposal-title-column): propose
+    carries a short human-readable title per record; old rows keep the
+    default '' (NO backfill — truncated prose must never be frozen into the
+    authoritative column) and the read-side fallback chain serves them.
+    Same PRAGMA idiom as :func:`_ensure_notification_cols` (table_info
+    check, ALTER only when the column is missing, safe to call on every
+    startup), same schema slot as :func:`_ensure_session_cols`: "" for the
+    connection's main database (``init_ledger_db``), "ledger." for the
+    ATTACHed ledger database (``migrate_ledger``). The slot is load-bearing:
+    an unqualified name resolves to MAIN, so inside the migration
+    transaction the bare form would ALTER index.db's legacy copy instead
+    (appending the column in the wrong position — the ``SELECT *`` row copy
+    maps positionally).
+    """
+    cols = {r[1] for r in conn.execute(f"PRAGMA {schema}table_info(proposals)")}
+    if "title" not in cols:
+        conn.execute(
+            f"ALTER TABLE {schema}proposals ADD COLUMN title TEXT NOT NULL DEFAULT ''"
+        )
+
+
 def _ensure_change_log_batch_id(conn: sqlite3.Connection) -> None:
     """Idempotent migration: add the batch_id column to change_log.
 
@@ -510,6 +534,9 @@ _LEDGER_DDL: tuple[str, ...] = (
     # (D25: v2a is zero file-landing; the suggestions/ projection file is
     # gone, existing files are inert, the channel books no file row).
     # relpath is the synthetic card addressing key (no file behind it).
+    # title is the card's short human-readable display title (plan
+    # 2026-11-26-proposal-title-column): '' = legacy/absent, the read-side
+    # fallback chain (display_title) serves those rows.
     # State transitions update the row and append a proposal_transitions
     # row — the sole ledger of the proposal channel.
     """
@@ -526,6 +553,7 @@ _LEDGER_DDL: tuple[str, ...] = (
         created_at REAL NOT NULL,
         updated_at REAL NOT NULL,
         merged_at TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
         relpath TEXT NOT NULL
     )
     """,
@@ -684,6 +712,7 @@ def ensure_ledger_tables(conn: sqlite3.Connection, prefix: str = "") -> None:
         # the _LEDGER_DDL header for why the index table and REFERENCES
         # stay unqualified
         conn.execute(stmt % prefix)
+    _ensure_proposal_cols(conn, prefix)
     # sessions auto_approve backfill (spec 2026-11-20 §2.1-1): runs on the
     # ledger table, both schema faces ("" / "ledger.") — old ledger files
     # predate the entry and the promoted zombie can carry the pre-ALTER

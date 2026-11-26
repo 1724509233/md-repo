@@ -1071,18 +1071,18 @@ def test_abort_analyzer_verb_gate(vault_dir, ledger_conn):
                       ledger_conn=ledger_conn)
     tool = ProposeTool()
 
-    out = tool.call({"type": "entity_index",
+    out = tool.call({"type": "entity_index", "title": "偏好X 口径",
                      "payload": {"entity": "偏好X", "attrs": {"口径": "乙"}},
                      "source_refs": ["notes/a.md", "abort_log:1"],
                      "justification": "改=全量重发 attrs"}, ctx)
     assert out.startswith("proposal #"), out
-    out = tool.call({"type": "summary",
+    out = tool.call({"type": "summary", "title": "提示词改进草稿",
                      "payload": {"form": "cache", "body": "b"},
                      "source_refs": ["notes/a.md", "abort_log:1"],
                      "justification": "提示词改进"}, ctx)
     assert out.startswith("proposal #"), out
     out = tool.call(
-        {"type": "errata",
+        {"type": "errata", "title": "entities 与笔记矛盾",
          "payload": {"contradiction": "c", "candidate": "d", "rationale": "r",
                      "excerpts": [{"path": "index/entities.md", "quote": "q1"},
                                   {"path": "notes/a.md", "quote": "q2"}]},
@@ -1090,7 +1090,7 @@ def test_abort_analyzer_verb_gate(vault_dir, ledger_conn):
          "justification": "DELETE=errata 复用"}, ctx)
     assert out.startswith("proposal #"), out
 
-    out = tool.call({"type": "relatedness",
+    out = tool.call({"type": "relatedness", "title": "t",
                      "payload": {"target": "notes/b.md"},
                      "source_refs": ["notes/a.md", "abort_log:1"],
                      "justification": "j"}, ctx)

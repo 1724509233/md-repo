@@ -56,7 +56,7 @@ edges(src_id, dst_id, type CHECK(wikilink|tag|related), path,
 ```
 proposals(id PK AUTOINC, type, actor, run_id, status, payload,
           source_refs, justification, reject_reason, created_at, updated_at,
-          merged_at, relpath)
+          merged_at, title, relpath)
 proposal_transitions(id PK AUTOINC, proposal_id, from_status, to_status,
                      actor, ts, reason)
 snapshots(id PK AUTOINC, ts, call_id, path, old_path, new_path,
@@ -65,6 +65,8 @@ snapshots(id PK AUTOINC, ts, call_id, path, old_path, new_path,
 relatedness(id PK AUTOINC, source, target, basis, actor,
             generated_at, run_id, ignored)
 ```
+
+proposals 的 `title`（2026-11-26，计划 `2026-11-26-proposal-title-column`）= 卡片短标题：propose 两通道必填（工具层软归一 ≤80）；`''` = 存量/异常行，读取走 `display_title()` 回退链（不回填）。
 
 ## 公共 API
 

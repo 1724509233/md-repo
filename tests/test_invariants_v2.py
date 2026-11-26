@@ -49,17 +49,18 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
                       ledger_conn=ledger_conn)
     # Auto channel: entity_index + relatedness → adopted immediately.
     assert tool.call(
-        {"type": "entity_index",
+        {"type": "entity_index", "title": "e1 字段",
          "payload": {"entity": "e1", "attrs": {"f": "v"}},
          "source_refs": ["notes/test.md"], "justification": "j"}, ctx
     ).startswith("proposal #")
     assert tool.call(
-        {"type": "relatedness", "payload": {"target": "notes/other.md"},
+        {"type": "relatedness", "title": "关联建议",
+         "payload": {"target": "notes/other.md"},
          "source_refs": ["notes/test.md"], "justification": "j"}, ctx
     ).startswith("proposal #")
     # Review channel: errata → awaiting_review, the human adopts it.
     assert tool.call(
-        {"type": "errata",
+        {"type": "errata", "title": "两注矛盾",
          "payload": {"contradiction": "the notes disagree",
                      "excerpts": [{"path": "notes/test.md", "quote": "A"},
                                   {"path": "notes/other.md", "quote": "B"}],
