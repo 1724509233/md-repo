@@ -376,7 +376,11 @@ def test_ai_panel_identity():
     """AI 面板身份（2026-11-26 用户拍板）：面板标题「AI管家」+ 领结图标
     （ICONS.bowtie 单源）；移动切换钮同领结同名单；旧名「AI 助手」全 js 零残留。"""
     ai = _comp("AIChatPanel.js")
-    assert "AI管家" in ai and 'v-html="ICONS_LOCAL.bowtie"' in ai
+    assert "AI管家" in ai
+    # 图标归位 ai-brand 圆圈（sparkle 退役），标题不挂内联图标
+    assert 'class="ai-brand">\n          <span v-html="ICONS_LOCAL.bowtie">' in ai
+    assert "M12 3l1.9 5.8" not in ai, "sparkle 旧图标须退役"
+    assert '<span class="ai-title">AI管家</span>' in ai
     app = _app()
     assert "打开/关闭 AI管家" in app and 'v-html="ICONS.bowtie"' in app
     for name, txt in _all_js_texts().items():

@@ -768,7 +768,7 @@ export const AIChatPanel = {
            token 条整行并入头部底缘 2px hairline（恒在，宽度=用量，数字进 tooltip） -->
       <div class="ai-head">
         <div class="ai-brand">
-          <svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z"/></svg>
+          <span v-html="ICONS_LOCAL.bowtie"></span>
         </div>
         <div class="ai-id">
           <!-- history 视图：左展示层换「← 返回 + 历史会话」（spec §2.1）；chat 视图原样 -->
@@ -783,7 +783,7 @@ export const AIChatPanel = {
           </template>
           <template v-else>
             <div class="ai-line1">
-              <span class="ai-title"><span class="ai-bowtie" v-html="ICONS_LOCAL.bowtie"></span>AI管家</span>
+              <span class="ai-title">AI管家</span>
               <span v-if="docPath" class="ai-doc" :title="docPath">
                 <svg aria-hidden="true" class="icon icon-xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
                 <span class="ai-doc-path">{{ docPath }}</span>

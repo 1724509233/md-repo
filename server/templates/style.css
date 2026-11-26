@@ -482,8 +482,7 @@ pre code.hljs { background: transparent; padding: 0; }
 .ai-id { flex: 1; min-width: 0; }
 .ai-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ai-title { font-size: 14px; font-weight: 600; letter-spacing: .01em; flex-shrink: 0; }
-.ai-bowtie { display: inline-flex; align-items: center; color: var(--brass); vertical-align: -2px; }
-.ai-title .ai-bowtie { margin-right: 5px; }
+.ai-bowtie { display: inline-flex; align-items: center; color: var(--brass); }
 .ai-doc { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; color: var(--ink-soft); }
 .ai-doc .icon { width: 12px; height: 12px; opacity: .8; flex-shrink: 0; }
 .ai-doc-path { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; line-height: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
