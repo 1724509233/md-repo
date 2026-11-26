@@ -297,7 +297,7 @@ def test_ask_butler_wiring():
     """问管家（spec §6，Task 7）：钮启用 → 模版句预填（不自动发送）→
     下一次投递带 proposal_id 且不带 doc_path（前端互斥也成立）→ 发送成功清旗标。"""
     page = _comp("ProposalsPage.js")
-    assert "帮我一起审这条提案，先列疑点：" in page
+    assert "buildAskPrefill" in page
     assert "emit('ask'" in page
     assert 'class="pp-act pp-act-ask" disabled' not in page  # 占位 disabled 退役
     api = (TPL / "js" / "api.js").read_text(encoding="utf-8")
@@ -348,3 +348,21 @@ def test_prop_view_hides_right_dock():
     gate = "state.view !== 'search' && state.view !== 'proposals'"
     assert app.count(gate) >= 2, \
         "right-dock v-if 与 bubble-peek has-dock 类须同串排除 prop"
+
+
+def test_ask_prefill_matrix():
+    """问管家模版句按类型×状态分叉（2026-11-26 用户拍板）：
+    待审态五类型各有问句焦点；非待审态按状态问句 + 类型中文名注入。"""
+    page = _comp("ProposalsPage.js")
+    assert "ASK_AWAITING" in page and "ASK_BY_STATUS" in page
+    # 待审五焦点（各取独特短语）
+    for frag in ("矛盾双方引文", "对照来源核对忠实度", "属性归属是否准确",
+                 "关联依据是否实质", "事项是否仍成立"):
+        assert frag in page, f"待审模版缺焦点：{frag}"
+    # 状态六问句 + {t} 注入
+    for frag in ("正在处理中", "已落地", "已合并", "已被驳回", "已过期", "处理失败"):
+        assert frag in page, f"状态模版缺问句：{frag}"
+    assert "replace('{t}'" in page
+    # 中文名单源复用（禁第二张类型名表）
+    assert "TYPE_ZH" in page
+    assert "buildAskPrefill(detail.value.type, detail.value.status)" in page

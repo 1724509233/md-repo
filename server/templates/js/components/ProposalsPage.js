@@ -16,8 +16,32 @@ const { ref, reactive, computed, inject, onMounted, onBeforeUnmount, watch, next
 
 /* 来源 chip hover → L1 预览浮卡延时（spec §5；触屏无 hover 自动跳过该层） */
 const SOURCE_HOVER_MS = 150
-/* 问管家模版句（spec §6：预填不自动发送——发送与否归用户） */
-const ASK_PREFILL = '帮我一起审这条提案，先列疑点：'
+/* 问管家模版句（spec §6 + 2026-11-26 用户拍板：按类型×状态分叉——待审态按类型定
+   问句焦点，非待审态按状态定问句并注入类型中文名）。预填不自动发送——发送与否归用户。 */
+const ASK_AWAITING = {
+  errata: '帮我审这条勘误提案，先列疑点——矛盾双方引文与候选修正是否成立、会否引入新矛盾：',
+  summary: '帮我审这条摘要提案，先列疑点——对照来源核对忠实度、遗漏与断言越界：',
+  entity_index: '帮我审这条词条提案，先列疑点——属性归属是否准确、与既有词条有无重复冲突：',
+  relatedness: '帮我审这条关联提案，先列疑点——两篇的关联依据是否实质、是否牵强：',
+  reminder: '帮我审这条提醒提案，先列疑点——事项是否仍成立、优先级是否合理：',
+}
+const ASK_BY_STATUS = {
+  pending: '这条{t}提案还在排队处理，帮我说清它在做什么、落地前有什么风险点：',
+  processing: '这条{t}提案正在处理中，帮我说清它在做什么、落地前有什么风险点：',
+  adopted: '这条{t}提案已落地，帮我回看：执行结果与提案表述是否一致、有无副作用：',
+  merged: '这条{t}提案已合并，帮我回看：合并后的内容是否无损、有无丢点：',
+  rejected: '这条{t}提案已被驳回，帮我复盘：当初的否决理由是否仍然成立、值不值得重新提案：',
+  expired: '这条{t}提案已过期，帮我评估：事项是否还有时效、需不需要重新挂起：',
+  failed: '这条{t}提案处理失败了，帮我排查：失败原因是什么、能否安全重试：',
+}
+function buildAskPrefill(type, status) {
+  const t = TYPE_ZH[type] || TYPE_ZH_DEFAULT
+  if (status === 'awaiting_review') {
+    return ASK_AWAITING[type] || ('帮我审这条' + t + '提案，先列疑点：')
+  }
+  const tpl = ASK_BY_STATUS[status] || ('帮我一起审这条' + t + '提案，先列疑点：')
+  return tpl.replace('{t}', t)
+}
 /* 来源浮层拖拽宽度持久化键（localStorage，per-user 浏览器级） */
 const SRC_W_KEY = 'mdvault.ppsrcw'
 
@@ -305,7 +329,7 @@ export const ProposalsPage = {
     watch(() => state.ppSrcOverlay, (v) => { if (!v) { activeSrcIdx.value = -1; l1.show = false } })
     function askButler() {
       if (!detail.value || detail.value.id === undefined || detail.value.id === null) return
-      emit('ask', { id: detail.value.id, prefill: ASK_PREFILL })
+      emit('ask', { id: detail.value.id, prefill: buildAskPrefill(detail.value.type, detail.value.status) })
     }
     function backToList() { emit('pick', null) }
     const activeDocHtml = computed(() => (activeS.value && docHtml.value[activeS.value.ref]) || '')
