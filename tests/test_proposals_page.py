@@ -370,3 +370,14 @@ def test_ask_prefill_matrix():
     # 中文名单源复用（禁第二张类型名表）
     assert "TYPE_ZH" in page
     assert "buildAskPrefill(detail.value.type, detail.value.status)" in page
+
+
+def test_ai_panel_identity():
+    """AI 面板身份（2026-11-26 用户拍板）：面板标题「AI管家」+ 领结图标
+    （ICONS.bowtie 单源）；移动切换钮同领结同名单；旧名「AI 助手」全 js 零残留。"""
+    ai = _comp("AIChatPanel.js")
+    assert "AI管家" in ai and 'v-html="ICONS_LOCAL.bowtie"' in ai
+    app = _app()
+    assert "打开/关闭 AI管家" in app and 'v-html="ICONS.bowtie"' in app
+    for name, txt in _all_js_texts().items():
+        assert "AI 助手" not in txt, f"{name} 旧名残留"

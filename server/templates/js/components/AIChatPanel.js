@@ -783,7 +783,7 @@ export const AIChatPanel = {
           </template>
           <template v-else>
             <div class="ai-line1">
-              <span class="ai-title">AI 助手</span>
+              <span class="ai-title"><span class="ai-bowtie" v-html="ICONS_LOCAL.bowtie"></span>AI管家</span>
               <span v-if="docPath" class="ai-doc" :title="docPath">
                 <svg aria-hidden="true" class="icon icon-xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
                 <span class="ai-doc-path">{{ docPath }}</span>

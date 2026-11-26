@@ -1652,11 +1652,8 @@ export function createApp() {
           <!-- AI 面板切换按钮（移动端：圆形，固定右下角。桌面端旧 #ai-btn tab 已退役——
                入口升格为右缘暗金半隐握把 bubble-peek，spec §4A；移动 #ai-btn-mobile 原样） -->
           <button id="ai-btn-mobile" class="lg:hidden fixed right-4 flex items-center justify-center z-40"
-            @click="toggleAI(!state.aiOpen)" aria-label="打开/关闭 AI 助手">
-            <svg aria-hidden="true" class="w-5 h-5 transition-transform duration-300" :class="{ 'rotate-180': state.aiOpen }"
-              fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5l7 7-7 7" />
-            </svg>
+            @click="toggleAI(!state.aiOpen)" aria-label="打开/关闭 AI管家">
+            <span class="ai-bowtie w-5 h-5" v-html="ICONS.bowtie"></span>
           </button>
 
           <!-- 移动端 backdrop + 拖拽手柄 -->
