@@ -269,7 +269,7 @@ def expand_groups(selected: list[str], pairs: list[tuple[str, list[str]]],
         members = set(term_fams.get(t, ()))
         for full, parts in pairs:
             if t in parts:
-                members |= term_fams.get(full, ())
+                members.update(term_fams.get(full, ()))
         members.discard(t)
         groups.append([t] + sorted(members))
     return groups

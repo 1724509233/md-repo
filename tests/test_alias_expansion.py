@@ -42,6 +42,13 @@ def test_expand_empty_families_all_singletons_even_with_pairs():
     assert expand_groups(["swift"], [("swiftui", ["swift", "ui"])], ()) == [["swift"]]
 
 
+def test_expand_pair_fullform_without_family_survives():
+    # 事故回归 2026-11-26：hex 密钥查询的部件命中血缘，但全形不属任何族——
+    # term_fams.get(full, ()) 缺省是 tuple，旧实现 members |= 直接 TypeError
+    g = expand_groups(["ded"], [("be2ded8bd49a49b88d687193d3712f7e", ["be", "ded"])], FAMS)
+    assert g == [["ded"]]
+
+
 # ── query_token_groups / query_tokens 口径 ───────────────────────
 
 def test_query_token_groups_tier_selection_with_families():
@@ -176,6 +183,16 @@ def test_fuzzy_members_join_or(db_conn, captured_expr):
     from server.vault.db.segments_sql import segments_search as _ss
     _ss(db_conn, "丢链", recall="fuzzy", families=FAMS)
     assert captured_expr[0] == '-code : ("丢链" OR "断链")'
+
+
+def test_fuzzy_decomposed_hex_query_survives_lineage_merge(db_conn, captured_expr):
+    # 事故回归 2026-11-26（线上 search_docs 原参回放）：32 位 hex 密钥被分解成
+    # 一堆部件，部件全命中血缘而全形不属任何族——旧实现血缘并族处
+    # members |= term_fams.get(full, ()) 吃 tuple 缺省直接 TypeError 崩掉整轮 run。
+    # 钉整条链（分词→T3 选词→血缘→并族→表达式装配）不再炸且走到 MATCH 装配位。
+    from server.vault.db.segments_sql import segments_search as _ss
+    _ss(db_conn, "be2ded8bd49a49b88d687193d3712f7e", recall="fuzzy", families=FAMS)
+    assert captured_expr and captured_expr[0].startswith("-code : (")
 
 
 # ── spec §8-6 退化形钉（relaxed/fuzzy 档补全，整枝审查 Minor）─────
