@@ -6,7 +6,7 @@
 
 ## 步骤
 
-- [ ] S0 spec 送审（oracle 对抗评审）+ 修订吸收
+- [x] S0 spec 送审（oracle 对抗评审）+ 修订吸收（r1：P0×3/P1×4/P2×7 并入）
 - [ ] S1 后端核心：schema 模块 + 5 工具 + 注册表/别名/门控 + 工具侧测试家族
 - [ ] S2 执行器：reminder no-op handler + `test_executor.py` 反转钉（可与 S1 并行）
 - [ ] S3 周边接线：config 合法性层 + readback 门 + MCP 直连 + policy 文案 + prompts/config.example + 各自测试（依赖 S1 的 core 常量与 schema 模块）
@@ -18,13 +18,17 @@
 
 **S1（fixer）后端核心**
 - 新建 `server/core/constants.py` 追加 `PROPOSE_FAMILY`/`PROPOSE_ALIAS`
-- 新建 `server/services/proposal_schema.py`；`services/proposals.py` 的
-  `create()` 接 title 归一
+- 新建 `server/services/proposal_schema.py`（含 `RETIRED_REDIRECTS` 迁入、
+  透传契约/文案契约/extra=allow/model_validator——spec §3.1 全部钉）；
+  `services/proposals.py` 的 `create()` 接 title 归一 + 模块注释改写
+  （退役重定向现供 MCP 消费）
 - 新建 `server/agent/tools/propose_tools.py`；删 `server/agent/tools/propose.py`
-- `tools/__init__.py` 注册 + `expand_propose_family` + 白名单成员校验
+- `tools/__init__.py` 注册 + `expand_propose_family` + 白名单成员校验 +
+  摘 `ProposeArgs` 重导出；**同步摘 `server/agent/__init__.py:35,73`**
 - 测试：`test_proposals.py`、`test_proposals_validation_audit.py`、
-  `test_agent.py`（工具全集期望）
-- 验证：`pytest tests/test_proposals.py tests/test_proposals_validation_audit.py tests/test_agent.py -q`
+  `test_agent.py`（工具全集期望）、`test_invariants_v2.py`、
+  `test_archive_proposal.py`（退役行为钉按新语义改写/删）
+- 验证：`pytest tests/test_proposals.py tests/test_proposals_validation_audit.py tests/test_agent.py tests/test_invariants_v2.py tests/test_archive_proposal.py -q`
 
 **S2（fixer）reminder 闭环**（与 S1 无文件交集）
 - `server/bgagent/executor.py`：`_merge_reminder` no-op + docstring 改写
@@ -32,15 +36,26 @@
 - 验证：`pytest tests/test_executor.py tests/test_executor_errata_reject.py -q`
 
 **S3（fixer）周边接线**（S1 落盘后启动）
-- `server/config/bgagent.py`（家族化两铁律）、`server/bgagent/readback.py`
-  （门）、`server/bgagent/runner.py`（有效 tools 展开）、
-  `server/mcp_server.py`（`_mcp_propose` 直连服务层；外部签名不动）、
-  `server/agent/policy.py`（gate 文案）、`server/prompts/*.md`、
-  `config.example.yaml`
+- `server/config/bgagent.py`（家族化两铁律，**错误文案字面不变**——
+  SettingsPage :311 正则依赖）、`server/bgagent/readback.py`（门）、
+  `server/bgagent/runner.py`（有效 tools 展开）、**`server/routes/agent.py:85`
+  （主 agent 装配点接 expand——P0-1）**、`server/mcp_server.py`
+  （`_mcp_propose` 直连服务层；外部签名不动；retired 重定向走 schema 模块；
+  成功回执逐字；`:91-92` gate 文案勿动）、`server/agent/policy.py`
+  （gate 文案）、`server/agent/tools/list_proposals.py`（Field 描述措辞）、
+  `server/prompts/*.md`、`config.example.yaml`
+- `server/templates/js/components/SettingsPage.js`（家族感知三判定 +
+  `TOOL_CN` 5 新名）+ `server/routes/settings.py` `_meta` 增发
+  `propose_family`
+- `tests/functional/mock_llm.py` + `config.example.fun.yaml` +
+  `tests/README.md`
+- 文档索引面：AGENTS.md 架构行、README.md、server/{agent,config,bgagent,vault/db}/README.md、GLOSSARY.md
 - 测试：`test_mcp_gate.py`、`test_config_legal_layer.py`、`test_readback.py`、
   `test_suggestions_validation.py`、`test_config.py`、
-  `test_prompt_consistency.py`、`test_abort_signals.py`（审计钉段）
-- 验证：上述文件 + `pytest tests/ -q -x --ignore=tests/test_proposals_page.py`
+  `test_prompt_consistency.py`、`test_abort_signals.py`（含 verb_gate 用例
+  重写为分型工具直调两态）、`test_bgagent_config.py`、`test_settings_routes.py`、
+  `test_web_ui_audit.py`、ai.tools-alias 装配钉（就近文件）
+- 验证：上述文件 + `pytest tests/ -q --ignore=tests/test_proposals_page.py`
 
 **S4（designer）console 分型渲染**
 - 写域仅 `server/templates/js/components/ProposalsPage.js`（如样式需要 +
@@ -50,7 +65,8 @@
 - 验证：`pytest tests/test_proposals_page.py -q` + 浏览器目检 5 类 + 兜底
 
 **S5（orchestrator）对账自验收**
-- 全集 grep `"propose"` 残余引用审计；`pytest tests/ -q` 全绿；
-  spec↔diff 逐条核对（spec §6 回归钉清单全落）
+- 全集 grep `"propose"` 残余引用审计 + **按「tools 消费点」重跑**
+  （grep `ai.tools`、`TOOL_REGISTRY[`——P0-1 教训）；
+  `pytest tests/ -q` 全绿；spec↔diff 逐条核对（spec §6 回归钉清单全落）
 
 **S6（orchestrator）** 验收清单 + 交审。

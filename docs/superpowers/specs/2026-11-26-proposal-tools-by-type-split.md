@@ -1,6 +1,6 @@
 # 提案工具按类型拆分 + 逐类闭环（2026-11-26）
 
-状态：待评审
+状态：评审已吸收（oracle 对抗评审 r1，2026-11-26：P0×3 / P1×4 / P2×7 全部并入，见文中标记 [r1]）
 分支：`refactor/proposal-tools-by-type`
 Todo 源：[refactor] proposal工具按提案类型拆分，并按业务类型逐个梳理闭环
 
@@ -28,7 +28,7 @@ Todo 源：[refactor] proposal工具按提案类型拆分，并按业务类型�
 | D3 | bgagent `verbs:` 白名单**保持类型名**，内部映射到新工具（config 零迁移） |
 | D4 | 工具白名单里的字面 `"propose"` 作**家族别名**展开为 5 个 `propose_*`（config 零迁移） |
 | D5 | reminder 闭环收口 = **adopt 即 merged**（executor 加 no-op handler），不新增状态 |
-| D6 | 退役三动词（link/correction/archive）的工具层重定向文案**退役删除**；各角色 prompt 与 config.example 对 propose 的引用本期同步改 |
+| D6 | 退役三动词（link/correction/archive）的**内部工具面**重定向文案退役删除；**MCP 外部面保留重定向**（[r1 P0-3] 重定向字典迁入 schema 模块仅供 `_mcp_propose` 消费，外部行为零破坏）；各角色 prompt 与 config.example 对 propose 的引用本期同步改 |
 | D7 | console 分型渲染范围 = **仅详情抽屉**（列表卡不动） |
 | D8 | 全程不动 9888 运行服务（开发在 worktree；UI 预览另起临时端口 + 临时 vault） |
 
@@ -42,11 +42,28 @@ Todo 源：[refactor] proposal工具按提案类型拆分，并按业务类型�
 ```python
 PAYLOAD_MODELS: dict[str, type[BaseModel]]   # 5 类型 → payload 模型
 SOURCE_REF_REQUIRED: frozenset[str]          # entity_index/relatedness/summary/errata（reminder 除外）
+RETIRED_REDIRECTS: dict[str, str]            # 退役三动词操作型重定向 [r1 P0-3]（仅供 _mcp_propose 消费，内部工具面不引用 [D6]）
 def normalize_title(raw: str) -> str          # 自 propose.py 迁入（行为逐字保持）
 def parse_payload(type_: str, payload: object) -> tuple[dict | None, str | None]
-    # 模型校验 + pydantic 错误 → 操作型错误字符串（回放原值风格沿用 Tool.validate）
 def check_source_refs(type_: str, refs: list[str]) -> str | None
 ```
+
+**透传契约 [r1 P0-2]（违者必炸级）**：`parse_payload` 成功时返回的必须是
+**原样传入的 payload dict**（绝不 `model_dump()` 回写）——abort-analyzer 的
+条目级附加键（目标文件/分区/原文/新文，见 `server/prompts/abort-analyzer.md:17`
+「校验器不拦多余键」）与现行为「原样 dict 落库」是承重契约；所有子模型
+`model_config = ConfigDict(extra="allow")`。scalar 校验按现 `_scalar_error`
+严格语义（bool 先判；`"42"` 不强制转 int、`1` 不算 str——**不做 lax 转换**，
+用 `isinstance` 型校验器而非裸 `Union[int, str]`）。
+
+**错误文案契约 [r1 P2-1]**：`parse_payload` / `check_source_refs` 的错误串
+**逐字沿用现 `_validate_payload` 各型文案**（含 per-type source_refs 措辞如
+"(the user note the entity is drawn from)"）。多缺陷输入的首个错误串型别
+可能换位（source_refs 检查统一前置），审计族按单缺陷输入钉，此排序变化备案。
+
+**实现选型 [r1 P2-4]**：summary 的 form 判别用 `model_validator`（不用
+discriminated union）——pydantic 在 pyproject 是 transitive 依赖，不为此加
+显式声明钉。
 
 模型契约（与现 `_validate_payload` 逐条对齐，错误语义等价）：
 
@@ -79,9 +96,12 @@ def check_source_refs(type_: str, refs: list[str]) -> str | None
 - **verbs 门收窄模型面**：bgagent 的注册 tools 在 run 组装时按
   `verbs ∩ 家族` 过滤（见 §3.3），故门本身只兜直连调用面（如 MCP 内部复用、
   未来新通道），双保险。
-- retired 重定向字典删除（D6）。
+- retired 重定向字典从工具面删除（D6；外部面重定向迁 schema 模块，见 §3.1/§3.4）。
 - `tools/__init__.py` 注册顺序：`ProposeTool()` 原位替换为 5 个
   `propose_*`（保持提案簇相邻）。
+- **[r1 P2-3] 同次改动摘掉 `ProposeArgs` 两处重导出**：`tools/__init__.py`
+  （import + `__all__`）与 `server/agent/__init__.py:35,73`——否则
+  `server.agent` 包导入即全仓炸。
 
 `SuggestionsGate._TERRITORY_ERROR` 文案同步：`propose(type, …)` 指引改为
 家族措辞（`propose_summary` 等按业务类型选用）。
@@ -96,8 +116,17 @@ PROPOSE_ALIAS = "propose"   # 白名单兼容别名（非注册工具名）
 
 - `tools/__init__.py`：`expand_propose_family(tools, verbs)`——把
   `"propose"` 展开为 5 名（verbs 非 None 时与 verbs 交集收窄；交集外类型连
-  模型面都不给）。`validate_ai_tools_whitelist` /
-  `validate_bgagent_tools_whitelist` 成员校验接受 `PROPOSE_ALIAS`。
+  模型面都不给；alias 与具体成员并存的白名单**去重** [r1 P2-2]）。
+  `validate_ai_tools_whitelist` / `validate_bgagent_tools_whitelist`
+  成员校验接受 `PROPOSE_ALIAS`。
+- **[r1 P0-1] 主 agent 装配点**：`server/routes/agent.py:85` 的
+  `[TOOL_REGISTRY[n] for n in ctx.ai_config.tools]` 必须在同次改动接
+  `expand_propose_family(ctx.ai_config.tools, None)`——校验器认 alias 而
+  装配器不认识 = 加载绿、聊天 KeyError（隐式信任面，违者必炸）。
+  回归钉：ai.tools 含 alias 时 spec.tools 恒含 5 名。
+- **[r1 P2-2 备案]** 家族成员 ∩ verbs = ∅ 时有效工具面可为空 → runner
+  `filter_tools` 空集 fail-fast（整次运行 error）——从「运行期逐次拒」变
+  「装配期 fail-fast」，属退化配置的更好行为，一句话备案。
 - `config/bgagent.py` 合法性层（R5 禁 import agent 包，改 import
   core.constants）：`"propose" in tools` 两处判定扩为
   `{"propose"} ∪ PROPOSE_FAMILY 与 tools 有交`；「tools 含家族成员必配
@@ -106,7 +135,15 @@ PROPOSE_ALIAS = "propose"   # 白名单兼容别名（非注册工具名）
   cfg.verbs)`（模型面即收窄）；`ToolContext.verbs` 注入保持原样。
 - `bgagent/readback.py::has_propose`：家族任一成员在 tools 即过闸。
 - settings `_meta.tools` 自动含 5 新名（`sorted(TOOL_REGISTRY)` 派生，
-  无代码改动）；`_meta.verbs` 不变（仍 VALID_TYPES）。
+  后端零代码改动）；**[r1 P1-1] SettingsPage.js 四处字面 `'propose'` 承重
+  判定是本期的前端触点**（写域归 S3）：`bgConflict` 预检（:176）、保存时
+  verbs 键注入条件（:199——tools 写具体 `propose_*` 后 verbs 编辑器消失 →
+  PUT 键缺省=删除 → 后端 422 → UI 死循环）、verbs 编辑器渲染条件（:1459）、
+  `TOOL_CN` 缺 5 新名（:235-241）。修法：`_meta` 增发 `propose_family`
+  字段（镜像源先例），前端三判定改家族感知；互斥错误定位正则（:311）依赖
+  加载器文案字面——加载器两铁律**错误文案字面保持不变**。钉：
+  `test_web_ui_audit.py`（镜像常量 + 判定不吃字面 alias）。
+  `_meta.verbs` 不变（仍 VALID_TYPES）。
 - `list_proposals` / `get_proposal` / `adopt` / `reject` / `revive` 等读面
   与状态面**零改动**。
 
@@ -114,14 +151,20 @@ PROPOSE_ALIAS = "propose"   # 白名单兼容别名（非注册工具名）
 
 `_mcp_propose` 重写：不再 `ProposeTool().call(...)`，改为
 
-1. envelope：`type ∈ VALID_TYPES`（错误文案现版保持）；
-2. `parse_payload`（schema 模块）；
-3. `check_source_refs`；
-4. `create(ledger_conn, …)` + `process_proposal`。
+1. retired 重定向（`RETIRED_REDIRECTS`，[r1 P0-3] 外部面语义保持）；
+2. envelope：`type ∈ VALID_TYPES`（错误文案现版保持）；
+3. `parse_payload`（schema 模块）；
+4. `check_source_refs`；
+5. `create(ledger_conn, …)` + `process_proposal`。
 
 外部 MCP 工具签名、描述 docstring、trusted stamp（`write_source="mcp"`、
-无 run_id、verbs 不限）全部不变；错误字符串来源从手写校验换成
-`parse_payload`，措辞等价但非逐字——`test_mcp_gate` 相关断言重新对准。
+无 run_id、verbs 不限）全部不变；**成功回执
+`proposal #N created → …(status: …)` 与 `Error: proposal database
+unavailable…` 两串逐字保持 [r1 P2-6]**；校验错误字符串来源从手写校验换成
+`parse_payload`（文案按 §3.1 逐字契约）——`test_mcp_gate` 的 retired 重定向
+钉原样过，其余断言按新来源重对准。`mcp_server.py:91-92` 的
+`McpExternalGate` 拒绝文案（指 propose + errata 示例）随单 propose 外部
+签名保留仍为真，**勿顺手家族化 [r1 P2-7]**。
 
 ### 3.5 执行器：reminder no-op handler（D5）
 
@@ -152,7 +195,7 @@ coverage 与失败分节同步改写。已知边界备案：adopt 后 14 天窗�
 由 designer 泳道定稿，需用户浏览器确认后合入（不动 9888：临时端口 +
 临时 vault 预览，截图送审）。
 
-### 3.7 prompts / 配置样例同步（D6）
+### 3.7 prompts / 配置样例 / 模型可见文案 / 文档同步（D6 + [r1 P1-4]）
 
 - `system.md`：提案段改写——工具名家族化；退役三动词的「propose 会拒绝并
   说明替代」改为「已退役，工具面不存在」；
@@ -162,6 +205,18 @@ coverage 与失败分节同步改写。已知边界备案：adopt 后 14 天窗�
 - `sentinel.md` / `narrator.md`：「不持 propose」措辞改为家族措辞；
 - `config.example.yaml`：`tools:` 保留 `propose` 别名字样（兼容演示），
   注释注明可换写具体 `propose_*`；
+- **[r1 P1-4] 模型可见工具描述**：`list_proposals.py:23` Field description
+  的「propose 同步推进」改家族/泛称措辞（这是发给 LLM 的通道说明）；
+- **[r1 P1-3] 功能测试泳道**：`tests/functional/mock_llm.py`（playbook 的
+  `"propose"` tool_call 名与结果映射键改 `propose_summary`）、
+  `tests/functional/config.example.fun.yaml`（consolidator 条目补显式
+  `tools:` + `verbs:`——该条目现无 tools 键，叠「LLM 角色 tools 必填」
+  既有雷，注释同步新世界观）、`tests/README.md` 两处；
+- 文档索引面同步：`AGENTS.md` 架构行（tools/ 清单与计数）、`README.md`、
+  `server/agent/README.md`、`server/config/README.md`、
+  `server/bgagent/README.md`、`server/vault/db/README.md`、`GLOSSARY.md`、
+  `services/proposals.py` 模块注释（「propose tool 返回重定向」D6 后成
+  假话——注：MCP 面仍返回，注释改写为 schema 模块供 MCP 消费）；
 - `docs/superpowers/specs/2026-11-21-interrupt-memory-pipeline.md` 等法源
   文档**不回写**（历史法源，追加修订记录即可，本期不动）。
 
@@ -180,7 +235,9 @@ coverage 与失败分节同步改写。已知边界备案：adopt 后 14 天窗�
 
 - **零 config 迁移**：`tools: [propose]` + `verbs:` 原样有效（D3/D4）。
 - **零 DB 改动**：无 schema 变更；存量行（含退役型）读面行为不变。
-- **MCP 外部契约不变**：工具名/签名/描述不变（D2）；仅错误文案非逐字。
+- **MCP 外部契约不变（[r1 P0-3] 精确化）**：工具名/签名/描述不变；retired
+  型仍返回操作型重定向（迁 schema 模块）；成功回执与 DB 不可用文案逐字
+  保持；仅「envelope/结构错误」两族的措辞来源变化（文案按 §3.1 逐字契约）。
 - **旧 `propose` 调用面**：内部模型若幻觉调用，得 runtime 级 unknown tool
   错误（无桩，D6 拍板）；prompt 同步改兜住。
 - 部署序列无要求（无运行态格式变化）。
@@ -192,20 +249,36 @@ coverage 与失败分节同步改写。已知边界备案：adopt 后 14 天窗�
 1. `test_agent.py` 期望工具全集 → 家族 5 名替换 `propose`。
 2. `test_proposals.py` / `test_proposals_validation_audit.py`：分型工具
    等价用例（每类的合法/非法 payload、verbs 门、source_refs 门、title
-   归一经 create）；退役重定向用例删除（或改写为 unknown-tool 语义）。
+   归一经 create）；退役重定向用例改写为「内部工具面无 retired 入口」
+   语义。**[r1 P0-2] 新增透传钉**：带未知附加键的 summary/entity_index
+   payload，落库 payload 与传入逐键相等。**[r1 P2-1] 文案钉**：各型错误
+   串关键子串逐字保持。
 3. `test_suggestions_validation.py`：gate 文案断言（"propose" 子串仍过）。
-4. `test_mcp_gate.py`：`_mcp_propose` 直连路径 + 错误文案重对准。
+4. `test_mcp_gate.py`：`_mcp_propose` 直连路径 + 错误文案重对准；
+   `test_mcp_propose_retired_type_redirects` **原样保持** [r1 P0-3]。
 5. `test_config_legal_layer.py`：家族成员/别名两形的 verbs-required 与
-   write_doc 互斥 fail-fast。
+   write_doc 互斥 fail-fast（加载器错误文案字面不变，SettingsPage :311
+   正则依赖）。
 6. `test_readback.py`：家族成员过闸、无家族不过闸。
 7. `test_executor.py`：reminder adopted→merged、无 errors 行；存量
    「no handler for reminder」断言反转。
-8. `test_abort_signals.py` L956+/L1000+：config 值字面（tools 含 "propose"）
-   不变即过；prompt 审计钉同步。
-9. `test_prompt_consistency.py`：config.example 与 prompt 对齐断言扩展。
-10. console 渲染钉（test_proposals_page.py 家族）：5 类模板存在 + 存量退役
+8. **[r1 P1-2] `test_abort_signals.py`**：L956+/L1000+ config 值字面不变
+   即过；`test_abort_analyzer_verb_gate`（直构 ProposeTool）**重写为分型
+   工具直调**——每型工具 + ctx.verbs 含/不含本型两态，这是 D3 语义的
+   最终落点钉。
+9. **[r1 P1-2] `test_invariants_v2.py`**（propose→executor 全链路）与
+   **[r1 P1-2] `test_archive_proposal.py`**（整份文件是退役重定向行为钉）
+   按新语义改写/删除。
+10. **[r1 P0-1] `test_routes_agent` 家族（或就近文件）**：ai.tools 含
+    alias 时装配出的 spec.tools 恒含 5 名。
+11. `test_prompt_consistency.py`：config.example 与 prompt 对齐断言扩展。
+12. console 渲染钉（test_proposals_page.py 家族）：5 类模板存在 + 存量退役
     型 JSON 兜底 + 无 Python 串 API。
-11. `test_architecture.py` 若含工具计数/注册面断言 → 同步。
+13. **[r1 P1-1] `test_web_ui_audit.py`**：SettingsPage 家族感知判定 +
+    `TOOL_CN` 5 新名 + 不吃字面 alias。
+14. `test_architecture.py` 若含工具计数/注册面断言 → 同步。
+15. **[r1 P1-3] `tests/functional/`**：mock playbook `propose_summary` +
+    fun config tools/verbs 补齐（功能泳道如真跑则必须绿）。
 
 ## 7. 风险
 
@@ -216,6 +289,11 @@ coverage 与失败分节同步改写。已知边界备案：adopt 后 14 天窗�
    运行期校验同语义），无存量数据风险。
 4. 执行器 merge-time 复算与新 schema 的双源漂移风险仍在（v2a 设计使然）：
    schema 模块头部注明对应关系，merge-time 面本期不动。
+5. [r1 P2-5 备案] reminder 终态化后 `/api/memory/status` by_status 的
+   adopted→merged 存量口径迁移、readback open_counts 随之下降——均为
+   正向修正；监控页截图评审时勿当 bug。
+6. [r1 P2-2 备案] 家族 ∩ verbs = ∅ 且其余工具为空 → 装配期 fail-fast
+   （原为运行期逐次拒）；退化配置边界，接受。
 
 ## 8. 回滚面
 
