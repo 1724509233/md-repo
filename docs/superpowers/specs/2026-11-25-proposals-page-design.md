@@ -1,7 +1,7 @@
 # 提案独立页设计（Proposals Page）
 
 - 日期：2026-11-25 · 状态：**已实现**（分支 openchamber/proposals-page，8 任务全收；终审整改在案）
-  - 实现裁决备案：① `_source_state` 隐私掩码先于 exists 判定（掩码优先承重——反序会被迫带出隐私路径）；② list/detail payload 的 `source_refs` 仍原样出域（main 既有，UI 只渲染 source_state）——是否掩码该键留用户拍板。
+  - 实现裁决备案：① `_source_state` 隐私掩码先于 exists 判定（掩码优先承重——反序会被迫带出隐私路径）；② list/detail payload 的 `source_refs` 仍原样出域（main 既有）——**2026-11-26 用户拍板：保持现状**。备案补全（同日闸门审计）：隐私闸生效面=agent/MCP 工具路径参数 L2 拒读、检索/图边/变更流 SQL 滤除、ask 移动出界拒、编辑器联读恒定文案、保存 advisory、Web 树灰显标注；Web 文档读刻意 display-only（用户自己的数据原则）。残余缝隙（知情留档未修）：propose 上游不验 source_refs；agent/MCP `get_proposal` 记录读出携带路径（L2 闸对内容内嵌路径结构性失明）——日后收口优先级=先堵 agent/MCP 记录读出，Web 面按哲学可保留。
 - 预览稿（设计像，含八景）：`docs/superpowers/specs/2026-11-25-proposals-page-preview.html`——**§10 偏差清单以本文为准**
 - 取代关系：设置页 memory 槽（MemoryConsole 嵌入面）退役；报告面不动（MonitorPage 已承载）
 

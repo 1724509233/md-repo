@@ -278,7 +278,7 @@ def register(app, ctx) -> None:
             "justification": rec["justification"],
             # 已知边界备案（2026-11-26 终审 C2，main 既有）：source_refs 原样出域——
             # source_state 的掩码是展示层纪律，不是全 payload 出域保证；前端两键只渲染
-            # source_state。是否掩码此键待用户拍板（涉及旧消费者形状）。
+            # source_state。2026-11-26 用户拍板保持现状（闸门审计全景见 spec 状态行备案）。
             "source_refs": rec["source_refs"],
             "reject_reason": rec["reject_reason"],
             "merged_at": rec["merged_at"],
