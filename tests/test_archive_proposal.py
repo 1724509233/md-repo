@@ -9,9 +9,11 @@ retirement semantics for ``archive``:
 
 - write gate: ``proposals.create`` / ``proposals.authorization`` refuse
   retired types (the verb table is the write entry point);
-- propose tool: operational redirect naming the replacement (the sentinel
-  reports read-only — "N docs untouched for 90d, suggest archiving" — and
-  proposes nothing), zero disk writes;
+- internal tool surface: no retired entry point at all (spec 2026-11-26 D6 —
+  the single ``propose`` tool and its operational redirects are gone from
+  the tool surface; the split family only registers live types. The external
+  MCP surface keeps the redirects via ``proposal_schema.RETIRED_REDIRECTS``
+  — pinned in test_mcp_gate.py);
 - read-path tolerance: legacy 存量 rows (link / correction / archive)
   predate the cutover and must be returned by the read paths (scan /
   record / records_by_run) without crashing — the read paths never
@@ -25,16 +27,7 @@ import json as _json
 import time
 
 from server.services import proposals
-from server.agent.tools.propose import ProposeTool
-from server.agent.tools.tool import ToolContext
 from server.bgagent.executor import run_executor
-
-
-def _ctx(vault_dir, verbs=None):
-    return ToolContext(
-        vault_dir=vault_dir, write_source="consolidator",
-        run_id="consolidator-20261026T000000", verbs=verbs,
-    )
 
 
 def _planted_retired(conn, type, payload=None, source_refs=None, now=None):
@@ -69,8 +62,9 @@ def _planted_retired(conn, type, payload=None, source_refs=None, now=None):
 
 def test_archive_authorization_raises():
     # v1: archive was auto (adopted). v2: outside the verb table entirely —
-    # the dispatch refuses it (the propose tool redirects before reaching
-    # this code path).
+    # the dispatch refuses it (the split tool family has no retired member at
+    # all, so no tool call ever reaches this code path; the MCP channel
+    # redirects before create — test_mcp_gate.py).
     import pytest
     with pytest.raises(ValueError):
         proposals.authorization("archive")
@@ -90,22 +84,23 @@ def test_archive_create_rejected_zero_writes(vault_dir, ledger_conn):
     assert not (vault_dir / "suggestions").is_dir()
 
 
-# ── propose tool: operational redirect (read-only sentinel) ───────────────
+# ── internal tool surface: no retired entry point (D6) ───────────────────
 
-def test_propose_archive_redirect_read_only(vault_dir, ledger_conn):
-    """D5: archive → the model gets the operational redirect naming the
-    read-only sentinel report, not a bare ban. Zero disk writes."""
-    tool = ProposeTool()
-    out = tool.call(
-        {"type": "archive", "title": "t", "payload": {"path": "notes/test.md"},
-         "source_refs": ["notes/test.md"], "justification": "dormant"},
-        _ctx(vault_dir))
-    assert out.startswith("Error:")
-    assert "retired" in out
-    assert "read-only" in out  # the replacement: sentinel reports, proposes nothing
-    assert ledger_conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
-    assert not (vault_dir / "suggestions").is_dir()
-    assert not (vault_dir / "archive").is_dir()
+def test_tool_family_has_no_retired_member():
+    """D6 (spec 2026-11-26): the retired verbs' operational redirects left the
+    internal tool surface (the redirects now live in
+    proposal_schema.RETIRED_REDIRECTS for the MCP channel only). A retired
+    verb is simply not addressable on the tool surface — not by the bare
+    ``propose`` name (deleted, no stub) nor by any family member."""
+    from server.agent.tools import TOOL_REGISTRY
+    from server.core.constants import PROPOSE_ALIAS, PROPOSE_FAMILY
+
+    assert PROPOSE_ALIAS not in TOOL_REGISTRY  # 别名不是注册名
+    assert len(PROPOSE_FAMILY) == 5
+    assert set(PROPOSE_FAMILY) <= set(TOOL_REGISTRY)
+    for retired in ("link", "correction", "archive"):
+        assert retired not in TOOL_REGISTRY
+        assert f"propose_{retired}" not in TOOL_REGISTRY
 
 
 # ── read-path tolerance: legacy 存量 rows never crash a read ──────────────

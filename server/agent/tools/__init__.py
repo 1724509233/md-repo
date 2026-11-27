@@ -17,7 +17,9 @@ from .get_related_docs import GetRelatedDocsArgs, GetRelatedDocsTool
 from .list_files import ListFilesArgs, ListFilesTool
 from .list_proposals import ListProposalsArgs, ListProposalsTool
 from .move_docs import MoveDocItem, MoveDocsArgs, MoveDocsTool
-from .propose import ProposeArgs, ProposeTool
+from .propose_tools import (ProposeEntityIndexTool, ProposeErrataTool,
+                            ProposeRelatednessTool, ProposeReminderTool,
+                            ProposeSummaryTool)
 from .read_doc import ReadDocArgs, ReadDocTool
 from .recall_feedback_stats import (RecallFeedbackStatsArgs,
                                     RecallFeedbackStatsTool)
@@ -40,7 +42,11 @@ _ALL_TOOLS: list[Tool] = [
     RecentChangesTool(),
     RecallStatsTool(),
     RecallFeedbackStatsTool(),
-    ProposeTool(),
+    ProposeEntityIndexTool(),
+    ProposeRelatednessTool(),
+    ProposeSummaryTool(),
+    ProposeErrataTool(),
+    ProposeReminderTool(),
     ListProposalsTool(),
     GetProposalTool(),
     AdoptProposalTool(),
@@ -151,7 +157,6 @@ __all__ = [
     "EditDocArgs",
     "GetRelatedDocsArgs",
     "RecentChangesArgs",
-    "ProposeArgs",
     "RecallStatsArgs",
     "RecallFeedbackStatsArgs",
     "ListProposalsArgs",

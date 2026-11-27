@@ -41,8 +41,10 @@ live in the relatedness ledger, never in user files), ``correction``
 contradictions is ``errata``), ``archive`` (automation never moves user
 files — the sentinel reports read-only). Retired rows created before the
 cutover keep working on every read path (scan / console / counts): no
-validator touches ``row["type"]`` on reads; only ``create`` and the
-``propose`` tool reject retired types.
+validator touches ``row["type"]`` on reads; ``create`` rejects retired types
+(the propose tool family has no retired member — the operational redirects
+moved to ``proposal_schema.RETIRED_REDIRECTS``, consumed by the MCP channel
+only; internal tool surface retired, D6).
 """
 from __future__ import annotations
 
@@ -57,6 +59,7 @@ from ..core.constants import (  # noqa: F401  public re-export: consumers import
     VALID_TYPES,
 )
 from ..vault.db import proposal_records
+from .proposal_schema import normalize_title
 
 # Spec §四: regenerable machine-zone writes = auto; LLM-unique output and
 # human-facing additions = review. errata materialization is a human gate
@@ -66,8 +69,10 @@ AUTO_TYPES = frozenset({"entity_index", "relatedness"})
 REVIEW_TYPES = frozenset({"summary", "errata", "reminder"})
 
 # Retired by the v2 verb catalog (D5). Kept as documentation + test anchor:
-# the propose tool returns an operational reason naming the replacement,
-# and the read paths (scan / console / counts) must tolerate legacy rows
+# the operational redirects live in services/proposal_schema.py
+# (RETIRED_REDIRECTS) for the MCP channel to consume; the internal tool
+# surface has no retired entry (the redirects were removed there, D6), and
+# the read paths (scan / console / counts) must tolerate legacy rows
 # of these types without crashing (frozen constraint: no validator may
 # reject a row's type on read).
 RETIRED_TYPES = frozenset({"link", "correction", "archive"})
@@ -200,14 +205,19 @@ def create(
     channel books no change_log row; the record + the creation transition
     row are the whole state. ``now`` is injectable (tests) and fixes both
     created_at and the card relpath's date. ``title`` is the card's short
-    display title — stored verbatim (the tool layer owns normalization);
-    the default keeps direct callers/tests working, '' marks a
-    legacy/absent title for the read-side fallback chain.
+    display title — accepted RAW and normalized here via
+    ``proposal_schema.normalize_title`` (spec 2026-11-26 §3.1: the old
+    contract "create only ever receives the finished product" is revised to
+    "create takes raw input and normalizes" — with MCP bypassing the tool
+    layer this is the single choke point covering both channels); the
+    default keeps direct callers/tests working, '' marks a legacy/absent
+    title for the read-side fallback chain.
     """
     if type not in VALID_TYPES:
         raise ValueError(f"unknown proposal type: {type!r}")
     if not isinstance(source_refs, list):
         raise ValueError("source_refs must be a list")
+    title = normalize_title(title)
 
     now = now if now is not None else time.time()
     # The row-write section (INSERT → relpath → creation transition, ONE

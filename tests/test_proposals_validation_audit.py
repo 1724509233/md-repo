@@ -13,25 +13,35 @@ here FAILS, the audit found a real bypass — do not patch product code,
 report the gap (plan: docs/superpowers/plans/2026-11-02-proposals-
 validation-audit.md, Task 2).
 
+2026-11-26 re-grounding (spec 2026-11-26, proposal-tools-by-type split):
+the single ``propose`` tool became the five-tool family
+(``server/agent/tools/propose_tools.py``) with the payload schema as the
+single source in ``server/services/proposal_schema.py``. The tool surface
+catches malformed payloads at the L1 pydantic layer (typed payload sub-
+models, verbatim error texts via custom validators); the verbatim message
+grid is now pinned directly against ``parse_payload`` / ``check_source_refs``
+— the same strings the MCP channel returns.
+
 Coverage map (audit objects 1-5 of the plan):
 
-1. write-entry validation (server/agent/tools/propose.py):
-   envelope (VALID_TYPES) + retired redirect + privilege (ctx.verbs) +
-   per-verb _validate_payload. This file adds the malformed-payload grid
-   (2-4 per verb) that the existing tests left open (test_proposals.py
-   covers: entity empty-attrs, relatedness empty-refs, summary no-form,
-   summary assertion-refs, unknown type, privilege, retired redirect,
-   v1 prose shape, MCP-surface errata-missing-candidate).
-2. trusted stamps: ProposeArgs exposes exactly the five LLM-supplied
-   fields — actor/run_id are NOT model inputs (runner-injected via
-   ToolContext; stamp behavior pinned in
+1. write-entry validation (tool family + proposal_schema): envelope
+   (services.create VALID_TYPES) + per-verb payload model + privilege
+   (ctx.verbs) + source_refs gate. This file adds the malformed-payload grid
+   (2-4 per verb): tool-surface refusals (Error + zero disk) AND the
+   verbatim message grid through the schema functions (null payload, empty
+   source_refs, errata single excerpt, summary empty assertions, v1 prose
+   shape, bgagent verb overreach).
+2. trusted stamps: each tool's args model exposes exactly the four
+   LLM-supplied fields — actor/run_id are NOT model inputs (runner-injected
+   via ToolContext; stamp behavior pinned in
    test_proposals.py::test_propose_success_auto_and_review and
    test_mcp_gate.py::test_mcp_propose_creates_stamped_record).
 3. merge-time structural re-validation (server/bgagent/executor.py
    _merge_*): covered by tests/test_executor.py + test_executor_errata_
    reject.py (entity nested/v1-shape, relatedness missing source file /
    missing target, summary ref-file missing, errata single-excerpt +
-   occupied slot) — cited in the plan matrix, not re-tested here.
+   occupied slot) — cited in the plan matrix, not re-tested here (the v2a
+   §5.2 planned second layer; NOT merged into the schema module, spec §7.4).
 4. channel surface: SuggestionsGate (vault invariant) + McpExternalGate
    (MCP channel rule) — existing rows in test_proposals.py and
    test_mcp_gate.py; this file adds the composite validate_tool_call
@@ -46,10 +56,25 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from server.agent.policy import ChannelPolicy, validate_tool_call
-from server.agent.tools.propose import ProposeArgs, ProposeTool
+from server.agent.tools.propose_tools import (ProposeEntityIndexTool,
+                                              ProposeErrataTool,
+                                              ProposeRelatednessTool,
+                                              ProposeReminderTool,
+                                              ProposeSummaryTool)
 from server.agent.tools.tool import ToolContext
 from server.mcp_server import McpExternalGate
+from server.services.proposal_schema import check_source_refs, parse_payload
+
+_TOOL_BY_TYPE = {
+    "entity_index": ProposeEntityIndexTool,
+    "relatedness": ProposeRelatednessTool,
+    "summary": ProposeSummaryTool,
+    "errata": ProposeErrataTool,
+    "reminder": ProposeReminderTool,
+}
 
 
 def _ctx(vault_dir: Path, verbs=None):
@@ -69,9 +94,11 @@ def _zero_disk(vault_dir: Path, ledger_conn, before_files: int, before_rows: int
     assert not (vault_dir / "suggestions").is_dir(), "suggestions/ was created on a refused proposal"
 
 
-def _call(tool, vault_dir: Path, type_: str, payload, source_refs=None, verbs=None):
-    out = tool.call(
-        {"type": type_, "title": "audit", "payload": payload,
+def _call(tool_cls, vault_dir: Path, payload, source_refs=None, verbs=None):
+    """Refuse at the tool surface: typed-payload L1 validation or the
+    source_refs / verbs gates — always an Error, never a write."""
+    out = tool_cls().call(
+        {"title": "audit", "payload": payload,
          "source_refs": source_refs if source_refs is not None else ["notes/test.md"],
          "justification": "audit"},
         _ctx(vault_dir, verbs=verbs))
@@ -84,23 +111,22 @@ def _snapshot(vault_dir: Path, ledger_conn):
         "SELECT COUNT(*) FROM proposals").fetchone()[0]
 
 
-# ── audit object 1: write-entry, per-verb malformed grid ─────────────────
+# ── audit object 1a: write-entry, per-verb malformed grid (tool surface) ──
 #
 # Each verb gets 2-4 abnormal payloads; the plan names null payload,
 # empty source_refs, errata single excerpt, summary empty assertions,
-# unknown type, and bgagent verb overreach explicitly.
+# and bgagent verb overreach explicitly. The verbatim wording of each
+# refusal is pinned once at 1b (schema functions) — here: refusal + zero.
 
 def test_entity_index_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "entity_index", None)
-    assert "requires a payload dict" in out
+    tool, before = ProposeEntityIndexTool, _snapshot(vault_dir, ledger_conn)
+    _call(tool, vault_dir, None)
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_entity_index_empty_entity_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "entity_index",
-                {"entity": "   ", "attrs": {"f": "v"}})
+    tool, before = ProposeEntityIndexTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"entity": "   ", "attrs": {"f": "v"}})
     assert "non-empty 'entity'" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
@@ -108,47 +134,42 @@ def test_entity_index_empty_entity_rejected_zero_disk(vault_dir, ledger_conn):
 def test_entity_index_nested_attrs_rejected_zero_disk(vault_dir, ledger_conn):
     """D7 at the write entry: attrs values must be scalars — a nested
     structure (a prose-shaped list) is refused before anything lands."""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "entity_index",
-                {"entity": "e", "attrs": {"f": ["a", "b"]}})
+    tool, before = ProposeEntityIndexTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"entity": "e", "attrs": {"f": ["a", "b"]}})
     assert "must be a scalar" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_entity_index_empty_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "entity_index",
-                {"entity": "e", "attrs": {"f": "v"}}, source_refs=[])
+    tool, before = ProposeEntityIndexTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"entity": "e", "attrs": {"f": "v"}}, source_refs=[])
     assert "at least one source_ref" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_relatedness_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "relatedness", None)
-    assert "non-empty 'target'" in out
+    tool, before = ProposeRelatednessTool, _snapshot(vault_dir, ledger_conn)
+    _call(tool, vault_dir, None)
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_relatedness_blank_target_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "relatedness", {"target": "  "})
+    tool, before = ProposeRelatednessTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"target": "  "})
     assert "non-empty 'target'" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_relatedness_empty_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "relatedness",
-                {"target": "notes/other.md"}, source_refs=[])
+    tool, before = ProposeRelatednessTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"target": "notes/other.md"}, source_refs=[])
     assert "at least one source_ref" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_summary_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "summary", None)
-    assert "requires a payload dict" in out
+    tool, before = ProposeSummaryTool, _snapshot(vault_dir, ledger_conn)
+    _call(tool, vault_dir, None)
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
@@ -157,17 +178,15 @@ def test_summary_empty_assertions_list_rejected_zero_disk(vault_dir, ledger_conn
     list (as opposed to a missing key — that one is pinned in
     test_proposals.py::test_propose_summary_report_refs_rejected) is
     equally a report with no supportable claims."""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "summary",
-                {"form": "report", "body": "b", "assertions": []})
+    tool, before = ProposeSummaryTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"form": "report", "body": "b", "assertions": []})
     assert "non-empty 'assertions' list" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_summary_empty_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "summary",
-                {"form": "cache", "body": "b"}, source_refs=[])
+    tool, before = ProposeSummaryTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"form": "cache", "body": "b"}, source_refs=[])
     assert "at least one source_ref" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
@@ -175,8 +194,8 @@ def test_summary_empty_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
 def test_errata_single_excerpt_rejected_zero_disk(vault_dir, ledger_conn):
     """The plan's named case: one excerpt is a claim, not a
     contradiction — refused at the write entry."""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "errata",
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
                 {"contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"}],
                  "candidate": "k", "rationale": "r"})
@@ -187,8 +206,8 @@ def test_errata_single_excerpt_rejected_zero_disk(vault_dir, ledger_conn):
 def test_errata_missing_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
     """审计 #15（2026-11-24）：errata 曾是唯一不查 source_refs 的动词——
     「缺 refs 会被工具直接拒绝」在两角色 prompt 里是假陈述。补齐写入口校验。"""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "errata",
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
                 {"contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
@@ -199,9 +218,8 @@ def test_errata_missing_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
 
 
 def test_errata_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "errata", None)
-    assert "requires a payload dict" in out
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    _call(tool, vault_dir, None)
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
@@ -209,8 +227,8 @@ def test_errata_excerpt_blank_path_rejected_zero_disk(vault_dir, ledger_conn):
     """Structural half of the known boundary: the excerpt *fields* must
     be non-empty at the write entry (path *existence* is the recorded
     boundary — see the plan's 已知边界)."""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "errata",
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
                 {"contradiction": "c",
                  "excerpts": [{"path": " ", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
@@ -220,36 +238,38 @@ def test_errata_excerpt_blank_path_rejected_zero_disk(vault_dir, ledger_conn):
 
 
 def test_reminder_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "reminder", None)
-    assert "non-empty 'body'" in out
+    tool, before = ProposeReminderTool, _snapshot(vault_dir, ledger_conn)
+    _call(tool, vault_dir, None)
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
 def test_reminder_blank_body_rejected_zero_disk(vault_dir, ledger_conn):
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "reminder", {"body": ""})
+    tool, before = ProposeReminderTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir, {"body": ""})
     assert "non-empty 'body'" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
-def test_unknown_type_rejected_zero_disk(vault_dir, ledger_conn):
-    """Envelope half (existing row: test_proposals.py::test_propose_
-    unknown_type_rejected); kept here so the five-verb grid reads
-    complete: an unknown verb refuses before any per-verb validation."""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "bogus_verb", None, source_refs=[])
-    assert "unknown proposal type" in out
-    _zero_disk(vault_dir, ledger_conn, *before)
+def test_no_entry_for_unknown_or_retired_verbs(vault_dir, ledger_conn):
+    """Envelope half, post-split (spec D1/D6): there is no tool surface for
+    unknown or retired verbs — the family registers exactly the five live
+    names; the envelope gate itself lives in services.create (test_proposals.
+    py::test_create_unknown_type_rejected) and the retired redirects are
+    MCP-only (test_mcp_gate.py)."""
+    from server.agent.tools import TOOL_REGISTRY
+    for ghost in ("propose", "bogus_verb", "link", "correction", "archive"):
+        assert ghost not in TOOL_REGISTRY
+    assert ledger_conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
 
 
 def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn):
     """The plan's named case: a bgagent-style role carrying an auto-tier
     verbs whitelist tries a review-tier verb (errata). Privilege is
-    checked BEFORE payload validation, and the error names the allowed
-    verbs so the model can self-correct. Zero writes, no suggestions/."""
-    tool, before = ProposeTool(), _snapshot(vault_dir, ledger_conn)
-    out = _call(tool, vault_dir, "errata",
+    checked at the top of _execute (payload shape is L1), and the error
+    names the allowed verbs so the model can self-correct. Zero writes,
+    no suggestions/."""
+    before = _snapshot(vault_dir, ledger_conn)
+    out = _call(ProposeErrataTool, vault_dir,
                 {"contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
@@ -260,17 +280,132 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
+# ── audit object 1b: verbatim message grid (schema functions, [r1 P2-1]) ──
+#
+# parse_payload / check_source_refs carry the exact write-entry wording —
+# this is what the MCP channel (the tool surface's L1 layer shares the same
+# validators) returns. Each row = (type, input, expected substring); full
+# strings verbatim from the pre-split _validate_payload.
+
+@pytest.mark.parametrize("type_,payload,needle", [
+    ("entity_index", None, "Error: entity_index requires a payload dict {entity, attrs}"),
+    ("entity_index", {"entity": "   ", "attrs": {"f": "v"}},
+     "Error: entity_index payload requires a non-empty 'entity' field"),
+    ("entity_index", {"entity": "e", "value": "prose"},
+     "Error: entity_index payload must use the structured shape "
+     "{entity, attrs: {field: value}} — the v1 prose shape "
+     "{entity, value} is rejected (D7: values are fields, not narrative)"),
+    ("entity_index", {"entity": "e", "attrs": {}},
+     "Error: entity_index payload requires a non-empty 'attrs' dict {field: scalar value}"),
+    ("entity_index", {"entity": "e", "attrs": {"k": ""}},
+     "Error: entity_index payload attrs['k'] must be a non-empty scalar "
+     "(prose values are forbidden — attrs are fields, not narrative)"),
+    ("entity_index", {"entity": "e", "attrs": {"k": ["a"]}},
+     "Error: entity_index payload attrs['k'] must be a scalar "
+     "(str/int/float/bool), got list — nested structures and prose are "
+     "forbidden (D7: attrs are fields, not narrative)"),
+    ("relatedness", None,
+     "Error: relatedness requires a payload with a non-empty 'target' (the note this one relates to)"),
+    ("relatedness", {"target": " "},
+     "Error: relatedness requires a payload with a non-empty 'target' (the note this one relates to)"),
+    ("summary", None, "Error: summary requires a payload dict with 'form' and 'body'"),
+    ("summary", {}, "Error: summary payload requires 'form': 'cache' or 'report'"),
+    ("summary", {"form": "bogus", "body": "b"},
+     "Error: summary payload requires 'form': 'cache' or 'report'"),
+    ("summary", {"form": "cache", "body": ""},
+     "Error: summary cache form requires a non-empty 'body' (the summary text)"),
+    ("summary", {"form": "report", "body": ""},
+     "Error: summary report form requires a non-empty 'body'"),
+    ("summary", {"form": "report", "body": "b"},
+     "Error: summary report form requires a non-empty 'assertions' list "
+     "[{text, refs}] — every assertion carries its own source refs (D8)"),
+    ("summary", {"form": "report", "body": "b", "assertions": []},
+     "Error: summary report form requires a non-empty 'assertions' list "
+     "[{text, refs}] — every assertion carries its own source refs (D8)"),
+    ("summary", {"form": "report", "body": "b", "assertions": ["x"]},
+     "Error: summary assertion #0 must be a dict {text, refs}"),
+    ("summary", {"form": "report", "body": "b", "assertions": [{"text": " ", "refs": ["a"]}]},
+     "Error: summary assertion #0 requires a non-empty 'text'"),
+    ("summary", {"form": "report", "body": "b", "assertions": [{"text": "t", "refs": ["  "]}]},
+     "Error: summary assertion #0 requires non-empty 'refs' "
+     "(vault-relative paths supporting this assertion — a report "
+     "assertion without refs is rejected, D8)"),
+    ("errata", None,
+     "Error: errata requires a payload dict {contradiction, excerpts, candidate, rationale}"),
+    ("errata", {"contradiction": "", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty 'contradiction' field"),
+    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty 'rationale' field"),
+    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}]},
+     "Error: errata payload requires 'excerpts': a list of at least 2 "
+     "entries [{path, quote, label?}] — one per contradicting passage "
+     "(a single excerpt is a claim, not a contradiction)"),
+    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, "x"]},
+     "Error: errata excerpt #1 must be a dict {path, quote, label?}"),
+    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata excerpt #0 requires a non-empty 'path'"),
+    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "  "}]},
+     "Error: errata excerpt #1 requires a non-empty 'quote' (the verbatim passage)"),
+    ("reminder", None,
+     "Error: reminder requires a payload with a non-empty 'body' (the reminder text)"),
+    ("reminder", {"body": "  "},
+     "Error: reminder requires a payload with a non-empty 'body' (the reminder text)"),
+])
+def test_parse_payload_error_strings_verbatim(type_, payload, needle):
+    """[r1 P2-1] 文案钉：schema 层每个错误串与拆分前 _validate_payload 逐字
+    一致（全等，非子串）。"""
+    parsed, err = parse_payload(type_, payload)
+    assert parsed is None and err is not None
+    assert err == needle
+
+
+def test_parse_payload_scalar_strictness_no_lax_coercion():
+    """禁止 lax 强转：bool 先判（True 是标量不是 int 报错）；"42" 不被当 int
+    拒、原样透传；标量全型通过。"""
+    parsed, err = parse_payload(
+        "entity_index",
+        {"entity": "e", "attrs": {"flag": True, "n": 42, "x": 1.5, "s": "ok", "num": "42"}})
+    assert err is None
+    assert parsed["attrs"] == {"flag": True, "n": 42, "x": 1.5, "s": "ok", "num": "42"}
+
+
+@pytest.mark.parametrize("type_,needle", [
+    ("entity_index", "Error: entity_index requires at least one source_ref "
+     "(the user note the entity is drawn from)"),
+    ("relatedness", "Error: relatedness requires at least one source_ref "
+     "(the note the relation is observed from)"),
+    ("summary", "Error: summary requires at least one source_ref (the note being summarized)"),
+    ("errata", "Error: errata requires at least one source_ref (both sides of the "
+     "contradiction — a contradiction card without provenance cannot be reviewed)"),
+])
+def test_check_source_refs_messages_verbatim(type_, needle):
+    assert check_source_refs(type_, []) == needle
+    assert check_source_refs(type_, ["notes/test.md"]) is None
+
+
+def test_check_source_refs_reminder_exempt():
+    """reminder 是唯一不要求 source_refs 的动词（SOURCE_REF_REQUIRED 契约）。"""
+    assert check_source_refs("reminder", []) is None
+
+
 # ── audit object 2: trusted stamps (structural half) ─────────────────────
 
 def test_envelope_args_surface_has_no_actor_or_run_id():
-    """Actor and run_id cannot be forged by the model: the propose
-    tool's argument schema exposes exactly the five content fields
-    (title required at the pydantic layer; plan 2026-11-26).
+    """Actor and run_id cannot be forged by the model: every family tool's
+    argument schema exposes exactly the four content fields (title required
+    at the pydantic layer; plan 2026-11-26; spec 2026-11-26 §3.2).
     (The stamping half — ctx values winning on the landed record — is
     pinned in test_proposals.py::test_propose_success_auto_and_review
     and test_mcp_gate.py::test_mcp_propose_creates_stamped_record.)"""
-    assert set(ProposeArgs.model_fields) == {
-        "type", "payload", "source_refs", "title", "justification"}
+    for tool_cls in _TOOL_BY_TYPE.values():
+        assert set(tool_cls.args_model.model_fields) == {
+            "payload", "source_refs", "title", "justification"}, tool_cls
 
 
 # ── audit object 4: channel surface (composite check) ────────────────────

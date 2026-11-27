@@ -17,7 +17,9 @@ from __future__ import annotations
 import hashlib
 
 from server.services import proposals
-from server.agent.tools.propose import ProposeTool
+from server.agent.tools.propose_tools import (ProposeEntityIndexTool,
+                                              ProposeErrataTool,
+                                              ProposeRelatednessTool)
 from server.agent.tools.tool import ToolContext
 from server.bgagent.executor import run_executor
 from server.vault.fs.vault_ops import EXCLUDED_INDEX_DIRS
@@ -43,24 +45,23 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
     (vault_dir / "notes" / "other.md").write_bytes(b"# Other\n\nbody text\n")
     before = _user_area(vault_dir)
 
-    tool = ProposeTool()
     ctx = ToolContext(vault_dir=vault_dir, write_source="consolidator",
                       run_id="consolidator-20261026T000000",
                       ledger_conn=ledger_conn)
     # Auto channel: entity_index + relatedness → adopted immediately.
-    assert tool.call(
-        {"type": "entity_index", "title": "e1 字段",
+    assert ProposeEntityIndexTool().call(
+        {"title": "e1 字段",
          "payload": {"entity": "e1", "attrs": {"f": "v"}},
          "source_refs": ["notes/test.md"], "justification": "j"}, ctx
     ).startswith("proposal #")
-    assert tool.call(
-        {"type": "relatedness", "title": "关联建议",
+    assert ProposeRelatednessTool().call(
+        {"title": "关联建议",
          "payload": {"target": "notes/other.md"},
          "source_refs": ["notes/test.md"], "justification": "j"}, ctx
     ).startswith("proposal #")
     # Review channel: errata → awaiting_review, the human adopts it.
-    assert tool.call(
-        {"type": "errata", "title": "两注矛盾",
+    assert ProposeErrataTool().call(
+        {"title": "两注矛盾",
          "payload": {"contradiction": "the notes disagree",
                      "excerpts": [{"path": "notes/test.md", "quote": "A"},
                                   {"path": "notes/other.md", "quote": "B"}],

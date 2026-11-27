@@ -17,6 +17,18 @@ from __future__ import annotations
 # The vault's proposal zone (ledger-only records; zero file writes v2a).
 PROPOSALS_DIR = "suggestions"
 
-# The v2 verb table (the propose tool's envelope validator + the config
+# The v2 verb table (the propose tools' payload validators + the config
 # verbs whitelist both read this).
 VALID_TYPES = frozenset({"entity_index", "relatedness", "summary", "errata", "reminder"})
+
+# The split propose tool family (spec 2026-11-26 §3.3, D1): one strongly
+# typed tool per proposal type, registered under these names. Literal order
+# follows the verb list (entity_index / relatedness / summary / errata /
+# reminder).
+PROPOSE_FAMILY = ("propose_entity_index", "propose_relatedness",
+                  "propose_summary", "propose_errata", "propose_reminder")
+
+# Whitelist-compat alias (D4): a config ``tools:`` entry that expands to the
+# family — NOT a registered tool name. Lives in core so the config legal
+# layer can read it without importing the agent package upward (R5).
+PROPOSE_ALIAS = "propose"
