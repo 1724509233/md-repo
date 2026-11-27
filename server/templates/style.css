@@ -2779,3 +2779,49 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
   .pp-back svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .pp-khint { display: none; }
 }
+
+/* ── 详情分型渲染（spec 2026-11-26 §3.6）：五型 payload 模板。零影纪律不破——
+   全部靠描边/面底色/色相分层（全页唯一影仍是悬浮胶囊）。 */
+/* entity_index：词条名 + field/value 属性表 + source 行 */
+.pp-ent-name { font-family: var(--serif); font-size: 15px; font-weight: 600; color: var(--ink); margin: 2px 0 9px; }
+.pp-attrs { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.pp-attr { display: grid; grid-template-columns: minmax(72px, 32%) 1fr; gap: 10px; padding: 7px 12px; }
+.pp-attr + .pp-attr { border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent); }
+.pp-ak { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.pp-av { font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
+.pp-srcline { display: flex; flex-direction: column; gap: 2px; margin-top: 9px; font-family: var(--mono);
+  font-size: 10.5px; line-height: 1.6; color: color-mix(in srgb, var(--ink-soft) 85%, transparent); word-break: break-all; }
+/* relatedness：双路径边（三态语言 = 来源 chip 的静默版） */
+.pp-edge { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 2px 0 10px; }
+.pp-edge-arrow { font-family: var(--mono); color: color-mix(in srgb, var(--brass) 75%, var(--ink-soft)); flex-shrink: 0; }
+.pp-ref { display: inline-flex; align-items: center; gap: 5px; height: 25px; max-width: 100%; padding: 0 10px;
+  border-radius: 7px; font-size: 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink-soft);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pp-ref.priv { font-style: italic; }
+.pp-ref.del { opacity: .55; }
+.pp-ref .pp-src-del { margin-left: 2px; }
+/* summary：form 徽标 + 断言列表（refs 可点，开来源列） */
+.pp-form { display: inline-flex; align-items: center; height: 18px; margin-left: 7px; padding: 0 8px;
+  border-radius: 999px; font-family: var(--mono); font-size: 10px; font-weight: 400; border: 1px solid; }
+.pp-form-cache { border-color: color-mix(in srgb, #2f6fb2 40%, var(--line)); color: #2f6fb2;
+  background: color-mix(in srgb, #2f6fb2 7%, transparent); }
+.pp-form-report { border-color: color-mix(in srgb, var(--brass) 50%, var(--line)); color: var(--brass);
+  background: color-mix(in srgb, var(--brass) 9%, transparent); }
+.pp-block-t { font-size: 11px; font-weight: 600; letter-spacing: .09em; color: var(--ink-soft); margin: 16px 0 7px; }
+.pp-assert { display: flex; flex-direction: column; gap: 8px; }
+.pp-asrt { border: 1px solid var(--line); border-radius: 9px; background: var(--surface); padding: 9px 12px; }
+.pp-asrt-x { margin: 0; font-size: 13px; line-height: 1.75; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.pp-asrt-refs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.pp-asrt-ref { height: 23px; font-size: 11.5px; padding: 0 9px; }
+.pp-asrt-noref { display: inline-block; margin-top: 7px; font-family: var(--mono); font-size: 10.5px;
+  color: color-mix(in srgb, #a16207 80%, var(--ink-soft)); }
+/* errata：摘录卡（字母位 + 路径 + 引文，黄铜左沿 = 引文语义，同 .pp-md blockquote 语言） */
+.pp-excp { border: 1px solid var(--line); border-left: 3px solid var(--brass); border-radius: 8px;
+  background: var(--surface); padding: 8px 12px; }
+.pp-excp + .pp-excp { margin-top: 7px; }
+.pp-excp-w { display: flex; align-items: baseline; gap: 7px; font-family: var(--mono); font-size: 10.5px;
+  color: var(--ink-soft); flex-wrap: wrap; }
+.pp-excp-w b { color: var(--brass); font-weight: 600; }
+.pp-excp-w code { font-family: var(--mono); font-size: 10.5px; word-break: break-all; }
+.pp-excp-q { margin: 6px 0 0; font-size: 13px; line-height: 1.7; color: var(--ink);
+  white-space: pre-wrap; word-break: break-word; }

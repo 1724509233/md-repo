@@ -203,7 +203,11 @@ export const ProposalsPage = {
     const srcWideMq = window.matchMedia('(min-width: 1280px)')
     const activeSrcIdx = ref(-1)
     const srcList = computed(() => (detail.value && detail.value.source_state) || [])
-    const activeS = computed(() => srcList.value[activeSrcIdx.value] || null)
+    /* 断言列表等 payload 内来源打开时的合成来源条目（source_state 之外的 ref，换卡清零）。
+       allSrc = 来源 chip 行（恒只渲染 srcList）与 L2 激活位（可含合成项）的共同寻址面。 */
+    const srcExtras = ref([])
+    const allSrc = computed(() => srcList.value.concat(srcExtras.value))
+    const activeS = computed(() => allSrc.value[activeSrcIdx.value] || null)
     const docHtml = ref({})                                  // posix ref → 渲染 HTML（进页级缓存）
     const docErr = ref({})                                   // posix ref → 读取失败（不轮询，随换提案重开自然重试）
     const docsMtimes = ref(null)                             // posix ref → mtime（首 hover 懒拉一次）
@@ -241,7 +245,7 @@ export const ProposalsPage = {
       } catch (e) { docsMtimes.value = {} }
     }
     function onSrcClick(si, ev) {
-      const s = srcList.value[si]
+      const s = allSrc.value[si]
       if (!s) return
       if (ev.metaKey || ev.ctrlKey) {                          // L3：已删与隐私无开全文通道
         if (s.exists && !s.privacy) emit('open-doc', s.ref)
@@ -346,6 +350,7 @@ export const ProposalsPage = {
       state.ppTrail = false
       trail.value = []
       trailPrimed.value = false
+      srcExtras.value = []
       closeSrc()
       loadDetail(rel)
     }, { immediate: true })
@@ -358,6 +363,104 @@ export const ProposalsPage = {
       try { s = typeof p === 'string' ? p : JSON.stringify(p, null, 2) } catch (e) { s = String(p) }
       return s.length > 6000 ? s.slice(0, 6000) + '\n…（截断）' : s
     })
+
+    /* ── 详情分型渲染（spec 2026-11-26 §3.6，D7：仅详情抽屉；列表卡/轨迹/动作钮不动）──
+       纯 computed + 模板（零新端点）；payload 非 dict / 缺字段逐层容错——缺哪层少显示
+       哪层，任何一层缺失不得抛。未知/退役类型（存量行）与非对象/空 payload 落裸 JSON
+       兜底（payloadText 旧路径 = 读面容错冻结约束在 UI 的对应物）。 */
+    const PAYLOAD_TEMPLATED = ['entity_index', 'relatedness', 'summary', 'errata', 'reminder']
+    const ERRATA_LETTERS = 'ABCDEFGH'
+    function isPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v) }
+    function viewText(v) {                       // 标量直显；对象/数组 JSON 紧凑形；null/undefined = 空串
+      if (v === null || v === undefined) return ''
+      const t = typeof v
+      if (t === 'string') return v
+      if (t === 'number' || t === 'boolean') return String(v)
+      try { return JSON.stringify(v) } catch (e) { return String(v) }
+    }
+    function refBase(r) {                        // 断言 ref 的 chip 短名（与 srcLabel 同口径的尾段）
+      const segs = String(r || '').split('/')
+      return segs[segs.length - 1] || String(r || '')
+    }
+    const payloadObj = computed(() => {
+      const p = detail.value && detail.value.payload
+      return isPlainObj(p) && Object.keys(p).length ? p : null
+    })
+    const renderKind = computed(() => {
+      const d = detail.value
+      if (!d || !payloadObj.value) return 'raw'
+      return PAYLOAD_TEMPLATED.indexOf(d.type) >= 0 ? d.type : 'raw'
+    })
+    /* entity_index：属性表（field/value 行）+ source 行（source_state 三态掩码口径，
+       禁读响应里的 source_refs 原样键——掩码是展示层纪律） */
+    const entView = computed(() => {
+      if (renderKind.value !== 'entity_index') return null
+      const p = payloadObj.value || {}
+      const attrs = isPlainObj(p.attrs)
+        ? Object.keys(p.attrs).map((k) => ({ k, v: viewText(p.attrs[k]) }))
+        : []
+      return { entity: viewText(p.entity), attrs }
+    })
+    /* relatedness：source_refs[0] → payload.target 双路径（三态标识复用来源 chip 语言；
+       target 无 source_state 佐证 → 恒中性态，不做存在性臆断） */
+    const edgeView = computed(() => {
+      if (renderKind.value !== 'relatedness') return null
+      const p = payloadObj.value || {}
+      const s0 = srcList.value[0] || null
+      return {
+        source: s0 ? {
+          ref: s0.ref, label: srcLabel(s0),
+          del: !s0.exists && !s0.privacy, priv: !!s0.privacy, drift: !!s0.drift,
+        } : null,
+        target: viewText(p.target),
+      }
+    })
+    /* summary：form 徽标（cache/report）+ body 文本块；report 追加断言列表——每条断言
+       的 refs 逐条可点（来源列同通道：ref 已在 source_state 用现有态，否则合成项开列） */
+    const sumView = computed(() => {
+      if (renderKind.value !== 'summary') return null
+      const p = payloadObj.value || {}
+      const form = p.form === 'cache' || p.form === 'report' ? p.form : ''
+      const assertions = Array.isArray(p.assertions)
+        ? p.assertions
+          .map((a) => ({
+            text: isPlainObj(a) ? viewText(a.text) : viewText(a),
+            refs: (isPlainObj(a) && Array.isArray(a.refs) ? a.refs : [])
+              .map((r) => viewText(r)).filter(Boolean),
+          }))
+          .filter((a) => a.text || a.refs.length)
+        : []
+      return { form, body: viewText(p.body), assertions }
+    })
+    function openAssertRef(refStr, ev) {
+      if (!refStr) return
+      const idx = allSrc.value.findIndex((s) => s && s.ref === refStr)
+      if (idx >= 0) { onSrcClick(idx, ev); return }
+      srcExtras.value = srcExtras.value.concat([{ ref: refStr, exists: true, privacy: false, drift: false }])
+      onSrcClick(allSrc.value.length - 1, ev)
+    }
+    /* errata：矛盾 → 摘录（字母位 A/B… + 路径 + 引文，对齐执行器落地卡阅读顺序）
+       → 候选读法 → 理由 */
+    const errataView = computed(() => {
+      if (renderKind.value !== 'errata') return null
+      const p = payloadObj.value || {}
+      const excerpts = Array.isArray(p.excerpts)
+        ? p.excerpts.filter(isPlainObj)
+          .map((e, i) => ({
+            letter: ERRATA_LETTERS[i] || String(i + 1),
+            path: viewText(e.path), quote: viewText(e.quote), label: viewText(e.label),
+          }))
+          .filter((e) => e.path || e.quote)
+        : []
+      return {
+        contradiction: viewText(p.contradiction),
+        excerpts,
+        candidate: viewText(p.candidate),
+        rationale: viewText(p.rationale),
+      }
+    })
+    const reminderBody = computed(() =>
+      (renderKind.value === 'reminder' ? viewText((payloadObj.value || {}).body) : ''))
 
     /* ── 裁决（即发即终，spec §4：无回退面；焦点顺移下张） ── */
     const busy = ref(false)
@@ -438,6 +541,7 @@ export const ProposalsPage = {
       filters, optTypes, optActors, optStatuses, toggleFilter, resetFilters, filterCount, shownCount,
       zhStatus: (s) => STATUS_LABEL[s] || s,
       detail, detailTitle, detailTime, justText, payloadText,
+      renderKind, entView, edgeView, sumView, errataView, reminderBody, refBase, openAssertRef,
       trail, trailLoading, toggleTrail, trailTime,
       busy, adopt, openReject, cancelReject, confirmReject, rsnTa, rejectReason,
       srcList, activeS, activeSrcIdx, srcWide, srcW, l1, activeDocHtml, docErr,
@@ -549,7 +653,77 @@ export const ProposalsPage = {
             <div class="pp-sec-h">说明</div>
             <p class="pp-para" v-if="justText">{{ justText }}</p>
             <p class="pp-para pp-dim" v-else>（这条提案没有附说明）</p>
-            <template v-if="payloadText">
+            <!-- 分型载荷（spec 2026-11-26 §3.6）：五型模板；未知/退役类型与非对象 payload 落裸 JSON 兜底 -->
+            <template v-if="renderKind === 'entity_index'">
+              <div class="pp-sec-h">词条属性</div>
+              <p class="pp-ent-name" v-if="entView.entity">{{ entView.entity }}</p>
+              <div class="pp-attrs" v-if="entView.attrs.length">
+                <div class="pp-attr" v-for="a in entView.attrs" :key="a.k"><span class="pp-ak">{{ a.k }}</span><span class="pp-av">{{ a.v }}</span></div>
+              </div>
+              <p class="pp-para pp-dim" v-else>（没有结构化属性条目）</p>
+              <div class="pp-srcline" v-if="srcList.length">
+                <span v-for="(s, si) in srcList" :key="si">source · {{ srcLabel(s) }}</span>
+              </div>
+            </template>
+            <template v-else-if="renderKind === 'relatedness'">
+              <div class="pp-sec-h">关联边</div>
+              <div class="pp-edge">
+                <span v-if="edgeView.source" class="pp-ref" :class="{ del: edgeView.source.del, priv: edgeView.source.priv }"
+                  :title="edgeView.source.ref || '来源位于隐私区'">{{ edgeView.source.label }}<template v-if="edgeView.source.drift"> ⚠ 提案后源已改</template><span v-if="edgeView.source.del" class="pp-src-del">已删</span></span>
+                <span v-else class="pp-ref priv">（没有来源）</span>
+                <span class="pp-edge-arrow">→</span>
+                <span class="pp-ref" v-if="edgeView.target" :title="edgeView.target">{{ edgeView.target }}</span>
+                <span class="pp-ref priv" v-else>（缺目标路径）</span>
+              </div>
+              <p class="pp-para pp-dim">落地形态 = 关联台账一条边，不写文件。</p>
+            </template>
+            <template v-else-if="renderKind === 'summary'">
+              <div class="pp-sec-h">摘要正文
+                <span class="pp-form" v-if="sumView.form"
+                  :class="sumView.form === 'report' ? 'pp-form-report' : 'pp-form-cache'"
+                  :title="sumView.form === 'report' ? '报告形态：独立报告文件，逐条断言带来源' : '缓存形态：来源文档的可再生摘要槽位'">{{ sumView.form === 'report' ? '报告' : '缓存' }}</span>
+              </div>
+              <p class="pp-para" v-if="sumView.body">{{ sumView.body }}</p>
+              <p class="pp-para pp-dim" v-else>（正文缺失）</p>
+              <template v-if="sumView.assertions.length">
+                <div class="pp-block-t">断言与依据</div>
+                <div class="pp-assert">
+                  <div class="pp-asrt" v-for="(a, ai) in sumView.assertions" :key="ai">
+                    <p class="pp-asrt-x" v-if="a.text">{{ a.text }}</p>
+                    <div class="pp-asrt-refs" v-if="a.refs.length">
+                      <button type="button" class="pp-src pp-asrt-ref" v-for="(r, ri) in a.refs" :key="ri"
+                        data-pp-src-toggle :title="r" :aria-label="'在来源列打开 ' + r"
+                        @click="openAssertRef(r, $event)">{{ refBase(r) }}</button>
+                    </div>
+                    <span class="pp-asrt-noref" v-else>该条无来源</span>
+                  </div>
+                </div>
+              </template>
+            </template>
+            <template v-else-if="renderKind === 'errata'">
+              <div class="pp-sec-h">勘误卡</div>
+              <div class="pp-block-t">矛盾</div>
+              <p class="pp-para" v-if="errataView.contradiction">{{ errataView.contradiction }}</p>
+              <p class="pp-para pp-dim" v-else>（未写明矛盾）</p>
+              <div class="pp-block-t">摘录</div>
+              <div class="pp-excp" v-for="e in errataView.excerpts" :key="e.letter">
+                <div class="pp-excp-w"><b>{{ e.letter }}</b><code>{{ e.path }}</code><span v-if="e.label">· {{ e.label }}</span></div>
+                <p class="pp-excp-q" v-if="e.quote">{{ e.quote }}</p>
+              </div>
+              <p class="pp-para pp-dim" v-if="!errataView.excerpts.length">（没有摘录条目）</p>
+              <div class="pp-block-t">候选读法</div>
+              <p class="pp-para" v-if="errataView.candidate">{{ errataView.candidate }}</p>
+              <p class="pp-para pp-dim" v-else>（缺候选读法）</p>
+              <div class="pp-block-t">理由</div>
+              <p class="pp-para" v-if="errataView.rationale">{{ errataView.rationale }}</p>
+              <p class="pp-para pp-dim" v-else>（缺理由）</p>
+            </template>
+            <template v-else-if="renderKind === 'reminder'">
+              <div class="pp-sec-h">提醒内容</div>
+              <p class="pp-para" v-if="reminderBody">{{ reminderBody }}</p>
+              <p class="pp-para pp-dim" v-else>（内容缺失）</p>
+            </template>
+            <template v-else-if="payloadText">
               <div class="pp-sec-h">载荷摘录</div>
               <pre class="pp-payload">{{ payloadText }}</pre>
             </template>

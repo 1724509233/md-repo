@@ -385,3 +385,94 @@ def test_ai_panel_identity():
     assert "打开/关闭 AI管家" in app and 'v-html="ICONS.bowtie"' in app
     for name, txt in _all_js_texts().items():
         assert "AI 助手" not in txt, f"{name} 旧名残留"
+
+
+# ── 详情分型渲染（spec 2026-11-26 §3.6 / §6 钉 12；D7：仅详情抽屉）─────────────
+
+def test_detail_payload_five_type_templates_exist():
+    """五型模板分支存在且同链互斥；relatedness 双路径箭头；summary 双 form 徽标；
+    errata 对齐执行器落地卡阅读顺序（矛盾→摘录→候选读法→理由）。"""
+    page = _comp("ProposalsPage.js")
+    for t in ("entity_index", "relatedness", "summary", "errata", "reminder"):
+        assert f'v-if="renderKind === \'{t}\'"' in page or \
+               f'v-else-if="renderKind === \'{t}\'"' in page, f"缺 {t} 模板分支"
+    assert "→" in page and "pp-edge" in page                       # relatedness 双路径
+    assert "pp-form-cache" in page and "pp-form-report" in page     # summary form 徽标
+    for tok in ("摘要正文", "断言与依据"):                            # summary 区块
+        assert tok in page, f"summary 模板缺 {tok}"
+    i_mao = page.index("pp-block-t\">矛盾")                          # errata 阅读顺序
+    i_exc = page.index("pp-block-t\">摘录", i_mao)
+    i_can = page.index("pp-block-t\">候选读法", i_exc)
+    i_rat = page.index("pp-block-t\">理由", i_can)
+    assert i_mao < i_exc < i_can < i_rat
+    assert "词条属性" in page and "pp-attrs" in page                 # entity_index 属性表
+    assert "提醒内容" in page                                        # reminder 文本块
+
+
+def test_detail_payload_raw_fallback_kept():
+    """未知/退役类型（存量行）保持裸 JSON 兜底：五分支之后 v-else-if payloadText
+    收尾（读面容错冻结约束的 UI 对应物）。"""
+    page = _comp("ProposalsPage.js")
+    i_rem = page.index('v-else-if="renderKind === \'reminder\'"')
+    i_raw = page.index('v-else-if="payloadText"', i_rem)
+    assert '<pre class="pp-payload">{{ payloadText }}</pre>' in page[i_raw:i_raw + 200]
+    assert "renderKind === 'entity_index'" in page[:i_raw]          # 兜底在全部模板之后
+
+
+def test_detail_payload_defensive_layers():
+    """逐层容错骨架在位：payload 非 dict（isPlainObj 门卫）→ raw；模板 computed 全部
+    先判 renderKind 再解字段；数组一律 Array.isArray 守卫。"""
+    page = _comp("ProposalsPage.js")
+    assert "function isPlainObj" in page
+    assert "isPlainObj(p) && Object.keys(p).length" in page          # 空 dict 也走 raw（旧行为）
+    for guard in ("isPlainObj(p.attrs)", "isPlainObj(p)", "Array.isArray(p.assertions)",
+                  "Array.isArray(p.excerpts)"):
+        assert guard in page, f"缺守卫 {guard}"
+    # 展示层纪律：source_state 掩码口径是唯一来源面——模板/computed 禁读 source_refs 原样键
+    for dead in ("detail.value.source_refs", "detail.source_refs"):
+        assert dead not in page, f"{dead} 绕掩码"
+
+
+def test_detail_payload_no_python_string_apis():
+    """家族钉：本组件新增面禁 Python 串 API（casefold 事故指纹，spec §3.6 红线）。"""
+    page = _comp("ProposalsPage.js")
+    for banned in (".casefold(", ".rstrip(", ".lstrip(", ".endswith(", ".startswith("):
+        assert banned not in page, f"ProposalsPage.js 出现 Python 串 API {banned}"
+
+
+def test_detail_payload_assert_refs_clickable():
+    """summary 断言 refs 逐条可点（开来源列同通道）；合成来源项换卡清零。
+    浮层外点守卫红线（2026-11-23 升格）：新 toggle 入口同次登记豁免链（data-pp-src-toggle）。"""
+    page = _comp("ProposalsPage.js")
+    assert "openAssertRef" in page and "@click=\"openAssertRef(" in page
+    btn = page[page.index('class="pp-src pp-asrt-ref"'):]
+    assert "data-pp-src-toggle" in btn[:300], "断言 ref 钮未登记外点豁免链（浮形态秒关）"
+    assert "srcExtras" in page
+    seg = page[page.index("watch(() => state.ppRel"):]
+    assert "srcExtras.value = []" in seg[:600], "换卡未清合成来源项"
+
+
+def test_detail_payload_templates_js_parses():
+    """语法门：组件按 ES Module 解析（node --check）——跨语言搬运/手滑语法先拦。"""
+    import shutil
+    import subprocess
+    import tempfile
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node missing")
+    import pathlib
+    with tempfile.TemporaryDirectory() as td:
+        dst = pathlib.Path(td) / "ProposalsPage.mjs"
+        dst.write_text(_comp("ProposalsPage.js"), encoding="utf-8")
+        subprocess.run([node, "--check", str(dst)], check=True, timeout=30)
+
+
+def test_detail_payload_styles_present_zero_shadow():
+    """新样式类在 style.css 就位；零影纪律不破（提案分节 box-shadow 恒 1=胶囊）。"""
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    for cls in (".pp-attrs", ".pp-edge", ".pp-ref", ".pp-form-cache", ".pp-form-report",
+                ".pp-assert", ".pp-asrt-ref", ".pp-excp"):
+        assert cls in css, f"style.css 缺 {cls}"
+    m = re.search(r"/\* ═+ 提案独立页[\s\S]*?(?=/\* ═|\Z)", css)
+    assert m.group(0).count("box-shadow") == 1, "分型渲染样式不得引入第二处阴影"
