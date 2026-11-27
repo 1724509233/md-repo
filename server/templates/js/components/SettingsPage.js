@@ -33,7 +33,8 @@
  *   徽标数据源 = 全站 30s 脉搏 state.memoryStatus.agents，打开本段时若尚未到货则静默补拉一次，
  *   失败不报错不阻塞表单。条目表单四分组（基本 / 调度与预算 / 工具 / 模型）；
  *   未建模键（escalation 等）经条目 raw 副本直通：hydrate 存 raw → 保存时非建模键合并回条目，
- *   不可编辑、不可丢；is_executor 条目只读展示（raw 原样直通），不进编辑。
+ *   不可编辑、不可丢；is_executor 条目只读展示（raw 原样直通），不进编辑——
+ *   唯一活字段 = enabled（列表行开关可操作，保存时显式写回两态）。
  *   api_key 每条目独立 touched（三态同 ai 段）；改名实时提示按 spec S3（api_key 清空 + 计权归零）。
  *   复用主智能体模型（spec §6.2）：条目展示位 model_matches_ai → hydrate 落 fromAi 初值（该展示位
  *   只进编辑镜像、绝不入 raw 直通面——新别名条目会把它原样落进 config）；勾选态隐藏模型字段组
@@ -188,10 +189,12 @@ const bgConflict = (e, family) => hasProposeTool(e.tools, family) && e.tools.inc
 // 编辑镜像 → PUT 条目：建模键按表单写值 + raw 非建模键原样直通 + 空标量省略键（铁律③）
 function buildBgEntry(vm, family) {
   const raw = vm.raw && typeof vm.raw === 'object' ? vm.raw : {}
-  // 执行器条目不进编辑：raw 原样直通（剥掩码密钥，缺省=保持原明文）
+  // 执行器条目不进编辑：raw 原样直通（剥掩码密钥，缺省=保持原明文）。
+  // 例外 = enabled：列表行开关对其可操作，两态显式写回（否则开关点了即丢）。
   if (vm.readOnly) {
     const r = JSON.parse(JSON.stringify(raw))
     if (r.model && typeof r.model === 'object') delete r.model.api_key
+    r.enabled = !!vm.enabled
     return r
   }
   const setStr = (o, k, v) => { const s = String(v == null ? '' : v).trim(); if (s) o[k] = s }

@@ -411,6 +411,18 @@ def test_settings_page_propose_family_awareness():
     assert "[/'propose' and 'write_doc'/, 'tools']" in sp
 
 
+def test_settings_page_executor_enabled_survives_save():
+    # 执行器条目 readOnly 直通面的 enabled 例外钉（2026-11-27 排查）：列表行启用开关
+    # 对所有条目可点，但 buildBgEntry 曾把只读条目的表单改动整个丢弃（raw 原样
+    # 直通）→ 开关点了即丢、保存后弹回。 readOnly 分支必须显式写回 enabled 两态。
+    sp = _templates()["SettingsPage.js"]
+    m = re.search(r"if \(vm\.readOnly\) \{(.*?)\n    \}", sp, re.S)
+    assert m, "buildBgEntry readOnly passthrough branch not found"
+    body = m.group(1)
+    assert re.search(r"\.enabled = !!vm\.enabled", body), \
+        "executor readOnly passthrough drops the enabled toggle"
+
+
 def test_doc_actions_shortcut_wiring():
     # 沉浸式壳 T5：docActions 纯函数面（零 Vue——禁 Vue/DOM 全局，只吃注入 + 原生对话框）+
     # Ctrl+S 全局快捷键接线（settings 浮层开着时放行给浮层自身处理——链首 return）。
