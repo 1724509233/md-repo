@@ -485,3 +485,78 @@ def test_detail_payload_styles_present_zero_shadow():
         assert cls in css, f"style.css 缺 {cls}"
     m = re.search(r"/\* ═+ 提案独立页[\s\S]*?(?=/\* ═|\Z)", css)
     assert m.group(0).count("box-shadow") == 1, "分型渲染样式不得引入第二处阴影"
+
+
+# ── 让位动效（pp-anim 设计 2026-11-27，用户批准 v2：边滑让位 + 同语队头）──────────────
+# 让位契约（test_mini_queue_collapse_contract）原样保住：一次性宽度 + 卡切、禁宽度逐帧——
+# 本家族只新增 paint/合成器级件（clip-path/transform/opacity），与「禁 transition: width」互不矛盾。
+
+def test_mini_head_persistent_and_back_button():
+    """同语队头：头行恒渲染（v-if 上收到钮区）、「提案 N」两态同位 → 首卡顶零偏移；
+    mini 态单 » 钮 + 整行热区都走 backToList = emit('pick', null) 单写面（不碰 hash/state）。"""
+    page = _comp("ProposalsPage.js")
+    head = re.search(r'<div class="pp-q-head"[^>]*>', page)
+    assert head and "v-if" not in head.group(0), "头行必须恒渲染（v-if 只许挂钮区）"
+    assert 'class="pp-q-acts" v-if="!mini"' in page, "钮区（筛选/帮助）未挂 !mini"
+    assert 'class="ibtn pp-q-exp"' in page and '@click.stop="backToList"' in page, \
+        "mini 态缺 » 回列表钮或未 .stop（双触发）"
+    assert "@click=\"mini && backToList()\"" in page, "缺 mini 态整行热区"
+    m = re.search(r"function backToList\(\)[^}]*\}", page)
+    assert m and "emit('pick', null)" in m.group(0), "» 必须复用 pick null 单写面"
+    assert "pp-q-exp" in (TPL / "style.css").read_text(encoding="utf-8")
+
+
+def test_yield_anim_wiring_and_guards():
+    """接线：watch(mini) 驱动、ppRun 令牌防串轮、ppAnimSup 压深链首帧、deskMq(1024) 挡堆栈档、
+    reduce-motion 运行时 matchMedia 降级、WAAPI 尾段淡出拆独立线性动画。"""
+    page = _comp("ProposalsPage.js")
+    assert re.search(r"watch\(\s*mini\s*,", page), "mini 未接线动画"
+    for tok in ("ppRun", "ppAnimSup", "ppCancel", "onBeforeUnmount(ppCancel)",
+                "prefers-reduced-motion", "min-width: 1024px", "easing: 'linear'",
+                "pp-ghost", "pp-yield-edge", "pp-yield"):
+        assert tok in page, f"缺 {tok}"
+    # ghost 克隆摘 data-rel：防 step() 的 [data-rel] 焦点查询命中幽灵克隆
+    assert "removeAttribute('data-rel')" in page
+    # 无错峰入场（用户拍板 2026-11-27）：锚点在左侧缝，卡不滑不逐张亮——展开零入场、
+    # 收起整批同亮；逐张 delay 的参数家族不得复活
+    for gone in ("miniStep", "miniCap", "cardStep", "cardCap", "cardDelay", "cardDur"):
+        assert gone not in page, f"错峰入场参数 {gone} 复活"
+
+
+def test_yield_anim_pieces_zero_shadow_and_no_width_frames():
+    """动效件零影（box-shadow 恒 1=胶囊由既有钉守）；幽灵/让位边规则内禁任何 transition
+    （含宽度字面）；.pp-ghost 规则必须排在 .pp-queue 之后（同特异度源码后置者胜，
+    覆写克隆体继承的 position:relative）。"""
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    for cls in (".pp-ghost", ".pp-yield-edge"):
+        rule = re.search(re.escape(cls) + r"\s*\{[^}]*\}", css).group(0)
+        assert "box-shadow" not in rule, cls
+        assert "transition" not in rule, cls
+    assert css.index(".pp-queue {") < css.index(".pp-ghost {"), "幽灵规则须后于 .pp-queue（position 覆写靠源码序）"
+    m = re.search(r"/\* ═+ 提案独立页[\s\S]*?(?=/\* ═|\Z)", css)
+    assert m.group(0).count("box-shadow") == 1
+
+
+def test_mini_head_height_owner_is_title():
+    """零偏移的结构性论证进钉：行高由标题行盒主导——若头行塞入 ≥ 标题行盒的控件，
+    钮区摘除即改行高、偏移复活。故钉「钮高 < 标题行盒」比较关系（非魔数）：
+    行盒 = 15px × 全局 line-height 1.75 = 26.25px，现钮 .ibtn 26px 险过——
+    任何把钮/头行控件加到 ≥26.25px 的改动都会红这里（届时给行盒显式兜底再改钉）。"""
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    ibtn = re.search(r"\.ibtn\s*\{[^}]*\}", css).group(0)
+    m = re.search(r"height:\s*([\d.]+)px", ibtn)
+    assert m, ".ibtn 高度未显式声明"
+    title = re.search(r"\.pp-q-title\s*\{[^}]*\}", css).group(0)
+    fs = re.search(r"font-size:\s*([\d.]+)px", title)
+    assert fs, ".pp-q-title 字号未显式声明"
+    line_box = float(fs.group(1)) * 1.75   # 全局 body line-height: 1.75
+    assert float(m.group(1)) < line_box, \
+        f"钮高 {m.group(1)}px ≥ 标题行盒 {line_box}px——钮将主导头行高，两态等高前提崩塌"
+
+
+def test_mobile_push_duration_aligned():
+    """决策点 B：≤1023 堆栈 push 对齐家族参数 .28s var(--ease)；translateX 钉值不动。"""
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    blk = css[css.index("@media (max-width: 1023px)"):]
+    assert "transform .28s var(--ease)" in blk, "堆栈 push 未对齐家族时长/曲线"
+    assert "translateX(100%)" in blk and "translateX(0)" in blk

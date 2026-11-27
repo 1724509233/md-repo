@@ -163,8 +163,9 @@ export const ProposalsPage = {
     onMounted(() => { window.addEventListener('keydown', onKey); refresh() })
     onBeforeUnmount(() => { window.removeEventListener('keydown', onKey) })
 
-    // 进页重拉（页面 v-show 常驻，离返不留陈旧队列）
-    watch(() => state.view, (v) => { if (v === 'proposals') refresh() })
+    // 进页重拉（页面 v-show 常驻，离返不留陈旧队列）；进页同帧的 mini 翻转（深链/通知改道）
+    // 属「首帧直落」不播让位动画——本帧压制旗标由 watch(mini) 消费，帧尾自动解除。
+    watch(() => state.view, (v) => { if (v === 'proposals') { refresh(); ppNoAnimOnce() } })
 
     /* ── 详情面：getProposal 按需读；换卡即清轨迹（懒加载重取） ── */
     const detail = ref(null)
@@ -335,6 +336,134 @@ export const ProposalsPage = {
       emit('ask', { id: detail.value.id, prefill: buildAskPrefill(detail.value.type, detail.value.status) })
     }
     function backToList() { emit('pick', null) }
+
+    /* ── 让位动效（pp-anim 设计 2026-11-27，用户批准 v2）：一次性宽切换 + 幽灵面 clip 擦除
+       + 黄铜让位边。卡自身不滑——锚点在左侧缝（列边框/队头/卡左缘/首卡顶 Y 全程钉死），
+       位移只归属让位边；卡若滑动=钉住的锚点在动，读作 bug（用户拍板 2026-11-27：
+       两向错峰入场废除——展开零入场，收起整批同亮仅留 +8px 边揭示）。重排红线：容器宽度只在切换帧变一次；动画只动
+       clip-path/transform/opacity（paint/合成器级），零新阴影。≤1023 堆栈 push 自理
+       （transform），此机制只在桌面档播放。
+       WAAPI 坑（预览页实测）：options 的 easing 作用于整体进度而非逐段——多关键帧的尾段
+       淡出必须拆独立线性动画；旧轮异步清理认 RUN 令牌（防快连点误删新轮件）。 ── */
+    const PP_D = {
+      ease: 'cubic-bezier(.32,.72,0,1)',          // = 页面 --ease，一种方言
+      wipeDur: 260, fadeAt: 0.69, edgeC: 260, edgeE: 240,
+      miniDelay: 80, miniDur: 180,                // 迷你卡整批同亮（无错峰）
+      detailDelay: 100, detailDur: 200,
+      revealDur: 240,                             // 展开大卡零入场（clip 揭示即到位）
+      ghostMini: 120, detailExit: 100, rmFade: 120,
+    }
+    const rmq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const deskMq = window.matchMedia('(min-width: 1024px)')
+    const ppCols = ref(null); const ppQueue = ref(null); const ppHead = ref(null)
+    const ppBody = ref(null); const ppDetail = ref(null)
+    let ppRun = 0, ppAnimSup = false
+    let ppAnims = [], ppNodes = []
+    function ppNoAnimOnce() { ppAnimSup = true; nextTick(() => { ppAnimSup = false }) }
+    function ppCancel() {
+      ppAnims.forEach((a) => { try { a.cancel() } catch (e) { /* 已结束 */ } })
+      ppAnims = []
+      ppNodes.forEach((n) => n.remove()); ppNodes = []
+      if (ppQueue.value) ppQueue.value.classList.remove('pp-yield')
+    }
+    function ppAnim(el, frames, opt) {
+      const a = el.animate(frames, { easing: PP_D.ease, fill: 'both', ...opt })
+      ppAnims.push(a); return a
+    }
+    function ppFinish(run) {
+      Promise.all(ppAnims.map((a) => a.finished.catch(() => {}))).then(() => {
+        if (run !== ppRun) return
+        ppCancel()
+      })
+    }
+    /* 幽灵面 = 切换帧前的旧队列快照（绝对定位 out-of-flow，旧宽只排版一次）；摘 data-rel
+       防 step() 的 [data-rel] 查询命中克隆（文档序本已居后，双保险）。
+       注意：本函数族内禁写 `return {`——test_template_calls_are_returned 用最后一个
+       `return {` 定位 setup 返回表，中途出现会截错表（本函数首版就踩过，勿回潮）。 */
+    function ppGhost(oldW) {
+      const q = ppQueue.value; const c = ppCols.value
+      if (!q || !c) return null
+      const g = q.cloneNode(true)
+      g.removeAttribute('id')
+      g.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'))
+      g.querySelectorAll('[data-rel]').forEach((n) => n.removeAttribute('data-rel'))
+      g.classList.add('pp-ghost')
+      g.setAttribute('aria-hidden', 'true')
+      g.style.width = oldW + 'px'
+      const sB = q.querySelector('.pp-q-body'); const gB = g.querySelector('.pp-q-body')
+      if (sB && gB) gB.scrollTop = sB.scrollTop
+      c.appendChild(g); ppNodes.push(g)
+      return g
+    }
+    function ppEdge(leftPx) {
+      const e = document.createElement('div')
+      e.className = 'pp-yield-edge'
+      e.setAttribute('aria-hidden', 'true')
+      e.style.left = leftPx + 'px'
+      ppCols.value.appendChild(e); ppNodes.push(e)
+      return e
+    }
+    /* 只在 mini 旗标真实翻转时播；watch 默认 pre flush：回调处 DOM 尚是旧面 → 先快照，
+       nextTick 落定后再编排（中断=新一轮 ppPlay 同步 cancelRun，续体认令牌自弃）。 */
+    async function ppPlay(dir) {
+      ppCancel()
+      const run = ++ppRun
+      const oldW = ppQueue.value ? Math.round(ppQueue.value.getBoundingClientRect().width) : 0
+      const ghost = ppGhost(oldW)
+      if (!ghost) return
+      await nextTick()
+      if (run !== ppRun) return                       // 快连点竞速：旧续体落直，新轮已接管
+      const d = PP_D
+      const qEl = ppQueue.value; const det = ppDetail.value
+      const body = ppBody.value
+      const tw = qEl ? Math.max(8, Math.round(Math.abs(oldW - qEl.getBoundingClientRect().width))) : 0
+      if (rmq.matches) {                              // reduce-motion：120ms 纯 opacity 交叉淡出
+        ppAnim(ghost, [{ opacity: 1 }, { opacity: 0 }], { duration: d.rmFade, easing: 'linear' })
+        if (body) ppAnim(body, [{ opacity: 0 }, { opacity: 1 }], { duration: d.rmFade, easing: 'linear' })
+        if (det) ppAnim(det, dir === 'c'
+          ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }],
+          { duration: d.rmFade, easing: 'linear' })
+        ppFinish(run); return
+      }
+      if (qEl) qEl.classList.add('pp-yield')          // 擦除进行中：终点边框隐身（边=让位边）
+      if (dir === 'c') {
+        ppAnim(ghost,                               // 幽灵 clip 擦除（单段+页面缓动=整程减速）
+          [{ clipPath: 'inset(0 0 0 0)' }, { clipPath: 'inset(0 ' + tw + 'px 0 0)' }], { duration: d.wipeDur })
+        ppAnim(ghost, [{ opacity: 1, offset: d.fadeAt }, { opacity: 0 }],   // 尾段淡出：独立线性
+          { duration: d.wipeDur, easing: 'linear' })
+        const edge = ppEdge(oldW - 1)
+        ppAnim(edge, [{ transform: 'translateX(0)' }, { transform: 'translateX(-' + tw + 'px)' }], { duration: d.edgeC })
+        ppAnim(edge, [{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }],
+          { duration: d.edgeC, easing: 'linear' })
+        if (body) Array.prototype.forEach.call(body.querySelectorAll('.pp-mt'), (el) =>   // 迷你卡整批同亮，仅 +8px 让位边揭示（无错峰）
+          ppAnim(el, [{ opacity: 0, transform: 'translateX(8px)' }, { opacity: 1, transform: 'translateX(0)' }],
+            { duration: d.miniDur, delay: d.miniDelay }))
+        if (det) ppAnim(det,                                            // 详情接位（决策点 A）：上移 6px + 淡入
+          [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+          { duration: d.detailDur, delay: d.detailDelay })
+      } else {
+        ppAnim(ghost,                                           // 迷你幽灵左扫退场
+          [{ opacity: 1, transform: 'translateX(0)' }, { opacity: 0, transform: 'translateX(-4px)' }], { duration: d.ghostMini })
+        if (det) {                                                  // 详情先退；自身终帧即复现空态（不拖到全场结束）
+          const a = ppAnim(det, [{ opacity: 1 }, { opacity: 0 }], { duration: d.detailExit, easing: 'linear' })
+          a.finished.then(() => { if (run === ppRun) a.cancel() }).catch(() => {})
+        }
+        ;[ppHead.value, body].forEach((el) =>                       // 大面容器 clip 自左向右揭示（子文本按 320 一次排版）
+          el && ppAnim(el, [{ clipPath: 'inset(0 ' + tw + 'px 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: d.revealDur }))
+        const edge = ppEdge(oldW - 1)
+        ppAnim(edge, [{ transform: 'translateX(0)' }, { transform: 'translateX(' + tw + 'px)' }], { duration: d.edgeE })
+        ppAnim(edge, [{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }],
+          { duration: d.edgeE, easing: 'linear' })
+        // 展开大卡零入场：卡贴左缘锚点，clip 揭示到即到位（无 opacity 错峰——用户拍板 2026-11-27）
+      }
+      ppFinish(run)
+    }
+    watch(mini, (m) => {
+      if (ppAnimSup) return                            // 深链/进页同帧翻转 = 首帧直落
+      if (!deskMq.matches) return                      // ≤1023 走堆栈 transform push，无让位件
+      ppPlay(m ? 'c' : 'e')
+    })
+    onBeforeUnmount(ppCancel)                          // 卸载清场：WAAPI 动画 + 幽灵/边节点
     const activeDocHtml = computed(() => (activeS.value && docHtml.value[activeS.value.ref]) || '')
     onMounted(() => {
       srcWideMq.addEventListener('change', onSrcWideChange)
@@ -531,6 +660,7 @@ export const ProposalsPage = {
 
     return {
       state, all, items, selected, mini, select, refresh, loading, loadError,
+      ppCols, ppQueue, ppHead, ppBody, ppDetail,   // 让位动效/队头热区寻址用模板 ref
       relTime, iconOf, zhOf, dotOf, spillOf, STATUS_LABEL, TYPE_ICON_DEFAULT,
       filters, optTypes, optActors, optStatuses, toggleFilter, resetFilters, filterCount, shownCount,
       zhStatus: (s) => STATUS_LABEL[s] || s,
@@ -545,11 +675,13 @@ export const ProposalsPage = {
     }
   },
   template: `
-  <div class="pp-cols" :class="{ open: !!state.ppRel }">
-    <aside class="pp-queue" :class="{ mini }">
-      <div class="pp-q-head" v-if="!mini">
+  <div class="pp-cols" :class="{ open: !!state.ppRel }" ref="ppCols">
+    <aside class="pp-queue" :class="{ mini }" ref="ppQueue">
+      <!-- 同语队头（让位设计 2026-11-27）：行恒渲染保两态等高（首卡顶零偏移）；钮区 !mini 才现，
+           mini 态整行 = 回列表热区（» 钮 .stop 防双触发；backToList 走 pick 空值单写面，旗标归 app） -->
+      <div class="pp-q-head" ref="ppHead" @click="mini && backToList()">
         <span class="pp-q-title">提案 <span class="pp-q-n" v-if="!loading && !loadError">{{ items.length }}</span></span>
-        <span class="pp-q-acts">
+        <span class="pp-q-acts" v-if="!mini">
           <button type="button" class="ibtn" data-pp-toggle title="筛选"
             :class="{ 'pp-on': state.ppFilter }" @click="state.ppHelp = false; state.ppFilter = !state.ppFilter"
             aria-label="筛选提案"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4-2v-4Z"/></svg></button>
@@ -557,6 +689,8 @@ export const ProposalsPage = {
             :class="{ 'pp-on': state.ppHelp }" @click="state.ppFilter = false; state.ppHelp = !state.ppHelp"
             aria-label="键位与操作说明"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 6.2a1.9 1.9 0 1 1 2.9 1.6c-.7.5-1.1.9-1.1 1.7v.3"/><circle cx="8" cy="12.6" r=".7" fill="currentColor" stroke="none"/></svg></button>
         </span>
+        <button v-else type="button" class="ibtn pp-q-exp" aria-label="展开返回列表" title="展开返回列表"
+          @click.stop="backToList"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.5 4 11 8l-3.5 4M3.5 4 7 8l-3.5 4"/></svg></button>
       </div>
 
       <!-- 筛选浮层（z-50 下拉带；零影：边界即分层，全页唯一带影控件是胶囊） -->
@@ -600,7 +734,7 @@ export const ProposalsPage = {
         <div class="pp-hnote">点卡看详情；屏底胶囊采纳或驳回。再点当前迷你卡可滑回列表。</div>
       </div>
 
-      <div class="pp-q-body">
+      <div class="pp-q-body" ref="ppBody">
         <p v-if="loading" class="pp-quiet" role="status">正在载入…</p>
         <p v-else-if="loadError" class="pp-quiet pp-err" role="alert">{{ loadError }}</p>
         <p v-else-if="!items.length" class="pp-quiet">暂无提案</p>
@@ -630,7 +764,7 @@ export const ProposalsPage = {
       <div class="pp-khint"><b>j/k</b> 换卡 · <b>Esc</b> 关浮层</div>
     </aside>
 
-    <section class="pp-detail">
+    <section class="pp-detail" ref="ppDetail">
       <p v-if="!state.ppRel" class="pp-empty">从左侧挑一条提案，详情在这里展开</p>
       <template v-else>
         <!-- 移动堆栈返回钮（≤1023 显形，S8）：复位 = 清选中（app 侧同步 hash） -->

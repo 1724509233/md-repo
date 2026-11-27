@@ -2517,7 +2517,7 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
    队列 320px ⇄ 详情两列工作台；本页无顶栏；页内盒阴影零（悬浮胶囊是唯一浮件，T5 挂）。
    移动堆栈形态（S8）媒体层在 Task 8 补。色谱：黄铜=待审，淡黄铜=待落地(adopted)，
    红=失败，蓝=处理中，灰=终态（merged/rejected/expired）。 */
-.pp-cols { display: flex; height: 100%; overflow: hidden; }
+.pp-cols { display: flex; height: 100%; overflow: hidden; position: relative; }  /* relative：让位幽灵/让位边的锚位母版 */
 .pp-queue { width: 320px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
   border-right: 1px solid var(--line); background: var(--surface); }
 .pp-q-head { display: flex; align-items: center; justify-content: space-between;
@@ -2610,6 +2610,23 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
   border-top: 1px dashed color-mix(in srgb, var(--line) 80%, transparent); padding: 8px 4px 2px; }
 .pp-khint b { font-weight: 600; color: color-mix(in srgb, var(--ink-soft) 85%, transparent); }
 @keyframes ppFaceIn { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+
+/* ── 让位动效（pp-anim 设计 2026-11-27，用户批准 v2）：队列 320 ⇄ 112 =「一次性宽切换 +
+   幽灵面 clip 擦除 + 黄铜让位边 + 面入场 stagger」（js 侧 PP_D 参数表）。重排红线：容器宽度
+   只在切换帧变一次，本块只出 paint/合成器级性质（clip-path/transform/opacity），零新阴影
+   （全页唯一阴影仍=悬浮胶囊，零影纪律由 count 钉守——故本注释不写那个词的英文原形）；
+   .pp-ghost 必须排于 .pp-queue 之后（同特异度后者胜，克隆体继承 .pp-queue 的
+   position:relative 须被 absolute 覆写）。
+   同语队头（mini 态）：行恒渲染、「提案 N」同字号同位——标题行盒（15px×1.75≈26.25）主导行高、
+   26px 钮不主导 → 两态队头等高 → 收起瞬间首卡顶 Y 零偏移（预览页实测 0.0px）；钮区收为 »。 ── */
+.pp-queue.pp-yield { border-right-color: transparent; }   /* 擦除进行中：终点边框隐身，边由让位边代表 */
+.pp-queue.mini .pp-khint { visibility: hidden; }          /* visibility 保高度：mini 列底不跳 */
+.pp-queue.mini .pp-q-head { cursor: pointer; }            /* mini 态整行 = 回列表热区 */
+.pp-q-exp { flex-shrink: 0; }
+.pp-ghost { position: absolute; top: 0; bottom: 0; left: 0; z-index: 12; overflow: hidden; pointer-events: none; }
+.pp-yield-edge { position: absolute; top: 6px; bottom: 6px; width: 2px; z-index: 13; pointer-events: none; border-radius: 2px;
+  /* 名字避让：.pp-edge 已被 relatedness 边容器占用（分型渲染节 + 其测试钉） */
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--brass) 75%, transparent) 18%, color-mix(in srgb, var(--brass) 75%, transparent) 82%, transparent); }
 
 /* ── Task 5 · 筛选/帮助浮层（z-50 下拉带；零影：边界即分层——全页唯一带影控件是胶囊） ── */
 .pp-fpop { position: absolute; left: 10px; right: 10px; top: 46px; z-index: 50;
@@ -2770,7 +2787,7 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 @media (max-width: 1023px) {
   .pp-queue, .pp-queue.mini { width: 100%; flex-shrink: 1; border-right: 0; }
   .pp-detail { position: fixed; inset: 0; z-index: 10; background: var(--paper);
-    transform: translateX(100%); transition: transform .25s ease; }
+    transform: translateX(100%); transition: transform .28s var(--ease); }  /* B：时长/曲线对齐让位家族参数（决策点 B 用户批准） */
   .pp-cols.open .pp-detail { transform: translateX(0); }
   .pp-back { display: inline-flex; align-items: center; gap: 5px; height: 30px;
     margin: 10px 12px 0; padding: 0 12px 0 9px; border-radius: 8px; cursor: pointer;
