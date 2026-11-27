@@ -462,14 +462,10 @@ export const ProposalsPage = {
     const reminderBody = computed(() =>
       (renderKind.value === 'reminder' ? viewText((payloadObj.value || {}).body) : ''))
 
-    /* ── 裁决（即发即终，spec §4：无回退面；焦点顺移下张） ── */
+    /* ── 裁决（即发即终，spec §4：无回退面；焦点停在当前提案——用户拍板 2026-11-27：
+       adopt/reject 后停留当前详情页，只刷新详情；「焦点顺移下张」旧行为废除，
+       它在「当前筛选不含新状态」时会把焦点甩到列表第一条） ── */
     const busy = ref(false)
-    function moveFocusNext() {
-      const list = items.value
-      if (!list.length) { emit('pick', null); return }
-      const i = list.findIndex((p) => p.relpath === state.ppRel)
-      emit('pick', (list[Math.min(list.length - 1, i + 1)] || list[0]).relpath)
-    }
     async function adopt() {
       const rel = state.ppRel
       if (!rel || busy.value) return
@@ -479,7 +475,6 @@ export const ProposalsPage = {
         showToast('已采纳 · 执行器即将处理', 'success')
         await refresh()
         if (state.ppRel === rel) loadDetail(rel)   // 焦点未移也要刷新详情（胶囊按钮随状态收口）
-        moveFocusNext()
       } catch (e) {
         showToast('采纳没成功，请再试一次')
       } finally {
@@ -507,7 +502,6 @@ export const ProposalsPage = {
         showToast('已驳回 · 理由已入轨迹', 'success')
         await refresh()
         if (state.ppRel === rel) loadDetail(rel)   // 同 adopt：焦点未移也要刷新详情
-        moveFocusNext()
       } catch (e) {
         showToast('驳回没成功，请再试一次')
       } finally {

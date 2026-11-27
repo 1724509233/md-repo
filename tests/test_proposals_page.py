@@ -389,6 +389,15 @@ def test_ai_panel_identity():
 
 # ── 详情分型渲染（spec 2026-11-26 §3.6 / §6 钉 12；D7：仅详情抽屉）─────────────
 
+def test_adopt_reject_stays_on_current_detail():
+    """裁决后停留当前详情（用户拍板 2026-11-27）：adopt/confirmReject 成功后
+    只刷新详情、不移焦——旧 moveFocusNext 在「筛选不含新状态」形态会把焦点
+    甩到列表第一条（现场 bug），整个函数随行为废除。"""
+    page = _comp("ProposalsPage.js")
+    assert "moveFocusNext" not in page
+    assert page.count("if (state.ppRel === rel) loadDetail(rel)") == 2
+
+
 def test_detail_payload_five_type_templates_exist():
     """五型模板分支存在且同链互斥；relatedness 双路径箭头；summary 双 form 徽标；
     errata 对齐执行器落地卡阅读顺序（矛盾→摘录→候选读法→理由）。"""
