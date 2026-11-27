@@ -1,11 +1,11 @@
 """Tests for the deterministic executor (reversible-automation v2, P2).
 
 Covers: one happy path per merge handler (entity_index / relatedness /
-summary / errata), structural ValueError → failed, unexpected error →
-stays adopted + errors, no-handler type (reminder) → errors, retired v1
-types (planted 存量) parked in failed with an actionable reason,
-changelog source="executor", merged back-fill, path-traversal guard,
-atomic vault writes.
+summary / errata / reminder no-op), structural ValueError → failed,
+unexpected error → stays adopted + errors, reminder → adopt 即 merged
+(D5: no-op handler, zero landing), retired v1 types (planted 存量) parked
+in failed with an actionable reason, changelog source="executor", merged
+back-fill, path-traversal guard, atomic vault writes.
 
 The executor reads ``status: adopted`` proposal RECORDS from the vault index
 DB (v2a: the suggestions/ files no longer exist — the record IS the state,
@@ -352,15 +352,42 @@ def test_errata_no_payload_failed(vault_dir, ledger_conn):
     assert "errata payload requires" in p["reject_reason"]
 
 
-# ── reminder (no handler by design) ───────────────────────────────────────
+# ── reminder (no-op handler, D5: adopt 即 merged) ─────────────────────────
 
-def test_reminder_no_handler_goes_to_errors(vault_dir, ledger_conn):
+def test_reminder_adopted_merges_as_noop(vault_dir, ledger_conn):
+    """D5 (spec 2026-11-26 §3.5): the console notification card IS the
+    delivery — the executor's only job is to close the loop: the adopted
+    reminder advances to merged with zero errors and zero file landing
+    (the old closed-loop break: no handler → stuck adopted + re-erroring
+    every cycle — is reversed by this pin)."""
+    def _user_tree() -> dict:
+        # .sync/ holds the DBs (they legitimately churn); the zero-landing
+        # claim is about the vault's file surface only.
+        return {p.relative_to(vault_dir): p.read_bytes()
+                for p in vault_dir.rglob("*")
+                if p.is_file() and ".sync" not in p.relative_to(vault_dir).parts}
+
+    before = _user_tree()
     rec = _adopted(vault_dir, ledger_conn, "reminder",
                    payload={"body": "at 07:00"})
     summary = run_executor(vault_dir, ledger_conn)
-    assert summary["merged"] == 0
-    assert any("reminder" in e for e in summary["errors"])
-    assert proposals.record(ledger_conn, rec["id"])["status"] == "adopted"
+    assert summary["merged"] == 1
+    assert summary["errors"] == []
+
+    p = proposals.record(ledger_conn, rec["id"])
+    assert p["status"] == "merged"
+    assert p["merged_at"]
+
+    # The state ledger books the executor's merged transition (advance()).
+    row = ledger_conn.execute(
+        "SELECT actor FROM proposal_transitions "
+        "WHERE proposal_id = ? AND to_status = 'merged'",
+        (rec["id"],)).fetchone()
+    assert row is not None and row["actor"] == "executor"
+
+    # Zero file landing: the vault file surface is byte-identical (no
+    # machine zone).
+    assert _user_tree() == before
 
 
 # ── retired v1 types: parked in failed (存量, no migration) ────────────────

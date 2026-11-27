@@ -28,8 +28,9 @@ Handler coverage (v2 verb table, spec §四):
 - ``errata`` — additive contradiction card ``index/errata/<stem>.md``
   (D6: surface + annotated candidate, single gate; the original text is
   never touched, no pointer added).
-- ``reminder`` — intentionally absent (no landing, v1 design: the console
-  notification card IS the delivery). Recorded in ``errors``, stays adopted.
+- ``reminder`` — no-op merge (D5, spec 2026-11-26 §3.5: adopt 即 merged).
+  The console notification card IS the delivery — zero file landing; the
+  handler exists only so the cycle advances the record to ``merged``.
 
 Snapshot tiers (D12: machine-zone snapshots default OFF in v2b; LLM-unique
 output forced ON in v2a — R2): every handler here runs the forced capture
@@ -49,8 +50,8 @@ Failure taxonomy:
 
 - ``_MergeFailed`` (typed business failure) → the proposal is advanced to
   ``failed`` with the reason, NOT merged.
-- No handler for the type (``reminder``) → recorded in ``errors``, the
-  proposal stays ``adopted`` (never silently swallowed).
+- No handler for the type (unknown future type) → recorded in ``errors``,
+  the proposal stays ``adopted`` (never silently swallowed).
 - ``ValueError`` (structural validation failure, e.g. missing payload or
   empty ``source_refs``) → the proposal itself is defective: advanced to
   ``failed`` with the reason, logged in detail.
@@ -435,11 +436,28 @@ def _merge_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
         finalize(conn, snap, hash_bytes(new_bytes))
 
 
+# ── reminder: no-op merge, adopt 即 merged (D5, spec 2026-11-26 §3.5) ──────
+# The delivery surface = the console notification card: the adopt action
+# (human gate) IS the delivery moment. The executor's only job is to close
+# the loop — run_executor's advance() to ``merged`` books the
+# proposal_transitions state-ledger row. Zero file landing, zero DB writes
+# by this handler; outside the privacy-aware table (surfaces no refs).
+
+def _merge_reminder(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
+    """No-op merge (D5): the console notification card IS the delivery —
+    the adopt action is the human gate and the delivery, so this handler
+    lands nothing (docstring is the whole body). Its existence turns the
+    old closed-loop break (adopted reminders stuck, re-erroring every
+    cycle) into: adopted reminder → merged on the next cycle, booked by
+    advance() in proposal_transitions."""
+
+
 _HANDLERS = {
     "entity_index": _merge_entity_index,
     "relatedness": _merge_relatedness,
     "summary": _merge_summary,
     "errata": _merge_errata,
+    "reminder": _merge_reminder,
 }
 
 # Handlers that render proposal refs into the machine zone (spec
@@ -453,11 +471,12 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
                  privacy_dirs: tuple[str, ...] = ()) -> dict:
     """One executor cycle. Returns {"merged": n, "expired": n, "errors": [...]}.
 
-    See the module docstring for the failure taxonomy. ``reminder`` has no
-    handler by design (no landing) and is reported in ``errors`` without
-    merging. Retired v1 types (link / correction / archive) have no v2
-    handler: their adopted records are parked in ``failed`` with an
-    actionable reason (human processes 存量, no migration — spec §四).
+    See the module docstring for the failure taxonomy. ``reminder`` merges
+    as a no-op (D5, spec 2026-11-26 §3.5: adopt 即 merged — the console
+    notification card IS the delivery, zero landing). Retired v1 types
+    (link / correction / archive) have no v2 handler: their adopted records
+    are parked in ``failed`` with an actionable reason (human processes
+    存量, no migration — spec §四).
 
     ``privacy_dirs`` (spec 2026-11-18 §2.3): the privacy dir list, passed
     to the merge handlers that surface refs into the machine zone
@@ -492,7 +511,8 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
         handler = _HANDLERS.get(p["type"])
         try:
             if handler is None:
-                # No handler (reminder): never silently swallowed.
+                # Unknown type: never silently swallowed (reminder now has
+                # a no-op handler — this branch guards future verb additions).
                 errors.append(f"proposal #{rec_id} ({rel}): no handler for type '{p['type']}'")
                 continue
             if privacy_dirs and p["type"] in _PRIVACY_AWARE:
