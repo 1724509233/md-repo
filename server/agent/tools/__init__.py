@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from .tool import Tool, _check_md_path, _check_optional_path, _tool
+from ...core.constants import PROPOSE_ALIAS
+from .tool import (Tool, _check_md_path, _check_optional_path, _tool,
+                   expand_propose_family)
 from .adopt_proposal import AdoptProposalArgs, AdoptProposalTool
 from .delete_doc import DeleteDocArgs, DeleteDocTool
 from .edit_doc import EditDocArgs, EditDocTool
@@ -91,11 +93,11 @@ def validate_ai_tools_whitelist(tools) -> None:
     if not all(isinstance(t, str) and t for t in tools):
         raise ValueError(
             f"ai.tools must be a list of non-empty strings")
-    bad = [t for t in tools if t not in TOOL_REGISTRY]
+    bad = [t for t in tools if t not in TOOL_REGISTRY and t != PROPOSE_ALIAS]
     if bad:
         raise ValueError(
             f"ai.tools contains unknown tool name(s): {bad} "
-            f"(valid: {sorted(TOOL_REGISTRY)})")
+            f"(valid: {sorted(TOOL_REGISTRY)} + the '{PROPOSE_ALIAS}' family alias)")
 
 
 def validate_bgagent_tools_whitelist(index: int, alias: str, tools) -> None:
@@ -116,11 +118,12 @@ def validate_bgagent_tools_whitelist(index: int, alias: str, tools) -> None:
         raise ValueError(
             f"background_agents[{index}] ({alias}): tools must be a list of "
             f"non-empty strings")
-    bad = [t for t in tools if t not in TOOL_REGISTRY]
+    bad = [t for t in tools if t not in TOOL_REGISTRY and t != PROPOSE_ALIAS]
     if bad:
         raise ValueError(
             f"background_agents[{index}] ({alias}): tools contains unknown "
-            f"tool name(s): {bad} (valid: {sorted(TOOL_REGISTRY)})")
+            f"tool name(s): {bad} (valid: {sorted(TOOL_REGISTRY)} "
+            f"+ the '{PROPOSE_ALIAS}' family alias)")
 
 
 def validate_tool_whitelists(server_cfg=None, bg_agents=None) -> None:
@@ -166,4 +169,5 @@ __all__ = [
     "_check_md_path",
     "_check_optional_path",
     "_tool",
+    "expand_propose_family",
 ]

@@ -97,7 +97,7 @@ def test_ai_membership_error_message_verbatim():
     msg = str(exc.value)
     assert msg == (
         f"ai.tools contains unknown tool name(s): ['nope_tool'] "
-        f"(valid: {sorted(TOOL_REGISTRY)})")
+        f"(valid: {sorted(TOOL_REGISTRY)} + the 'propose' family alias)")
 
 
 def test_bgagent_membership_error_message_verbatim():
@@ -108,7 +108,20 @@ def test_bgagent_membership_error_message_verbatim():
         validate_tool_whitelists(bg_agents=[_Bg(alias="nightly", tools=("nope",))])
     assert str(exc.value) == (
         "background_agents[0] (nightly): tools contains unknown tool name(s): "
-        f"['nope'] (valid: {sorted(TOOL_REGISTRY)})")
+        f"['nope'] (valid: {sorted(TOOL_REGISTRY)} + the 'propose' family alias)")
+
+
+def test_propose_alias_accepted_by_both_validators():
+    """[spec §3.3 D4] 成员校验吃 'propose' 家族别名（真网零迁移承诺的校验侧）；
+    别名与具体成员并存、混形列表同样通过；未知名仍拒。"""
+    from server.agent.tools import validate_tool_whitelists
+
+    validate_tool_whitelists(_Cfg(ai=_Ai(tools=["read_doc", "propose"])))
+    validate_tool_whitelists(bg_agents=[
+        _Bg(alias="cons", tools=("read_doc", "propose", "propose_summary"))])
+    with pytest.raises(ValueError):
+        validate_tool_whitelists(bg_agents=[
+            _Bg(alias="cons", tools=("propose_sumary",))])  # typo 仍拒
 
 
 def test_none_passthrough_semantics():
