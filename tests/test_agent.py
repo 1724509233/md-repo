@@ -1496,6 +1496,27 @@ def test_build_agent_spec_default_all_tools(tmp_path: Path):
     assert set(spec.tools) == set(TOOL_REGISTRY.values())
 
 
+def test_build_agent_spec_expands_propose_alias(tmp_path: Path):
+    """家族别名装配钉（spec 2026-11-26 §3.3 [r1 P0-1]，违者必炸）：
+    ai.tools 含字面 "propose" 时装配出的工具面恒含 5 个 propose_*——
+    校验器认 alias 而装配器不认识 = 加载绿、聊天 KeyError。"""
+    from server.core.constants import PROPOSE_FAMILY
+    from server.routes.agent import _build_agent_spec
+
+    ctx = _spec_ctx(tmp_path, ["read_doc", "propose"])
+    spec = _build_agent_spec(ctx)
+    names = {t.name for t in spec.tools}
+    assert set(PROPOSE_FAMILY) <= names
+    assert "propose" not in names          # 别名不是注册名，绝不漏进工具面
+    assert "read_doc" in names
+
+    # 具体成员与别名并存 → 去重（[r1 P2-2]），不重复注册、不重复下发
+    ctx2 = _spec_ctx(tmp_path, ["propose_summary", "propose"])
+    names2 = [t.name for t in _build_agent_spec(ctx2).tools]
+    assert names2.count("propose_summary") == 1
+    assert set(names2) == set(PROPOSE_FAMILY)
+
+
 def test_tool_result_meta_in_sse_not_in_llm_channel(tmp_path: Path):
     """meta (UI side-channel) rides the SSE tool_result event but never enters
     agent.messages (the LLM channel). The tool stamps ctx.last_meta in _execute;

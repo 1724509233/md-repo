@@ -20,6 +20,7 @@ from ..agent.reminders import (
 from ..agent.runhub import QueueFull, RunHub
 from ..agent.spec import AgentSpec, ModelConfig
 from ..agent.tools import TOOL_REGISTRY
+from ..agent.tools.tool import expand_propose_family
 from ..services.egress import EgressTarget, parse_endpoint, should_record
 from ..core.privacy import DOC_PRIVACY_NOTICE, is_privacy
 from ..vault.db.sessions import (delete_session, get_auto_approve, load_session,
@@ -81,8 +82,13 @@ def _build_agent_spec(ctx) -> AgentSpec:
     ``ctx.ai_config.tools`` is the tool whitelist (validated against
     TOOL_REGISTRY at config load): a list = those tools in config order;
     None (unset) = all tools in registry order (behavior unchanged).
+    The whitelist may name the ``"propose"`` family alias (D4) —
+    ``expand_propose_family`` is the single expansion point (spec §3.3
+    [r1 P0-1]: validator accepting the alias without expanding it here =
+    load-green chat-time KeyError).
     """
-    tools = [TOOL_REGISTRY[n] for n in ctx.ai_config.tools] if ctx.ai_config.tools else list(TOOL_REGISTRY.values())
+    tools = ([TOOL_REGISTRY[n] for n in expand_propose_family(ctx.ai_config.tools, None)]
+             if ctx.ai_config.tools else list(TOOL_REGISTRY.values()))
     # Egress audit (spec 2026-11-18 §3.2/§3.3): interactive channel —
     # run_id is '' (a chat turn, not a batch), actor/channel "agent".
     # The endpoint comes from the server config (trusted stamp). Local

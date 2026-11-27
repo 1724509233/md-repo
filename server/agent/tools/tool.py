@@ -63,6 +63,44 @@ class ToolContext:
     ledger_conn: sqlite3.Connection | None = None
 
 
+# ── Propose-family whitelist expansion (spec 2026-11-26 §3.3, D4) ────────
+
+def expand_propose_family(tools, verbs=None) -> list[str]:
+    """Expand the ``"propose"`` whitelist alias into the five ``propose_*``
+    tool names (config-zero-migration, D4).
+
+    Assembly-point rule (spec [r1 P0-1]): the whitelist validators may accept
+    the alias, but only THIS function turns it into registered tool names —
+    every consumer of ``tools`` (main-agent spec assembly, bgagent run) must
+    run its list through here, or a valid alias config KeyErrors at assembly.
+
+    - ``verbs`` non-None (bgagent run): the family narrows to
+      ``verbs ∩ family`` — types outside the role's verbs are dropped from the
+      model surface entirely (the in-tool verbs gate stays as the double
+      insurance, spec §3.2).
+    - alias coexisting with explicit members → deduplicated, config order
+      preserved (non-family names pass through untouched).
+    """
+    from ...core.constants import PROPOSE_ALIAS, PROPOSE_FAMILY
+    fam = set(PROPOSE_FAMILY)
+    out: list[str] = []
+    for name in tools:
+        if name == PROPOSE_ALIAS:
+            candidates = list(PROPOSE_FAMILY)
+        elif name in fam and verbs is not None \
+                and name[len("propose_"):] not in verbs:
+            continue  # 交集外类型连模型面都不给
+        else:
+            candidates = [name]
+        for cand in candidates:
+            if verbs is not None and cand in fam \
+                    and cand[len("propose_"):] not in verbs:
+                continue
+            if cand not in out:
+                out.append(cand)
+    return out
+
+
 # ── Shared path validators ──────────────────────────────────────────────
 
 def _check_md_path(v: str) -> str:

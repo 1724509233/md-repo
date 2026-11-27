@@ -8,10 +8,17 @@ from pathlib import Path
 import yaml
 from croniter import croniter
 
-from ..core.constants import PROPOSALS_DIR
+from ..core.constants import (PROPOSALS_DIR, PROPOSE_ALIAS, PROPOSE_FAMILY)
 from ..core.types import ModelConfig
 
 logger = logging.getLogger("md-vault.config")
+
+# The propose family as one set (spec 2026-11-26 §3.3): the whitelist alias
+# plus the five registered tool names. The legal-layer gates below are
+# family-aware — a role holding ANY propose_* member is a proposal role.
+# (Reads core.constants, never the agent package — R5 forbids the upward
+# import; the membership check lives in agent.tools.validate_*.)
+_PROPOSE_TOOL_NAMES = frozenset(PROPOSE_FAMILY) | {PROPOSE_ALIAS}
 
 
 # Valid ops for trigger events (change_log op names).
@@ -51,11 +58,13 @@ class BackgroundAgentConfig:
       The executor role (``is_executor``) is exempt — it has no LLM
       tool surface (the framework runs its deterministic loop instead).
     - ``verbs``: proposal-verb whitelist (reversible-automation v2) — a
-      non-empty tuple of proposal types this role may ``propose``
+      non-empty tuple of proposal types this role may propose
       (subset of proposals.VALID_TYPES). Required when ``tools`` contains
-      ``propose`` (undeclared verbs = unrestricted propose is forbidden);
-      absent with no propose in tools = unused. Enforced at the propose
-      tool via ToolContext.verbs.
+      the propose family (the ``propose`` alias or any ``propose_*``
+      member; undeclared verbs = unrestricted proposing is forbidden);
+      absent with no propose-family entry in tools = unused. Enforced at
+      the propose tools via ToolContext.verbs (plus the runner's
+      verbs ∩ family narrowing of the model surface, spec 2026-11-26).
     - ``escalation``: optional law-layer metadata mapping condition keys
       (``zero_recall_candidate``, ``query_gap_detected``) to actions
       (``notify``, ``report``). In v2 the framework enforces escalation
@@ -79,7 +88,7 @@ class BackgroundAgentConfig:
     trigger: dict | None = None
     is_executor: bool = False
     tools: tuple[str, ...] | None = None   # LLM role: None = load error (v2 legal layer); executor exempt
-    verbs: tuple[str, ...] | None = None   # required when tools contains 'propose' (v2 legal layer)
+    verbs: tuple[str, ...] | None = None   # required when tools holds the propose family (alias or any propose_*) — v2 legal layer
     escalation: dict | None = None
 
 
@@ -250,7 +259,8 @@ def load_background_agents(config_path: str, vault_dir: Path) -> list[Background
     invalid cron, missing prompt file, target_dir/report_dir outside the
     vault, overlapping target_dirs (scopes both in a shared writer face are
     exempt), or a v2 legal-layer violation (LLM role without an explicit
-    tools whitelist; propose in tools without verbs; propose + write_doc in
+    tools whitelist; a propose-family entry (alias ``propose`` or any
+    ``propose_*``) without verbs; a propose-family entry + write_doc in
     one role — the executor role is exempt from the legal layer).
     Returns [] when the section is absent.
     """
@@ -326,12 +336,15 @@ def load_background_agents(config_path: str, vault_dir: Path) -> list[Background
                     f"background_agents[{i}] ({alias}): tools is required "
                     f"(v2 legal layer: undeclared tool whitelist = fail-open "
                     f"is forbidden — declare the full list)")
-            if "propose" in tools and verbs is None:
+            # 家族感知（spec 2026-11-26 §3.3）：alias 或任一 propose_* 成员命中
+            # 即提案角色。两铁律错误文案字面不动（SettingsPage.js 定位正则依赖）。
+            has_propose = bool(_PROPOSE_TOOL_NAMES & set(tools))
+            if has_propose and verbs is None:
                 raise ValueError(
                     f"background_agents[{i}] ({alias}): verbs is required when "
                     f"tools contains 'propose' (undeclared verbs = "
                     f"unrestricted propose is forbidden)")
-            if "propose" in tools and "write_doc" in tools:
+            if has_propose and "write_doc" in tools:
                 raise ValueError(
                     f"background_agents[{i}] ({alias}): a role may not hold "
                     f"both 'propose' and 'write_doc' (ADR-0004 boundary line: "

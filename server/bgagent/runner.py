@@ -19,6 +19,7 @@ import yaml
 from ..services import ledger
 from ..agent import Agent, AgentSpec, LoopRuntime, Runtime
 from ..agent.tools import TOOL_REGISTRY
+from ..agent.tools.tool import expand_propose_family
 from ..config import BackgroundAgentConfig
 from ..core.privacy import PrivacyConfig
 from ..services.egress import (EgressTarget, flush_touches, parse_endpoint,
@@ -389,7 +390,10 @@ async def run_once(cfg: BackgroundAgentConfig, vault_dir: Path, *,
                 cfg.alias, run_id, trigger, target_rel, cfg.max_rounds, cfg.timeout_s)
 
     if cfg.tools is not None:
-        tools = filter_tools(cfg.tools)
+        # 模型面即按 verbs ∩ 家族收窄（spec 2026-11-26 §3.2/§3.3）：交集外的
+        # propose_* 型连工具面都不给；ToolContext.verbs 注入保持原样（双保险）。
+        # 交集退化为空时下方 filter_tools fail-fast 接管（§3.3 备案 [r1 P2-2]）。
+        tools = filter_tools(expand_propose_family(cfg.tools, cfg.verbs))
         if not tools:
             # A valid, non-empty whitelist always matches; reaching this is a
             # config error (registry drift) — fail the run, don't run bare.

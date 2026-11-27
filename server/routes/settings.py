@@ -59,7 +59,7 @@ from ..config.doc_io import (
     revision_of,
     save_doc,
 )
-from ..core.constants import VALID_TYPES
+from ..core.constants import PROPOSE_ALIAS, PROPOSE_FAMILY, VALID_TYPES
 from ..services.egress import log_model_endpoints, parse_endpoint
 
 logger = logging.getLogger("md-vault.settings")
@@ -241,6 +241,10 @@ def _get(ctx) -> dict:
             # 设置页展示「允许/询问/拒绝」三态（拒绝 = 不在白名单，非注册表属性）
             "tool_perms": {n: TOOL_REGISTRY[n].permission for n in sorted(TOOL_REGISTRY)},
             "verbs": sorted(VALID_TYPES),
+            # 提案工具族（spec 2026-11-26 §3.3）：白名单兼容别名 + 5 个注册名。
+            # 前端三处家族感知判定（互斥预检 / verbs 键注入 / verbs 编辑器）
+            # 的镜像源——前端另有兜底镜像常量，漂移后果 = 422 提示非错写。
+            "propose_family": [PROPOSE_ALIAS, *PROPOSE_FAMILY],
             # trigger 事件全集随 _meta 下发（Task 9 前端镜像常量的收口点）
             "trigger_ops": sorted(TRIGGER_OPS),
             "restart_fields": list(_RESTART_FIELDS),

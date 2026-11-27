@@ -83,7 +83,7 @@ md-sync 服务端读取 `config.yaml` 的解析包：拆成五个模块，各自
 | `trigger` | `None` | arming 配置（见下） |
 | `is_executor` | `False` | 确定性执行器角色（至多一个，target_dir 不限，免重叠检查） |
 | `tools` | `None` | LLM 角色**必填**工具白名单（缺失 = 加载报错，fail-closed）；executor 豁免 |
-| `verbs` | `None` | `tools` 含 `propose` 时**必填**的 propose 动词白名单 |
+| `verbs` | `None` | `tools` 含提案工具族（别名 `propose` 或任一 `propose_*`）时**必填**的提案动词白名单 |
 | `escalation` | `None` | 升级元数据（condition → action 映射） |
 
 `TRIGGER_OPS = {create, update, delete, move}`；`TRIGGER_DEFAULTS = {arm_count: 3, min_interval_h: 1.0}`。
@@ -106,8 +106,8 @@ md-sync 服务端读取 `config.yaml` 的解析包：拆成五个模块，各自
 - **target_dir 不得重叠**（嵌套即重叠）：**executor 豁免**——其 target_dir 可为 vault 根（天然包含所有 LLM scope，且无 LLM 写面）。共享写者面豁免：`suggestions/`（提案区，零文件落）与 `index/`（机器区：执行器 + 报告通道）双 scope 均在其中 → 豁免互叠。
 - **report_dir 不得重叠**（共享目录会互覆盖报告、互挤剪枝额度；executor 豁免）。
 - **LLM 角色 `tools` 白名单 fail-closed**：未声明（None）= 加载报错，**不会 fail-open 到全部工具**；executor 豁免（无 LLM tool 面）。
-- **`propose` + `write_doc` 不可同角色**（ADR-0004 边界线：提案角色无直接写，终审门不可被绕过）。
-- **`tools` 含 `propose` 时 `verbs` 必填**（未声明 verbs = 无限制 propose，禁止）。
+- **提案工具族 + `write_doc` 不可同角色**（别名 `propose` 或任一 `propose_*` 均算提案角色；ADR-0004 边界线：提案角色无直接写，终审门不可被绕过）。
+- **`tools` 含提案工具族时 `verbs` 必填**（别名或任一 `propose_*` 均触发；未声明 verbs = 无限制提案，禁止。加载器错误文案字面不变，SettingsPage 422 定位正则依赖）。
 - **至多一个 `is_executor`**。
 
 ### arming 配置语义（`trigger`）

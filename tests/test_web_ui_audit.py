@@ -381,6 +381,36 @@ def test_no_python_string_apis_in_frontend_js():    # 家族钉（2026-11-22 真
             assert banned not in src, f"{name}: Python-only string API {banned!r} in frontend JS"
 
 
+def test_settings_page_propose_family_awareness():
+    # 家族钉（spec 2026-11-26 §3.3 [r1 P1-1]/§6-13）：旧单一 'propose' 注册名
+    # 已删。SettingsPage 三处承重判定（bgConflict 互斥预检 / buildBgEntry verbs
+    # 键注入 / verbs 编辑器渲染）必须吃「别名 ∪ 5 个 propose_*」家族集合——
+    # 只认字面 alias 的判定会让「写具体 propose_* 的条目」verbs 编辑器消失
+    # （PUT 键缺省=删除 → 后端 422 → UI 死循环）。
+    sp = _templates()["SettingsPage.js"]
+    # 1) 字面判定清零：任何 tools.includes('propose') 形态（含双引号变体）即红
+    assert re.search(r"tools\.includes\((['\"])propose\1\)", sp) is None, \
+        "literal 'propose' tool check survived the family split"
+    # 2) 家族判定在场：helper + 兜底镜像常量（meta.propose_family 缺席时吃镜像）
+    assert "const hasProposeTool = (tools, family)" in sp
+    assert "PROPOSE_FAMILY_MIRROR" in sp
+    for name in ("propose_entity_index", "propose_relatedness", "propose_summary",
+                 "propose_errata", "propose_reminder"):
+        assert name in sp, f"family member {name} missing from mirror/TOOL_CN"
+    # 3) 三处判定全部走 helper（bgConflict / buildBgEntry / 模板 verbs 编辑器）
+    assert "hasProposeTool(e.tools, family) && e.tools.includes('write_doc')" in sp
+    assert "hasProposeTool(vm.tools, family)" in sp
+    assert "hasProposeTool(bgForm.tools, meta.propose_family)" in sp
+    # 4) TOOL_CN 5 新名齐备（chip 中文名兜底）
+    m = re.search(r"const TOOL_CN = \{(.*?)\n\}", sp, re.S)
+    assert m, "TOOL_CN not found"
+    for name in ("propose_entity_index:", "propose_relatedness:", "propose_summary:",
+                 "propose_errata:", "propose_reminder:"):
+        assert name in m.group(1), f"TOOL_CN missing {name}"
+    # 5) 互斥错误定位正则不吃家族化——加载器错误文案字面依赖，必须原样在场
+    assert "[/'propose' and 'write_doc'/, 'tools']" in sp
+
+
 def test_doc_actions_shortcut_wiring():
     # 沉浸式壳 T5：docActions 纯函数面（零 Vue——禁 Vue/DOM 全局，只吃注入 + 原生对话框）+
     # Ctrl+S 全局快捷键接线（settings 浮层开着时放行给浮层自身处理——链首 return）。

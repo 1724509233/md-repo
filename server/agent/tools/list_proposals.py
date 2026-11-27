@@ -20,7 +20,7 @@ class ListProposalsArgs(BaseModel):
     """读提案通道账本（只读）。按日期/状态/类型/actor 过滤；返回最新在前（最新必在窗内），附 by_status 全量计数摘要。查「待我处理」用 status="awaiting_review"。"""
     status: str | None = Field(
         default=None,
-        description='按状态过滤：awaiting_review=待人工裁决队列（查积压看它）；adopted=已采纳（执行器合并或免审直采），无需再处理；pending/processing 是瞬态——propose 同步推进，查询恒空；rejected/expired/failed=已关闭',
+        description='按状态过滤：awaiting_review=待人工裁决队列（查积压看它）；adopted=已采纳（执行器合并或免审直采），无需再处理；pending/processing 是瞬态——提案工具同步推进，查询恒空；rejected/expired/failed=已关闭',
     )
     type: str | None = Field(
         default=None,

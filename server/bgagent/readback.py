@@ -9,9 +9,9 @@ declares ``ReadbackSystemReminder`` in ``AgentSpec.system_reminders``; the
 gate + section builders live in this module.
 
 Gate (R1): block-level ``has_propose`` — a role whose effective tool surface
-lacks ``propose`` gets no readback at all (render() → None). Sections 1/2
-read the ledger conn; section 3 reads the index conn; they degrade
-independently (S4).
+lacks the propose family (``propose_*`` members / alias) gets no readback at
+all (render() → None). Sections 1/2 read the ledger conn; section 3 reads the
+index conn; they degrade independently (S4).
 """
 from __future__ import annotations
 
@@ -21,10 +21,16 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ..agent.reminders import SystemReminder
+from ..core.constants import PROPOSE_ALIAS, PROPOSE_FAMILY
 
 logger = logging.getLogger("md-vault.bgagent")
 
 READBACK_TOP_N = 5  # readback entries are bounded (top N + truncation marker)
+
+# Family-aware gate vocabulary (spec 2026-11-26 §3.3): the alias (a raw
+# whitelist form) plus the five registered tool names — a run's effective
+# surface carries family members, a hand-built RoleCtx may carry the alias.
+_PROPOSE_TOOL_NAMES = frozenset(PROPOSE_FAMILY) | {PROPOSE_ALIAS}
 
 
 @dataclass(frozen=True)
@@ -49,8 +55,9 @@ class _Section:
 
 def has_propose(ctx: RoleCtx) -> bool:
     """Block-level gate (R1): the role can act on the readback only if its
-    effective tool surface includes ``propose``."""
-    return "propose" in ctx.tools
+    effective tool surface carries the propose family (spec 2026-11-26
+    §3.3: any ``propose_*`` member — or the raw whitelist alias — passes)."""
+    return bool(ctx.tools & _PROPOSE_TOOL_NAMES)
 
 
 def _build_proposal_section(ctx: RoleCtx) -> list[str] | None:

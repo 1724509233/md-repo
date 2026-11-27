@@ -24,6 +24,7 @@ ai:
   context_window: 131072
   temperature: 0.7
   # tools: [read_doc, search_docs, propose]  # 可选：工具白名单；缺省 = 全部工具；未知名/空列表启动报错
+  #   （propose = 提案工具族别名，展开为 5 个 propose_*；也可逐个写具体名如 propose_summary）
   # confirm_timeout: 300  # ask 确认超时（秒）：确认框无人应答超时自动拒绝（运行脱离连接 spec §2）
 
 # 隐私目录名单（可选）— 目录级模型面读边界：名单内首段目录对 agent /
@@ -38,8 +39,8 @@ ai:
 # 后台定时 agent（可选）— 各自独立 cron / provider / prompt
 # 启动时 fail-fast 校验：alias 唯一、cron 合法、prompt 文件存在、
 # target_dir 在 vault 内且各 agent 互不重叠（共享面豁免：suggestions/ 提案区、index/ 机器区）
-# v2 法律层（LLM 角色）：tools 必须显式声明（无 fail-open 默认）；tools 含 propose
-# 必须配 verbs；propose 与 write_doc 不得同持（ADR-0004 分界线）。executor 角色豁免。
+# v2 法律层（LLM 角色）：tools 必须显式声明（无 fail-open 默认）；tools 含提案工具族
+# （别名 propose 或任一 propose_*）必须配 verbs；提案族与 write_doc 不得同持（ADR-0004 分界线）。executor 角色豁免。
 background_agents:
   # 角色 = 索引维护 + 冗余观察（bgagent 通道无删除权、白名单无移动权，v2 法律层；
   # 合并/搬动 = 人的动作，角色只产「建议合并/移动」清单）
@@ -81,7 +82,7 @@ background_agents:
   #   budget_runs_per_day: 3
   #   budget_max_proposals: 5
   #   tools: [read_doc, search_docs, list_files, recent_changes,
-  #           get_related_docs, recall_stats, propose]   # 读×6 + propose；不持 write_doc（分界线）
+  #           get_related_docs, recall_stats, propose]   # 读×6 + propose（族别名，可换写具体 propose_*）；不持 write_doc（分界线）
   #   verbs: [entity_index, relatedness, summary]   # propose 动词白名单（errata 归矛盾批注 proofreader——角色分工见 consolidator.md）
   #   trigger:
   #     events: [create]
@@ -108,7 +109,7 @@ background_agents:
   #   timeout_s: 1800
   #   budget_runs_per_day: 2
   #   budget_max_proposals: 3
-  #   tools: [read_doc, search_docs, list_files, get_related_docs, propose]
+  #   tools: [read_doc, search_docs, list_files, get_related_docs, propose]   # 别名 = 5 个 propose_* 全展开；模型面按 verbs ∩ 家族收窄，本条实际只给 propose_errata
   #   verbs: [errata]
   #   model:
   #     provider: openai
@@ -141,7 +142,7 @@ background_agents:
 # 召回治理：旁路读取 recall 遥测（不经检索接口）、分桶判断，产**只读报告**
 # （「N 篇 90 天未动，建议归档」——v2：archive 动词退役，自动化不搬用户区文件，
 # 搬动 = 人在 Obsidian 拖）。报告通道（ADR-0004）：write_doc 写机器区
-# index/reports/sentinel/YYYY-MM-DD.md；不产提案、不持 propose（分界线）。
+# index/reports/sentinel/YYYY-MM-DD.md；不产提案、不持提案工具族（分界线）。
 # trigger.source: recall = 从召回账本武装（metric: failed_or_low = 失败查询
 # + 低分命中计数，合成流量不计入）；cron 保留为每周心跳（复盘不靠自觉）。
 # tools 白名单 = 行为维度授权（v2 法律层：必须显式声明，无 fail-open 默认）。
@@ -162,7 +163,7 @@ background_agents:
 #     arm_count: 10
 #     min_interval_h: 24
 #   tools: [read_doc, search_docs, list_files, recent_changes,
-#           get_related_docs, recall_stats, recall_feedback_stats, write_doc]   # 报告通道：write_doc 仅写 index/ 只读报告；不持 propose（recall_stats = 召回质量 / recall_feedback_stats = 回答质量，D23）
+#           get_related_docs, recall_stats, recall_feedback_stats, write_doc]   # 报告通道：write_doc 仅写 index/ 只读报告；不持任何 propose_*（recall_stats = 召回质量 / recall_feedback_stats = 回答质量，D23）
 #   model:
 #     provider: openai
 #     model_id: qwen2.5:14b
@@ -172,7 +173,7 @@ background_agents:
 # ── 记忆运行时：历史回顾（narrator，示例，取消注释启用）──────────────────
 # 周频纯 cron 心跳（无 trigger）：读 changelog + 近期情景，write_doc 产只读周报
 # index/reports/narrator/YYYY-MM-DD.md（daily slot 幂等覆盖）。报告通道（ADR-0004）：
-# 不产提案、不持 propose（ADR-0004 分界线；周期性问题 = 进周报待人处理）。
+# 不产提案、不持提案工具族（ADR-0004 分界线；周期性问题 = 进周报待人处理）。
 # - name: "历史回顾"
 #   alias: narrator
 #   enabled: true
@@ -185,7 +186,7 @@ background_agents:
 #   budget_runs_per_day: 1
 #   budget_max_proposals: 0
 #   tools: [read_doc, search_docs, list_files, recent_changes,
-#           get_related_docs, recall_stats, list_proposals, write_doc]   # 读×7 + write_doc（报告通道）；不持 propose；list_proposals = 积压/失败计数单源
+#           get_related_docs, recall_stats, list_proposals, write_doc]   # 读×7 + write_doc（报告通道）；不持任何 propose_*；list_proposals = 积压/失败计数单源
 #   model:
 #     provider: openai
 #     model_id: qwen2.5:14b
@@ -217,7 +218,7 @@ background_agents:
 #   budget_runs_per_day: 1
 #   budget_max_proposals: 5          # prompt 义务值（≤5 条写进 prompt 方法论）——全仓无执行点，非机制
 #   tools: [read_doc, search_docs, list_files, get_related_docs,
-#           recent_changes, list_proposals, propose]  # 读×6 + propose（list_proposals = 防重③对账）；不持 write_doc（分界线，ADR-0004）
+#           recent_changes, list_proposals, propose]  # 读×6 + propose（族别名；模型面按 verbs ∩ 家族收窄，本条实际只给 propose_summary。list_proposals = 防重③对账）；不持 write_doc（分界线，ADR-0004）
 #   verbs: [summary]                # 四操作全 summary 型（r1.8：entity_index/errata/relatedness 均不进 verbs；落地=人 adopt 后手改 个人记忆.md）
 #   model:                           # 本地档建议：reminder 含中断轮思考全文，选云端=思考出域（egress 台账兜底，红线 7 知情决策）
 #     provider: openai

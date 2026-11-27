@@ -184,32 +184,67 @@ def _mcp_edit(vault_dir: Path, db_conn, path: str, old_string: str, new_string: 
 def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[str],
                  title: str, justification: str = "", privacy=None,
                  db_conn=None, ledger_conn=None) -> str:
-    """The MCP channel's propose entry (oracle gate P0-Q6a).
+    """The MCP channel's propose entry (oracle gate P0-Q6a), direct to the
+    service layer (spec 2026-11-26 D2: no longer through the tool layer).
 
-    Restores the external proposal channel after the P0 cutover: the external
-    agent proposes through the same record pipeline as every other channel —
-    trusted stamps (write_source="mcp" is the ledger's source convention),
-    no run stamp (stdio has no bgagent run), unrestricted verbs, full
-    envelope + per-verb validation. Returns the tool's result string.
+    The external agent proposes through the same record pipeline as every
+    other channel — trusted stamps (write_source="mcp" is the ledger's source
+    convention), no run stamp (stdio has no bgagent run), unrestricted verbs.
+    The sequence is the tool family's, relocated: retired redirect
+    (``RETIRED_REDIRECTS`` — the retired verbs stay on the EXTERNAL surface
+    only, [r1 P0-3]) → envelope (VALID_TYPES) → ``parse_payload`` (pydantic
+    schema module; error wording verbatim per §3.1) → ``check_source_refs`` →
+    ``create`` + ``process_proposal``. Success and DB-unavailable strings are
+    verbatim [r1 P2-6].
 
-    ``privacy`` (spec 2026-11-18 §2.2): the process-wide PrivacyConfig,
-    carried on the ToolContext (channel entry injects it, never model-set).
-    ``db_conn``/``ledger_conn`` (card 11, 案 β): the stdio process's own
-    registered pair, passed in from the tool wrapper (channel-entry
-    injection; the tool never fetches the registry itself).
+    ``privacy``/``db_conn`` are kept for the tool-wrapper signature (channel
+    entry passes them); the proposal pipeline reads neither (v2a: ledger
+    records, zero file-landing — no read boundary engages).
 
-    ``title`` (plan 2026-11-26): required on both write channels; the soft
-    normalization (first non-empty line, stripped, hard-truncated to 80)
-    lives in the tool layer, not here — the channel entry passes it through.
+    ``title``: the soft normalization (first non-empty line, stripped,
+    hard-truncated to 80) lives in ``proposals.create`` (spec §3.1) — the
+    channel entry passes the raw argument through.
     """
-    from server.agent.tools.propose import ProposeTool
-    from server.agent.tools.tool import ToolContext
+    from server.core.constants import VALID_TYPES
+    from server.services.proposal_schema import (RETIRED_REDIRECTS,
+                                                  check_source_refs,
+                                                  parse_payload)
+    from server.services.proposals import create, process_proposal
 
-    return ProposeTool().call(
-        {"type": type, "payload": payload, "source_refs": source_refs,
-         "title": title, "justification": justification},
-        ToolContext(vault_dir=vault_dir, write_source="mcp", privacy=privacy,
-                    db_conn=db_conn, ledger_conn=ledger_conn))
+    # 1. retired verbs → operational redirect (external surface only)
+    if type in RETIRED_REDIRECTS:
+        return f"Error: {RETIRED_REDIRECTS[type]}"
+
+    # 2. envelope (wording verbatim from the pre-split tool)
+    if type not in VALID_TYPES:
+        return (f"Error: unknown proposal type '{type}'. "
+                f"Valid types: {', '.join(sorted(VALID_TYPES))}")
+
+    # 3. per-type payload schema (pydantic; pass-through: the returned dict
+    #    IS the payload object, extra keys land unchanged in the record)
+    parsed, err = parse_payload(type, payload)
+    if err is not None:
+        return err
+
+    # 4. source_refs gate (per-type wording, verbatim contract)
+    err = check_source_refs(type, list(source_refs or []))
+    if err is not None:
+        return err
+
+    # 5. insert (pending) → process (adopted/awaiting_review per tier)
+    if ledger_conn is None:
+        return "Error: proposal database unavailable (server DB not initialized)"
+
+    try:
+        rec = create(ledger_conn, vault_dir, type, "mcp", "",
+                     list(source_refs or []), justification, parsed,
+                     title=title)
+        final = process_proposal(ledger_conn, vault_dir, rec["id"], actor="mcp")
+    except ValueError as e:
+        return f"Error: {e}"
+
+    return (f"proposal #{rec['id']} created → {rec['relpath']} "
+            f"(status: {final['status']})")
 
 
 def _mcp_log_recall(query: str, tier: str, results: list) -> None:

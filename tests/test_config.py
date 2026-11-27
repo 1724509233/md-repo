@@ -307,6 +307,8 @@ def test_five_role_config_loads_clean(tmp_path: Path):
     for name in ("consolidator", "proofreader", "executor", "sentinel", "narrator"):
         (tmp_path / f"prompt_{name}.md").write_text(name, encoding="utf-8")
     cfg_file = tmp_path / "config.yaml"
+    # 家族两形并存（spec 2026-11-26 D3/D4 零迁移）：consolidator 走 propose
+    # 别名，proofreader 写具体成员 propose_summary——加载器都原样存 raw。
     cfg_file.write_text(
         "background_agents:\n"
         "  - alias: consolidator\n"
@@ -323,7 +325,7 @@ def test_five_role_config_loads_clean(tmp_path: Path):
         "    target_dir: suggestions\n"
         "    prompt: prompt_proofreader.md\n"
         "    report_dir: .reports/proofreader\n"
-        "    tools: [read_doc, search_docs, list_files, get_related_docs, propose]\n"
+        "    tools: [read_doc, search_docs, list_files, get_related_docs, propose_errata]\n"
         "    verbs: [errata]\n"
         "    model:\n"
         "      model_id: m\n"

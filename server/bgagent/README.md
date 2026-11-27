@@ -110,8 +110,8 @@ bgagent 承载 memory-runtime 的功能角色；角色 prompt 在 `server/prompt
 基础字段 + memory-runtime 增项（全部带默认，老配置不受影响）；`server/config/README.md` 有完整字段表与 fail-fast 口径，此处只列要点：
 
 - **基础**：`name` / `alias`（唯一）/ `enabled` / `cron`（5 段标准 cron，server 时区）/ `target_dir`（vault 相对路径）/ `prompt`（相对 config.yaml 目录）/ `report_dir`（空 = 默认）/ `max_rounds` / `timeout_s` / `model`（独立 provider 配置，必填，不复用 `ai:` 段）。
-- **memory-runtime 增项**：`budget_runs_per_day`（默认 3）/ `budget_max_proposals`（默认 5，cap 是法）/ `trigger`（`source: change` → `{events, arm_count, min_interval_h, low_score?}`；`source: recall` → `{metric: "failed_or_low", arm_count, min_interval_h, low_score?}`）/ `is_executor`（至多一个）/ `tools`（LLM 角色必填工具白名单）/ `verbs`（propose 动词白名单）/ `escalation`。
-- **合法层 fail-fast**（加载期报错，不裸跑）：alias 唯一；`target_dir` 不得重叠（executor 豁免）；LLM 角色 `tools` fail-closed（未声明 = 报错，**不** fail-open 到全部工具）；`propose` 与 `write_doc` 不得同角色（ADR-0004 边界线）；至多一个 `is_executor`。
+- **memory-runtime 增项**：`budget_runs_per_day`（默认 3）/ `budget_max_proposals`（默认 5，cap 是法）/ `trigger`（`source: change` → `{events, arm_count, min_interval_h, low_score?}`；`source: recall` → `{metric: "failed_or_low", arm_count, min_interval_h, low_score?}`）/ `is_executor`（至多一个）/ `tools`（LLM 角色必填工具白名单；`propose` 为提案工具族别名，装配期展开为 5 个 `propose_*`，亦可写具体名）/ `verbs`（提案动词白名单）/ `escalation`。
+- **合法层 fail-fast**（加载期报错，不裸跑）：alias 唯一；`target_dir` 不得重叠（executor 豁免）；LLM 角色 `tools` fail-closed（未声明 = 报错，**不** fail-open 到全部工具）；提案工具族（别名或任一 `propose_*`）与 `write_doc` 不得同角色（ADR-0004 边界线）；至多一个 `is_executor`。
 
 ### 双账本 + 写归因
 
@@ -161,8 +161,8 @@ background_agents:
       model_id: qwen2.5:14b
       base_url: "http://localhost:11434/v1"
       api_key: ""
-    tools: [read_doc, search_docs, list_files, recent_changes, recall_stats, propose]  # LLM 角色必填
-    verbs: [summary]                 # propose 动词白名单（含 propose 时必填）
+    tools: [read_doc, search_docs, list_files, recent_changes, recall_stats, propose]  # LLM 角色必填（propose = 族别名，可换写具体 propose_*）
+    verbs: [summary]                 # 提案动词白名单（含提案族时必填；run 组装时模型面按 verbs ∩ 家族收窄）
     trigger:                         # 事件 arming（可选；缺省 = 纯 cron）
       source: recall                 # recall-source：复盘 heartbeat 无条件跑
       metric: failed_or_low

@@ -147,11 +147,10 @@ def test_spec_built_with_auto_approve_and_scope(tmp_path: Path):
     assert spec.write_scope == cfg.target_dir
     assert spec.report_dir == cfg.report_dir
     assert spec.max_rounds == 5
-    # 15 = full registry (16) minus delete_doc (bgagent channel
+    # 19 = full registry (20) minus delete_doc (bgagent channel
     # hard-removal, spec §3.2/D3: registry is the mechanism, config
-    # whitelist is hygiene). 2026-11-14: registry grew 15→16 (D23:
-    # recall_feedback_stats split from recall_stats).
-    assert len(spec.tools) == 15
+    # whitelist is hygiene). 2026-11-26: propose 分型拆分 registry 16→20.
+    assert len(spec.tools) == 19
     assert not any(t.name == "delete_doc" for t in spec.tools)
     assert spec.system_prompt.startswith("you are a test organizer")
     assert "当前时间：" in spec.system_prompt  # runner 注入运行开始时间（分钟精度）

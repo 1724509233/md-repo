@@ -475,7 +475,7 @@ def test_tool_registry_has_no_abort_log_read_path():
     from server.agent.tools import TOOL_REGISTRY
     import server.agent.tools as tools_pkg
 
-    assert len(TOOL_REGISTRY) == 16
+    assert len(TOOL_REGISTRY) == 20  # 2026-11-26 分型拆分：16 → 20（propose → 5 个 propose_*）
     tools_dir = Path(tools_pkg.__file__).parent
     for f in tools_dir.glob("*.py"):
         src = f.read_text(encoding="utf-8")
@@ -1058,47 +1058,50 @@ def test_role_gate_non_pipeline_alias_zero_injection(tmp_path, ledger_conn):
 
 
 def test_abort_analyzer_verb_gate(vault_dir, ledger_conn):
-    """卡 B verbs 终值门控（spec r1.5 M1：verbs 真门控）：
-    [summary, entity_index, errata] 三型全可提（abort 源提案 refs 含
-    abort_log 章居非首位）；relatedness 被拒（明确不进 verbs，仅作读面
-    对照）且零写入。"""
-    from server.agent.tools.propose import ProposeTool
+    """分型工具直调钉（spec 2026-11-26 §6-8，D3 语义最终落点）：每个
+    propose_* 工具两态——ctx.verbs 含本型 → 提案落账；ctx.verbs 不含本型 →
+    拒绝且零写入。旧单工具 ProposeTool 直构形随分型拆分退役。
+    （abort 源提案 refs 含 abort_log 章居非首位——定序纪律照常携带。）"""
+    from server.agent.tools import TOOL_REGISTRY
     from server.agent.tools.tool import ToolContext
+    from server.core.constants import PROPOSE_FAMILY
 
-    ctx = ToolContext(vault_dir=vault_dir, write_source="abort-analyzer",
-                      run_id="abort-analyzer-test",
-                      verbs=("summary", "entity_index", "errata"),
-                      ledger_conn=ledger_conn)
-    tool = ProposeTool()
+    payloads = {
+        "entity_index": {"entity": "偏好X", "attrs": {"口径": "乙"}},
+        "relatedness": {"target": "notes/b.md"},
+        "summary": {"form": "cache", "body": "b"},
+        "errata": {"contradiction": "c", "candidate": "d", "rationale": "r",
+                   "excerpts": [{"path": "index/entities.md", "quote": "q1"},
+                                {"path": "notes/a.md", "quote": "q2"}]},
+        "reminder": {"body": "记得核对 个人记忆.md"},
+    }
 
-    out = tool.call({"type": "entity_index", "title": "偏好X 口径",
-                     "payload": {"entity": "偏好X", "attrs": {"口径": "乙"}},
-                     "source_refs": ["notes/a.md", "abort_log:1"],
-                     "justification": "改=全量重发 attrs"}, ctx)
-    assert out.startswith("proposal #"), out
-    out = tool.call({"type": "summary", "title": "提示词改进草稿",
-                     "payload": {"form": "cache", "body": "b"},
-                     "source_refs": ["notes/a.md", "abort_log:1"],
-                     "justification": "提示词改进"}, ctx)
-    assert out.startswith("proposal #"), out
-    out = tool.call(
-        {"type": "errata", "title": "entities 与笔记矛盾",
-         "payload": {"contradiction": "c", "candidate": "d", "rationale": "r",
-                     "excerpts": [{"path": "index/entities.md", "quote": "q1"},
-                                  {"path": "notes/a.md", "quote": "q2"}]},
-         "source_refs": ["notes/a.md", "abort_log:1"],
-         "justification": "DELETE=errata 复用"}, ctx)
-    assert out.startswith("proposal #"), out
+    def _ctx(verbs):
+        return ToolContext(vault_dir=vault_dir, write_source="abort-analyzer",
+                           run_id="abort-analyzer-test", verbs=verbs,
+                           ledger_conn=ledger_conn)
 
-    out = tool.call({"type": "relatedness", "title": "t",
-                     "payload": {"target": "notes/b.md"},
-                     "source_refs": ["notes/a.md", "abort_log:1"],
-                     "justification": "j"}, ctx)
-    assert out.startswith("Error:"), out
-    assert "relatedness" in out
-    types = [r[0] for r in ledger_conn.execute(
-        "SELECT type FROM proposals ORDER BY id").fetchall()]
-    assert types == ["entity_index", "summary", "errata"]
+    def _n_rows():
+        return ledger_conn.execute("SELECT count(*) FROM proposals").fetchone()[0]
+
+    for tool_name in PROPOSE_FAMILY:
+        verb = tool_name.removeprefix("propose_")
+        args = {"title": f"分型门控 {verb}", "payload": payloads[verb],
+                "source_refs": ["notes/a.md", "abort_log:1"],
+                "justification": "j"}
+        # 态一：verbs 含本型 → 提案落账
+        out = TOOL_REGISTRY[tool_name].call(args, _ctx((verb,)))
+        assert out.startswith("proposal #"), (tool_name, out)
+        assert ledger_conn.execute(
+            "SELECT type FROM proposals ORDER BY id DESC LIMIT 1").fetchone()[0] == verb
+        # 态二：verbs 不含本型 → 拒绝 + 列出允许清单 + 零写入
+        other = "entity_index" if verb != "entity_index" else "relatedness"
+        before = _n_rows()
+        out = TOOL_REGISTRY[tool_name].call(args, _ctx((other,)))
+        assert out.startswith("Error:"), (tool_name, out)
+        assert f"cannot propose '{verb}'" in out
+        assert other in out  # 允许清单在场，模型可自纠
+        assert _n_rows() == before
 
 
 def test_abort_analyzer_prompt_static_audit():

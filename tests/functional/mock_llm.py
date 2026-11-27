@@ -13,9 +13,9 @@ Scripted playbooks, selected by the request's system prompt:
 - otherwise → **consolidator playbook**
   - turn 0: tool_call ``recent_changes`` (in the default full-tool registry;
     all its args are optional: path/since/source/limit)
-  - turn 1: tool_call ``propose`` → a type: summary (form: cache) proposal
+  - turn 1: tool_call ``propose_summary`` → a summary (form: cache) proposal
     per server/prompts/consolidator.md (v2: write_doc into suggestions/ is
-    gated — the propose tool is the channel; state lands in the ledger DB)
+    gated — the propose_* tool family is the channel; state lands in the ledger DB)
   - turn 2: Chinese summary text
 
 Wire format: the agent runtime (server/agent/runtime.py) calls
@@ -73,14 +73,13 @@ def sentinel_report_text() -> str:
 
 
 def consolidator_propose_args() -> dict:
-    """consolidator.md 模板：propose 通道的 summary（cache 形态）调用参数。
+    """consolidator.md 模板：提案通道 propose_summary 的调用参数（cache 形态）。
 
     actor / run_id / status 由系统填写；summary 双形态中 cache = 对用户自己
     文字的可再生有损压缩（body = 决策记录草稿，不是复述）。
     """
     stem = CONSOL_SOURCE.removeprefix("notes/").removesuffix(".md")
     return {
-        "type": "summary",
         "title": "cold-doc 部署结论蒸馏",
         "payload": {
             "form": "cache",
@@ -113,7 +112,7 @@ def _script(role: str, turn: int) -> tuple[str, str, dict] | str:
     if turn == 0:
         return ("tool", "recent_changes", {"source": "web", "since": "24h", "limit": 50})
     if turn == 1:
-        return ("tool", "propose", consolidator_propose_args())
+        return ("tool", "propose_summary", consolidator_propose_args())
     return ("对账了近期人类通道 create 事件，固化 1 条碎片，产出 1 条 summary 提案"
             f"（{_CONSOL_PROPOSAL_PATH}，awaiting_review）。对账命中 0 条旧情景。")
 
@@ -292,7 +291,7 @@ def _simulate(role: str) -> list[dict]:
         },
         "consolidator": {
             "recent_changes": "14:05 web       create   notes/cold-doc.md",
-            "propose": "proposal #1 created → "
+            "propose_summary": "proposal #1 created → "
                        f"{_CONSOL_PROPOSAL_PATH} (status: awaiting_review)",
         },
     }[role]

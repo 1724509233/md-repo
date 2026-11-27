@@ -187,6 +187,9 @@ def test_get_shape_mask_and_meta(tmp_path, vault_dir, db_conn):
     assert meta["tool_perms"]["read_doc"] == "allow"
     assert meta["tool_perms"]["write_doc"] == "ask"
     assert meta["verbs"] == sorted(VALID_TYPES)
+    # 提案工具族（spec 2026-11-26 §3.3）：别名在前 + 5 个注册名，顺序契约
+    from server.core.constants import PROPOSE_ALIAS, PROPOSE_FAMILY
+    assert meta["propose_family"] == [PROPOSE_ALIAS, *PROPOSE_FAMILY]
     assert meta["trigger_ops"] == sorted(TRIGGER_OPS)
     assert meta["restart_fields"] == ["log.dir"]
 

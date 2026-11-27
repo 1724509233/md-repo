@@ -4,7 +4,8 @@ The reminder is constructed directly (no runner): ReadbackSystemReminder(alias,
 tools, db_conn=…, ledger_conn=…) — the dual conns are injected at the
 construction site (card 11, 案 β; runner is the production one). ``tools`` =
 the effective tool list (tool objects with ``.name``); the block-level gate
-checks ``"propose" in {t.name}`` (R1/R3).
+checks the propose family (any ``propose_*`` member, spec 2026-11-26 §3.3)
+(R1/R3).
 """
 from __future__ import annotations
 
@@ -22,7 +23,8 @@ def _tools(names: list[str]) -> list:
 
 
 def _propose_tools() -> list:
-    return _tools(["read_doc", "search_docs", "propose"])
+    # 家族成员之一即过闸（spec §3.3）；此处取 propose_summary。
+    return _tools(["read_doc", "search_docs", "propose_summary"])
 
 
 def _no_propose_tools() -> list:
@@ -30,6 +32,17 @@ def _no_propose_tools() -> list:
 
 
 # ── Gate (R1) ────────────────────────────────────────────────────────────
+
+def test_gate_any_family_member_passes():
+    """家族判定钉（spec 2026-11-26 §6-6）：五个 propose_* 成员任一在
+    有效工具面即过闸；无一成员不过闸。"""
+    from server.core.constants import PROPOSE_FAMILY
+    from server.bgagent.readback import has_propose, RoleCtx
+
+    for name in PROPOSE_FAMILY:
+        assert has_propose(RoleCtx("r", frozenset({"read_doc", name})))
+    assert has_propose(RoleCtx("r", frozenset({"propose"})))  # 原始白名单形亦过
+    assert not has_propose(RoleCtx("r", frozenset({"read_doc", "write_doc"})))
 
 def test_gate_no_propose_returns_none(tmp_path, db_conn, ledger_conn):
     """R1: effective tools without propose → render() is None, even when the

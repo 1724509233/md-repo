@@ -20,7 +20,13 @@ const toolShortNames = {
   get_related_docs: { icon: ICONS.link, label: '关联' },
   recent_changes: { icon: ICONS.clock, label: '变更记录' },
   recall_stats: { icon: ICONS.chart, label: '召回统计' },
+  // 旧单 propose 仅供历史会话重放；现行为 2026-11-26 分型拆分后的家族名
   propose: { icon: ICONS.plus, label: '提案' },
+  propose_entity_index: { icon: ICONS.plus, label: '提案' },
+  propose_relatedness: { icon: ICONS.plus, label: '提案' },
+  propose_summary: { icon: ICONS.plus, label: '提案' },
+  propose_errata: { icon: ICONS.plus, label: '提案' },
+  propose_reminder: { icon: ICONS.plus, label: '提案' },
   list_proposals: { icon: ICONS.list, label: '提案列表' },
   get_proposal: { icon: ICONS.book, label: '查看提案' },
   adopt_proposal: { icon: ICONS.check, label: '采纳提案' },
@@ -112,6 +118,12 @@ export const AIChatPanel = {
         case 'recent_changes': return args.since || args.source || args.path || '全部'
         case 'recall_stats': return `近 ${args.days || 30} 天`
         case 'propose': return args.type || ''
+        // 分型拆分（2026-11-26）：类型即工具名后缀
+        case 'propose_entity_index': return 'entity_index'
+        case 'propose_relatedness': return 'relatedness'
+        case 'propose_summary': return 'summary'
+        case 'propose_errata': return 'errata'
+        case 'propose_reminder': return 'reminder'
         case 'list_proposals': { const f = [args.status, args.type, args.actor].filter(Boolean); return f.length ? f.join('/') : '全部' }
         case 'get_proposal': return `#${args.id}`
         case 'adopt_proposal': return `#${args.id}`
@@ -135,7 +147,13 @@ export const AIChatPanel = {
         case 'list_proposals': return `共 ${meta.count} 条`
         case 'recall_stats': return `命中 ${meta.count} 篇文档`
         case 'get_proposal': return meta.status ? `状态 ${meta.status}` : `提案 #${meta.id}`
-        case 'propose': return `新建 #${meta.id}（${meta.status}）`
+        case 'propose':
+        // 分型拆分（2026-11-26）：家族 5 工具 last_meta 同形 {id, status}
+        case 'propose_entity_index':
+        case 'propose_relatedness':
+        case 'propose_summary':
+        case 'propose_errata':
+        case 'propose_reminder': return `新建 #${meta.id}（${meta.status}）`
         default: return null
       }
     }

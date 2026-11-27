@@ -3,8 +3,10 @@ start-time errors, not fail-open defaults. executor role is exempt.
 
 Test matrix (Task 5 Step 1, each asserts ValueError + message substring):
 1) LLM role missing tools → "tools is required"
-2) tools contains propose, no verbs → "verbs is required"
-3) tools contains propose + write_doc → "no direct write" (ADR-0004 line)
+2) tools contains propose (alias or any propose_* member), no verbs →
+   "verbs is required"
+3) tools contains propose (alias or any propose_* member) + write_doc →
+   "no direct write" (ADR-0004 line)
 4) is_executor: true and no tools → passes (exempt)
 5) legal combination (reads + write_doc, no propose) → passes
 """
@@ -110,6 +112,51 @@ def test_legal_reads_plus_write_doc_allowed(tmp_path: Path):
                        "recent_changes", "get_related_docs", "recall_stats",
                        "write_doc")
     assert a.verbs is None
+
+
+# ── 家族感知（spec 2026-11-26 §3.3/§6-5）：别名与具体成员两形同判 ──────────
+# 加载器错误文案字面不变（SettingsPage.js 的 422 定位正则依赖）。
+
+@pytest.mark.parametrize("tool_entry", [
+    "propose",                # 白名单兼容别名（D4）
+    "propose_summary",        # 具体成员（分型拆分后注册名，D1）
+    "propose_entity_index",   # auto 型成员同样触发 verbs 必填
+])
+def test_family_member_or_alias_without_verbs_rejected(tmp_path: Path,
+                                                       tool_entry: str):
+    """2') tools 含家族任一成员（或别名）而无 verbs → fail-fast。"""
+    vault = _setup(tmp_path)
+    cfg = _write_config(tmp_path, _agent_yaml(
+        extra=f"    tools: [read_doc, {tool_entry}]\n"))
+    with pytest.raises(ValueError, match="verbs is required"):
+        load_background_agents(str(cfg), vault)
+
+
+@pytest.mark.parametrize("tool_entry", [
+    "propose",
+    "propose_errata",
+])
+def test_family_member_plus_write_doc_rejected(tmp_path: Path,
+                                               tool_entry: str):
+    """3') 家族成员（或别名）+ write_doc 同持 → ADR-0004 分界线 fail-fast。"""
+    vault = _setup(tmp_path)
+    cfg = _write_config(tmp_path, _agent_yaml(
+        extra=f"    tools: [read_doc, {tool_entry}, write_doc]\n"
+              "    verbs: [summary]\n"))
+    with pytest.raises(ValueError, match="no direct write"):
+        load_background_agents(str(cfg), vault)
+
+
+def test_family_member_with_verbs_legal(tmp_path: Path):
+    """家族成员 + verbs 的合法组合 → 原样解析通过（零 config 迁移的另一形，
+    raw 存储不受家族判定影响）。"""
+    vault = _setup(tmp_path)
+    cfg = _write_config(tmp_path, _agent_yaml(
+        extra="    tools: [read_doc, propose_summary]\n"
+              "    verbs: [summary]\n"))
+    agents = load_background_agents(str(cfg), vault)
+    assert agents[0].tools == ("read_doc", "propose_summary")
+    assert agents[0].verbs == ("summary",)
 
 
 # ── Task 6: real config.yaml migration (integration) ───────────────────────

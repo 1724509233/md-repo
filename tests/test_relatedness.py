@@ -100,7 +100,7 @@ def test_readback_relatedness_section(tmp_path, db_conn, ledger_conn):
                                   "test-org", now=t0 + 1)
     rel.mark_ignored(ledger_conn, ignored_eid)
 
-    tools = list(TOOL_REGISTRY.values())  # effective surface incl. propose → gate open
+    tools = list(TOOL_REGISTRY.values())  # effective surface incl. propose 家族 → gate open
     block = ReadbackSystemReminder("test-org", tools,
                                    db_conn=db_conn, ledger_conn=ledger_conn).render() or ""
     assert "## 相关性边（机器建议层 · 只进账本，不进笔记）" in block

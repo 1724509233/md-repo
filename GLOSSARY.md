@@ -77,7 +77,7 @@ _Avoid_: recall telemetry（代码对用途的自称，不是术语）、recall�
 ### 记忆运行时
 
 **sentinel**（召回诊断）：
-bgagent，无落地动词角色（报告通道，ADR-0004）：读 recall log、对文档分桶、产只读报告（机器区文件 + 控制台 API）；archive 提案已退役（v2.1 D5，实际搬动 = 人 / 交互 agent）；无 propose、不写用户区；每周心跳 + recall arming 提前唤醒。
+bgagent，无落地动词角色（报告通道，ADR-0004）：读 recall log、对文档分桶、产只读报告（机器区文件 + 控制台 API）；archive 提案已退役（v2.1 D5，实际搬动 = 人 / 交互 agent）；不持提案工具族（propose_*）、不写用户区；每周心跳 + recall arming 提前唤醒。
 _Avoid_: 哨兵（裸词）、记忆哨兵（v1 显示名）、sentinel agent
 
 **recall arming**：
@@ -85,7 +85,7 @@ sentinel 专属的武装信号源：`scan_recall_arming` 用双游标扫 recall 
 _Avoid_: recall trigger、recall source（事件名）
 
 **碎片整理**（consolidator）：
-事件驱动的碎片消化角色：读近期人类通道 create 事件，对账/抽实体/蒸馏，只产 entity_index / relatedness / summary 提案（propose 唯一写入口，零文件落）。v2b 拆分自原「记忆固化者」：errata（矛盾检测）拆出为矛盾批注；`reminder` 动词 v2 退役（VALID_TYPES 保留 = 存量兼容 + MCP 面）。
+事件驱动的碎片消化角色：读近期人类通道 create 事件，对账/抽实体/蒸馏，只产 entity_index / relatedness / summary 提案（提案工具族唯一写入口，零文件落）。v2b 拆分自原「记忆固化者」：errata（矛盾检测）拆出为矛盾批注；`reminder` 动词 v2 退役（VALID_TYPES 保留 = 存量兼容 + MCP 面）。
 _Avoid_: 记忆固化（v1 显示名）、固化者（v1 称谓）
 
 **矛盾批注**（proofreader）：
@@ -93,13 +93,13 @@ _Avoid_: 记忆固化（v1 显示名）、固化者（v1 称谓）
 _Avoid_: 纠错（机器不改原文，名字会误导）、校对（v2b 占位称谓，未启用）、proofreader agent
 
 **历史回顾**（narrator）：
-周频纯 cron 心跳（无 trigger）：读 changelog + 近期情景，write_doc 产只读周报到 index/reports/narrator/（报告通道，无 propose）。生产配置中保持禁用（注释态）。
+周频纯 cron 心跳（无 trigger）：读 changelog + 近期情景，write_doc 产只读周报到 index/reports/narrator/（报告通道，不持提案工具族）。生产配置中保持禁用（注释态）。
 _Avoid_: 叙事者（v1 显示名）
 
 ### 记忆运行时 · v2 提案与写通道
 
-**propose 工具**：
-bgagent 提案通道唯一写入口（v2.1 D25）：`propose(type, payload, source_refs, justification)`——调用时三段校验（信封 + per-verb payload schema + 越权拒绝），报错零落盘（错误串返回 agent，无任何文件/账本写入）；成功 = 提案记录进账本；runner 盖章 actor/run_id/verbs（模型不可自报身份）；零文件落，`suggestions/` 由禁写守卫双保险。
+**propose 工具族**：
+提案通道唯一写入口（v2.1 D25；2026-11-26 按类型拆分为 5 个强类型工具 `propose_entity_index` / `propose_relatedness` / `propose_summary` / `propose_errata` / `propose_reminder`，旧单 `propose` 已删不留桩，白名单字面 `propose` 作家族别名展开）：`propose_*(title, payload, source_refs, justification)`——调用时三段校验（payload 子模型 + per-type source_refs + 越权 verbs 拒绝），报错零落盘（错误串返回 agent，无任何文件/账本写入）；成功 = 提案记录进账本；runner 盖章 actor/run_id/verbs（模型不可自报身份）；零文件落，`suggestions/` 由禁写守卫双保险。MCP 外部通道保持单 `propose` 签名（直连服务层，retired 重定向仍返）。
 _Avoid_: 提案（裸动词）、写提案
 
 **提案记录**：
@@ -111,11 +111,11 @@ _Avoid_: 提案文件、suggestion 文件（v1 残留词）
 _Avoid_: 决策、状态迁移（裸词）
 
 **越权拒绝**：
-propose 工具第三段校验：提案 `type` ∉ 角色 `verbs:` 声明 → 拒绝并列出允许动词（操作化 reject_reason 返回 agent 供自我纠正）；bgagent `verbs:` 必须显式声明，未声明 → 启动 fail-fast 报错（v2.2 债单 #7，Q7/Q9）。
+提案工具 verbs 门（原第三段校验的家族形）：本工具类型 ∉ 角色 `verbs:` 声明 → 拒绝并列出允许动词（操作化 reject_reason 返回 agent 供自我纠正；bgagent run 组装时模型面已按 verbs ∩ 家族收窄，门是双保险）；bgagent `verbs:` 必须显式声明，未声明 → 启动 fail-fast 报错（v2.2 债单 #7，Q7/Q9）。
 _Avoid_: verb check、privilege check（裸词）
 
 **身份带外**：
-合法性判定原则：读工具面/进程面绑定（进程入口 → 允许目标路径集合；runner 盖章 actor/run_id），不读任何 agent 自报的身份字段；提案通道（propose 盖章）与人执笔直写通道（user-ask / rebase 落地）同规（v2.1 §7.5.8）。
+合法性判定原则：读工具面/进程面绑定（进程入口 → 允许目标路径集合；runner 盖章 actor/run_id），不读任何 agent 自报的身份字段；提案通道（提案工具盖章）与人执笔直写通道（user-ask / rebase 落地）同规（v2.1 §7.5.8）。
 _Avoid_: actor 盖章（裸词）、身份校验（裸词）
 
 **人执笔写路径**（v2.1 §1.3）：
@@ -123,7 +123,7 @@ _Avoid_: actor 盖章（裸词）、身份校验（裸词）
 _Avoid_: 人确认写、交互写（裸词）
 
 **报告通道**（v2.2，ADR-0004）：
-bgagent 无落地动词角色（sentinel / 历史回顾）专属写通道：读工具 + `write_doc`（写边界 = 机器区 `index/`），无 propose、用户区零写；**分界线：提案角色（碎片整理者）= propose 唯一写入口、无直写**（防终审闸门被绕过）；人面 = 控制台报告 API + 推送，主 agent 用既有 `read_doc` 读（index/ 可读、不进搜索图谱，不新增读工具）。
+bgagent 无落地动词角色（sentinel / 历史回顾）专属写通道：读工具 + `write_doc`（写边界 = 机器区 `index/`），无提案工具族、用户区零写；**分界线：提案角色（碎片整理者）= 提案工具族唯一写入口、无直写**（防终审闸门被绕过）；人面 = 控制台报告 API + 推送，主 agent 用既有 `read_doc` 读（index/ 可读、不进搜索图谱，不新增读工具）。
 _Avoid_: 报告路径、bgagent 直写（裸词，与用户区直写歧义）
 
 **回读注入**：

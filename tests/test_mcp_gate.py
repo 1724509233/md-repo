@@ -194,6 +194,33 @@ def test_mcp_propose_malformed_is_zero_disk(ledger_conn, tmp_path):
     assert not (vault / "suggestions").is_dir()
 
 
+def test_mcp_propose_unknown_type_envelope(ledger_conn, tmp_path):
+    """直连路径 envelope 钉（spec 2026-11-26 §3.4）：非退役、非法型 →
+    unknown-type 错误文案逐字保持（valid types 清单在场），零落账。"""
+    from server.services import proposals
+    from server.mcp_server import _mcp_propose
+
+    out = _mcp_propose(tmp_path / "vault", "nonsense", {}, [], "t", "j",
+                       db_conn=None, ledger_conn=ledger_conn)
+    assert out.startswith("Error: unknown proposal type 'nonsense'")
+    assert "reminder" in out  # sorted(VALID_TYPES) 清单
+    assert proposals.scan(ledger_conn) == []
+
+
+def test_mcp_propose_source_refs_gate(ledger_conn, tmp_path):
+    """直连路径 source_refs 钉：summary 缺 refs → parse_payload 过、
+    check_source_refs 拒（文案逐字），零落账。"""
+    from server.services import proposals
+    from server.mcp_server import _mcp_propose
+
+    out = _mcp_propose(tmp_path / "vault", "summary",
+                       {"form": "cache", "body": "b"}, [], "t", "j",
+                       db_conn=None, ledger_conn=ledger_conn)
+    assert out.startswith("Error:")
+    assert "summary requires at least one source_ref" in out
+    assert proposals.scan(ledger_conn) == []
+
+
 def test_mcp_propose_retired_type_redirects(ledger_conn, tmp_path):
     """D5: a retired v1 verb through the external channel gets the
     operational redirect (names the replacement), not a record."""

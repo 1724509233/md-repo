@@ -82,12 +82,57 @@ def test_copy_batch_consistency():
     ex = read("server/prompts/executor.md")
     assert "扫描" not in ex
     assert "从提案账本" in ex and "机器区" in ex and "DB" in ex
-    # #3 计数事实：reminder 无 handler，共四个
-    assert "四个类型 handler" in ex
+    # #3 计数事实（2026-11-26 D5 更新）：reminder 加 no-op handler（adopt 即
+    # merged），共五个
+    assert "五个类型 handler" in ex
+    assert "no-op" in ex
 
 
 def test_notes_organizer_report_path_matches_registry():
-    """report_dir 缺省解算 = <target_dir>/.reports/<alias>（bgagent.py:308），
-    notes-organizer 的报告实际在 notes/.reports/ 下——路径钉。"""
+    """report_dir 缺省解算 = <target_dir>/.reports/<alias>（config/bgagent.py
+    loader），notes-organizer 的报告实际在 notes/.reports/ 下——路径钉。"""
     t = read("server/prompts/notes-organizer.md")
     assert "notes/.reports/notes-organizer/" in t
+
+
+# ── 提案工具分型拆分（spec 2026-11-26 §3.7/§6-11）：prompt 调用面对齐 ──────
+
+_FAMILY = ("propose_entity_index", "propose_relatedness", "propose_summary",
+           "propose_errata", "propose_reminder")
+
+
+def test_prompts_use_split_tool_names():
+    """角色 prompt 的调用签名 = 分型后注册名；退役动词对模型不再有「propose
+    会拒绝」的重定向承诺（内部工具面无 retired 入口，D6）。"""
+    sysm = read("server/prompts/system.md")
+    for name in _FAMILY:
+        assert name in sysm                       # 五名齐（system.md 全家族列举）
+    assert "propose(" not in sysm                 # 旧调用形态清零
+    assert "已退役——工具面上不存在" in sysm       # 退役三动词新措辞（语义锚）
+
+    cons = read("server/prompts/consolidator.md")
+    assert "propose_entity_index" in cons and "propose_summary" in cons
+    assert "propose(" not in cons
+
+    proof = read("server/prompts/proofreader.md")
+    assert "propose_errata" in proof
+    assert "propose(" not in proof
+
+    abort = read("server/prompts/abort-analyzer.md")
+    assert "propose_summary" in abort             # 恒 summary（r1.8 收窄延续）
+    assert "propose(type" not in abort
+
+    sent = read("server/prompts/sentinel.md")
+    assert "propose_*" in sent and "`propose`" not in sent
+
+    narr = read("server/prompts/narrator.md")
+    assert "propose_*" in narr and "`propose`" not in narr
+
+
+def test_config_example_keeps_alias_demo_and_family_note():
+    """config.example.yaml 零迁移演示（D4）：tools 样例保留 propose 别名，
+    并注明可换写具体 propose_*。"""
+    y = read("config.example.yaml")
+    assert "recall_stats, propose]" in y          # 别名演示仍在场
+    assert "提案工具族别名" in y
+    assert "propose_*" in y

@@ -66,7 +66,7 @@ relatedness(id PK AUTOINC, source, target, basis, actor,
             generated_at, run_id, ignored)
 ```
 
-proposals 的 `title`（2026-11-26，计划 `2026-11-26-proposal-title-column`）= 卡片短标题：propose 两通道必填（工具层软归一 ≤80）；`''` = 存量/异常行，读取走 `display_title()` 回退链（不回填）。
+proposals 的 `title`（2026-11-26，计划 `2026-11-26-proposal-title-column`）= 卡片短标题：提案两通道（agent 工具族 / MCP）必填（归一在 `proposals.create` 入口，`proposal_schema.normalize_title`，≤80）；`''` = 存量/异常行，读取走 `display_title()` 回退链（不回填）。
 
 ## 公共 API
 

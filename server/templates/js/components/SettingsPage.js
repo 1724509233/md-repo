@@ -172,11 +172,21 @@ const bgRenamed = e => {
   const orig = String((e.raw && e.raw.alias) || '')
   return !!orig && String(e.alias || '').trim() !== orig
 }
-// 分界线即时提示（前端提示、服务端权威）：提案角色与直写工具不得同持
-const bgConflict = e => e.tools.includes('propose') && e.tools.includes('write_doc')
+// 分界线即时提示（前端提示、服务端权威）：提案角色与直写工具不得同持。
+// 家族感知（spec 2026-11-26 §3.3）：旧单一 propose 注册名已删——判定吃
+// 「别名 ∪ 五个 propose_*」集合，不吃字面 alias（写具体名同样触发互斥/verbs）。
+// family 源 = _meta.propose_family；PROPOSE_FAMILY_MIRROR 为 _meta 缺席时的
+// 前端兜底镜像（BG_TRIG_OPS 先例：漂移后果 = 422 提示，非静默错写）。
+const PROPOSE_FAMILY_MIRROR = ['propose', 'propose_entity_index', 'propose_relatedness',
+  'propose_summary', 'propose_errata', 'propose_reminder']
+const hasProposeTool = (tools, family) => {
+  const fam = Array.isArray(family) && family.length ? family : PROPOSE_FAMILY_MIRROR
+  return (tools || []).some(t => fam.includes(t))
+}
+const bgConflict = (e, family) => hasProposeTool(e.tools, family) && e.tools.includes('write_doc')
 
 // 编辑镜像 → PUT 条目：建模键按表单写值 + raw 非建模键原样直通 + 空标量省略键（铁律③）
-function buildBgEntry(vm) {
+function buildBgEntry(vm, family) {
   const raw = vm.raw && typeof vm.raw === 'object' ? vm.raw : {}
   // 执行器条目不进编辑：raw 原样直通（剥掩码密钥，缺省=保持原明文）
   if (vm.readOnly) {
@@ -196,7 +206,7 @@ function buildBgEntry(vm) {
   setStr(e, 'cron', vm.cron)
   for (const p of BG_SCHED) { const v = toNum(vm[p.key]); if (v !== null) e[p.key] = v }
   e.tools = [...vm.tools] // 空数组 = 交给加载器判（422 定位到条目，服务端权威）
-  if (vm.tools.includes('propose')) e.verbs = [...vm.verbs]
+  if (hasProposeTool(vm.tools, family)) e.verbs = [...vm.verbs]
   if (vm.trigger) {
     const rawTrig = raw.trigger && typeof raw.trigger === 'object' ? raw.trigger : {}
     const t = {}
@@ -235,7 +245,10 @@ function buildBgEntry(vm) {
 const TOOL_CN = {
   read_doc: '读文档', search_docs: '搜索文档', list_files: '文件列表', get_related_docs: '关联文档',
   recent_changes: '近期变更', recall_stats: '召回统计', recall_feedback_stats: '召回反馈统计',
-  propose: '提交提案', list_proposals: '提案列表', get_proposal: '查看提案',
+  propose: '提交提案',
+  propose_entity_index: '提案·实体', propose_relatedness: '提案·关联', propose_summary: '提案·摘要',
+  propose_errata: '提案·矛盾卡', propose_reminder: '提案·提醒',
+  list_proposals: '提案列表', get_proposal: '查看提案',
   write_doc: '写文档', edit_doc: '编辑文档', delete_doc: '删除文档', move_docs: '移动文档',
   adopt_proposal: '采纳提案', reject_proposal: '驳回提案'
 }
@@ -1116,7 +1129,10 @@ export const SettingsPage = {
       else ai.tools = null // 全量的显式形态（区别于省略——文档里旧白名单须被清掉）
       p.ai = aiWasNull.value && !aiEdited.value ? null : ai
       // ── 后台 agent 段（铁律②+④）：条目走 buildBgEntry 重建（raw 未知键直通 + 密钥 touched 三态）──
-      p.background_agents = (f.background_agents || []).map(buildBgEntry)
+      // family = _meta.propose_family：verbs 键注入条件按提案工具族判定（写具体
+      // propose_* 的条目同样带 verbs 键——否则 PUT 键缺省=删除 → 后端 422 死循环）
+      p.background_agents = (f.background_agents || [])
+        .map(e => buildBgEntry(e, meta.value.propose_family))
       // ── 杂项段（notifications/log 对象恒在场=段级零删除；段内空标量省略键）──
       const notif = {}
       const cap = toNum(f.notifications.daily_cap)
@@ -1164,6 +1180,7 @@ export const SettingsPage = {
       // 后台 agent 段
       BG_TRIG_OPS, BG_TRIG_OP_CN, BG_TRIG_SOURCES, BG_SCHED, BG_TRIG_NUMS, BG_MODEL_NUMS,
       bgEditing, bgForm, bgDelArmed, bgBadge, bgTitle, bgRenamed, bgConflict, bgKeyHint,
+      hasProposeTool,
       bgPv, bgPvToggle, bgPvLoad,
       bgHasErr, bgErrTip, bgToggleFromAi,
       bgSelect, bgAdd, onBgDelete, bgToggleTrigger, bgToggleEvent, bgToggleTool, bgToggleVerb, bgClearKey,
@@ -1455,8 +1472,8 @@ export const SettingsPage = {
                         <div v-else class="zline">工具清单暂不可用</div>
                         <span v-if="err('bg.' + bgEditing + '.tools')" class="st-field-err">{{ err('bg.' + bgEditing + '.tools') }}</span>
                         <span class="st-hint">点选启用工具，至少保留一项 · 允许 = 自动执行 · 询问 = 执行前需你确认 · 拒绝 = 未授权</span>
-                        <span v-if="bgConflict(bgForm)" class="st-warn-inline">提案与直写工具不可同时启用，保存会被拒绝</span>
-                        <template v-if="bgForm.tools.includes('propose')">
+                        <span v-if="bgConflict(bgForm, meta.propose_family)" class="st-warn-inline">提案与直写工具不可同时启用，保存会被拒绝</span>
+                        <template v-if="hasProposeTool(bgForm.tools, meta.propose_family)">
                           <div v-if="meta.verbs.length" class="st-chips" :data-fk="'bg.' + bgEditing + '.verbs'">
                             <button v-for="v in meta.verbs" :key="v" class="st-chip" type="button"
                               :class="{ on: bgForm.verbs.includes(v) }" :aria-pressed="bgForm.verbs.includes(v)"

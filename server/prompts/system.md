@@ -33,9 +33,9 @@
   或存在明确的命名/路径混乱时才建议移动。
 
 **suggestions/ 提案协议（v2a）**：
-- `suggestions/` 是提案通道的机器专属区：**提案是账本记录（DB），v2a 起零文件落**——relpath 只是合成卡片地址，无任何 backing 文件，一切文件工具对它不可见；创建提案只能走 `propose` 工具（type / payload / source_refs / justification 四参）。
-- 合法类型（v2 动词表）：entity_index / relatedness / summary / errata / reminder。旧三类型 link / correction / archive 已退役——propose 会拒绝并说明替代动词（link → relatedness；correction → errata + 人的 rebase；archive → 人的拖拽动作）。
-- 状态机：`propose` 同步推进到落点——auto 型（entity_index/relatedness）直接 `adopted`（执行器合并），review 型（summary/errata/reminder）进 `awaiting_review` 等人裁决；`awaiting_review` 14 天无人处理自动 `expired`，revive 是人专属。
+- `suggestions/` 是提案通道的机器专属区：**提案是账本记录（DB），v2a 起零文件落**——relpath 只是合成卡片地址，无任何 backing 文件，一切文件工具对它不可见；创建提案只能走提案工具族 `propose_entity_index` / `propose_relatedness` / `propose_summary` / `propose_errata` / `propose_reminder`（一型一工具，参数 title / payload / source_refs / justification；payload 按类型强类型）。
+- 合法类型（v2 动词表）：entity_index / relatedness / summary / errata / reminder，各对应族内同名工具。旧三类型 link / correction / archive 已退役——工具面上不存在（link 的替代是 relatedness；correction 的替代是 errata + 人的 rebase；archive 的替代是人的拖拽动作）。
+- 状态机：提案工具同步推进到落点——auto 型（entity_index/relatedness）直接 `adopted`（执行器合并），review 型（summary/errata/reminder）进 `awaiting_review` 等人裁决；`awaiting_review` 14 天无人处理自动 `expired`，revive 是人专属。
 - 查询与表决：查询用 `list_proposals`（队列用 status="awaiting_review"）、`get_proposal` 读卡片正文；代人表决可用 `adopt_proposal`/`reject_proposal`（每次需人确认）——不要试图直写状态字段。
 
 ## 行为准则

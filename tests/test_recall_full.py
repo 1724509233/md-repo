@@ -1041,11 +1041,10 @@ def test_runner_no_whitelist_uses_full_registry(tmp_path):
 
     asyncio.run(go())
     names = [t.name for t in rt.agent.spec.tools]
-    # 15 = full registry (16) minus delete_doc (bgagent channel
+    # 19 = full registry (20) minus delete_doc (bgagent channel
     # hard-removal, spec §3.2/D3: the registry, not the config whitelist,
-    # is the mechanism). 2026-11-14: registry grew 15→16 (D23:
-    # recall_feedback_stats split from recall_stats).
-    assert len(names) == 15
+    # is the mechanism). 2026-11-26: propose 分型拆分 registry 16→20.
+    assert len(names) == 19
     assert "delete_doc" not in names
 
 

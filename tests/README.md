@@ -67,11 +67,11 @@ bgagent 链路的本地 mock 环境演练（Tier-1 回归资产 + Tier-2 冒烟�
 
 | 文件 | 用法 | 职责 |
 |------|------|------|
-| `mock_llm.py` | `python -m tests.functional.mock_llm --port 11435`（起服务）；`--once`（不打服务，打印两 playbook 的 request→response 序列自检） | OpenAI 兼容的**脚本化** mock LLM（stdlib http.server，无 fastapi 依赖）。按 system prompt 选 playbook：含 `sentinel` → sentinel 剧本（turn0 `recall_stats` → turn1 只读治理报告，v2 不产提案）；否则 consolidator 剧本（turn0 `recent_changes` → turn1 `propose` summary 提案 → turn2 中文总结）。SSE 线格式与 `server/agent/runtime.py` 流式客户端逐字节对齐 |
+| `mock_llm.py` | `python -m tests.functional.mock_llm --port 11435`（起服务）；`--once`（不打服务，打印两 playbook 的 request→response 序列自检） | OpenAI 兼容的**脚本化** mock LLM（stdlib http.server，无 fastapi 依赖）。按 system prompt 选 playbook：含 `sentinel` → sentinel 剧本（turn0 `recall_stats` → turn1 只读治理报告，v2 不产提案）；否则 consolidator 剧本（turn0 `recent_changes` → turn1 `propose_summary` summary 提案 → turn2 中文总结）。SSE 线格式与 `server/agent/runtime.py` 流式客户端逐字节对齐 |
 | `seed.py` | `python -m tests.functional.seed --vault <path> {proposals\|recall\|changes} ...` | 向 scratch vault 播种数据。proposals 走 `server.proposals.create` + 合法 `advance` 转态（落 ledger.db，逐步记 `proposal_transitions`）；recall 落 index.db（mirror `recall.log_query`）；changes 走 `log_change`（index.db） |
 | `run_executor_once.py` | `python -m tests.functional.run_executor_once --vault <path>` | 一次确定性 executor 循环：调 `server.bgagent.executor.run_executor(vault, conn)`（生产 30 分钟循环体），打印 JSON summary（merged / expired / errors） |
 | `run_sentinel_once.py` | `python -m tests.functional.run_sentinel_once --config config.fun.yaml`（前置：`mock_llm --port 11435` 已在运行） | 一次**真实入口** sentinel 运行：走 `server.bgagent.runner.run_once`（生产入口）+ `load_background_agents`，mock LLM 在 11435。退出码 0 iff 运行 ok 且有可观测输出（≥1 条本 run 提案记录，或非空 summary） |
-| `config.example.fun.yaml` | `sed "s#{{VAULT_DIR}}#<scratch-vault 绝对路径>#g" tests/functional/config.example.fun.yaml > config.fun.yaml`（**在仓库根**执行，prompt 路径相对 config 目录解析） | 功能测试配置模板：sentinel（只读 recall 触发）/ consolidator（create 事件触发，唯一写动作 `propose`）/ executor（框架角色 `is_executor`，非 LLM）三个 agent，全部指向 mock LLM `127.0.0.1:11435`，server 端口 9889（避开生产 9888） |
+| `config.example.fun.yaml` | `sed "s#{{VAULT_DIR}}#<scratch-vault 绝对路径>#g" tests/functional/config.example.fun.yaml > config.fun.yaml`（**在仓库根**执行，prompt 路径相对 config 目录解析） | 功能测试配置模板：sentinel（只读 recall 触发）/ consolidator（create 事件触发，唯一写动作 `propose_*` 提案工具族）/ executor（框架角色 `is_executor`，非 LLM）三个 agent，全部指向 mock LLM `127.0.0.1:11435`，server 端口 9889（避开生产 9888） |
 
 ## 关键设计 / 链路
 

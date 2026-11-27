@@ -14,10 +14,12 @@
 #     这里取 0.001h = 3.6s，功能测试要能连续重复 run）
 #   - budget_* 无上限校验（int 即可）；"拉高" = 100 / 50
 #   - tools 名称必须存在于 TOOL_REGISTRY（server/agent/tools/__init__.py，
-#     当前 16 个：read_doc/search_docs/list_files/write_doc/delete_doc/
+#     当前 20 个：read_doc/search_docs/list_files/write_doc/delete_doc/
 #     move_docs/edit_doc/get_related_docs/recent_changes/recall_stats/
-#     recall_feedback_stats/propose/list_proposals/get_proposal/
-#     adopt_proposal/reject_proposal）
+#     recall_feedback_stats/propose_entity_index/propose_relatedness/
+#     propose_summary/propose_errata/propose_reminder/list_proposals/
+#     get_proposal/adopt_proposal/reject_proposal；白名单亦可写字面
+#     propose = 提案工具族别名（装配期展开为 5 个 propose_*））
 #   - prompt 文件必须存在（相对 config 文件目录）
 #   - **target_dir 互斥**：任意两个非 executor agent 的 target_dir 不得互为
 #     祖先/相等（Path.is_relative_to 对相等路径返回 True）；例外：两 scope 都
@@ -37,7 +39,7 @@ background_agents:
   # ── sentinel（记忆哨兵）─────────────────────────────────────────────────
   # Tier-2 冒烟的主角：mock 剧本按 sentinel.md 产出**只读治理报告**（v2：
   # archive 动词退役，哨兵不产提案——harness 以 status ok + 非空 summary 判
-  # PASS）。tools 只读：无写工具、无 propose。trigger.source: recall 从
+  # PASS）。tools 只读：无写工具、无任何 propose_*。trigger.source: recall 从
   # 召回账本武装（arm_count: 1 = 一条失败/低分信号即武装）。
   - name: "召回诊断（功能测试）"
     alias: sentinel
@@ -56,7 +58,7 @@ background_agents:
       arm_count: 1
       min_interval_h: 0.001           # 解析器无下限；3.6s 冷却足够连续重复
     tools: [read_doc, search_docs, list_files, recent_changes,
-            get_related_docs, recall_stats, recall_feedback_stats]   # 只读：无 propose、无写工具（白名单 = config.example.yaml sentinel 段；D23 两工具）
+            get_related_docs, recall_stats, recall_feedback_stats]   # 只读：无 propose_*、无写工具（白名单 = config.example.yaml sentinel 段；D23 两工具）
     model:
       provider: openai
       model_id: mock
@@ -68,7 +70,7 @@ background_agents:
   # ── consolidator（记忆固化者）───────────────────────────────────────────
   # target_dir：与 sentinel 同用 suggestions/（2026-10-24 提案区豁免后合法，
   # 与生产 config.yaml 一致）：提案一次性 + 唯一命名 + 状态机保护，共享无
-  # 互覆盖风险。唯一写动作 = propose 工具（创建账本记录）；suggestions/ 的
+  # 互覆盖风险。唯一写动作 = 提案工具族（propose_*，创建账本记录）；suggestions/ 的
   # 直接写/移动/删除一律被拒（SuggestionsGate）。
   # 历史：v1 mock 剧本用 write_doc 写提案文件（suggestions/ 在 scope 内 ✓）；
   # v2 改走 propose 通道（write_doc 进 suggestions/ 已被拒）。
@@ -87,9 +89,12 @@ background_agents:
       events: [create]
       arm_count: 1
       min_interval_h: 0.001
-    # tools 缺省 = 全部工具（含 propose；consolidator 角色规格）；recent_changes
-    # 参数全可选（path/since/source/limit），mock 剧本第 1 轮调它，第 2 轮走
-    # propose 产出 summary 提案。
+    # v2 法律层：LLM 角色 tools 必须显式声明（缺省 = 加载报错，不 fail-open）。
+    # mock 剧本只用 read 面 + propose_summary（recent_changes 参数全可选：
+    # path/since/source/limit；第 1 轮调它，第 2 轮产出 summary 提案）。
+    tools: [read_doc, search_docs, list_files, recent_changes,
+            get_related_docs, recall_stats, propose_summary]
+    verbs: [entity_index, relatedness, summary]   # 含家族成员 → 必填（consolidator 角色规格；mock 剧本只产 summary）
     model:
       provider: openai
       model_id: mock

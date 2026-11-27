@@ -117,7 +117,7 @@ ai:
   max_tokens: 4096
   context_window: 131072
   temperature: 0.7
-  # tools: [read_doc, search_docs, propose]  # 可选：工具白名单；缺省 = 全部工具
+  # tools: [read_doc, search_docs, propose]  # 可选：工具白名单；缺省 = 全部工具（propose = 提案族别名，亦可写具体 propose_*）
 ```
 
 ### 3. 启动服务端
@@ -175,7 +175,11 @@ Vue 3 CDN SPA，无构建步骤：`server/templates/index.html`（壳）+ `serve
 | `get_related_docs` | 自动 | 图谱关联文档（wikilink/tag/related，N-hop） |
 | `recent_changes` | 自动 | 变更日志查询（谁改了什么，按 source 过滤） |
 | `recall_stats` | 自动 | 召回遥测统计（sentinel 治理用） |
-| `propose` | 自动 | 创建提案（只写 DB 记录，零文件落；actor 为可信戳） |
+| `propose_entity_index` | 自动 | 创建提案（提案工具族＝分型拆分后 5 工具，一型一工具、payload 强类型；只写 DB 记录，零文件落；actor/run_id 为可信戳） |
+| `propose_relatedness` | 自动 | 同上工具族，relatedness 型 |
+| `propose_summary` | 自动 | 同上工具族，summary 型 |
+| `propose_errata` | 自动 | 同上工具族，errata 型 |
+| `propose_reminder` | 自动 | 同上工具族，reminder 型 |
 | `list_proposals` | 自动 | 列出提案（只读，按状态/类型过滤） |
 | `get_proposal` | 自动 | 读取单条提案详情（审阅摘要） |
 | `adopt_proposal` | **需确认** | 采纳提案（与 Web 控制台共享同一 advance 决策路径） |
@@ -185,7 +189,7 @@ Vue 3 CDN SPA，无构建步骤：`server/templates/index.html`（壳）+ `serve
 
 ## 提案通道
 
-bgagent 与 agent 通过 `propose` 工具产出提案（5 类动词：entity_index / relatedness / summary / errata / reminder），提案进入 8 状态机流转，由 Web 记忆控制台或 agent 工具走**同一** `proposals.advance` 决策路径（DB 为唯一状态源，`suggestions/` 零文件落）。adopted 提案由确定性 executor 落地，落地后回读反馈。回滚、rebase 等可逆操作是 human-only 动词。
+bgagent 与 agent 通过提案工具族（`propose_entity_index` / `propose_relatedness` / `propose_summary` / `propose_errata` / `propose_reminder`，一型一工具）产出提案（5 类动词：entity_index / relatedness / summary / errata / reminder），提案进入 8 状态机流转，由 Web 记忆控制台或 agent 工具走**同一** `proposals.advance` 决策路径（DB 为唯一状态源，`suggestions/` 零文件落）。adopted 提案由确定性 executor 落地，落地后回读反馈。回滚、rebase 等可逆操作是 human-only 动词。
 
 状态机与权限细节见深度文档：`~/md-vault/projects/md-repo/specs/2026-10-21-memory-runtime-design.md`。
 

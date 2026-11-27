@@ -1,6 +1,6 @@
 # server/agent/ — LLM Agent 系统
 
-本模块遵循**声明与执行分离**：`AgentSpec` 描述一个通道**是什么**（模型 / 15 个工具 / prompt / 提醒 / 限额），`Runtime` 决定**怎么执行**——当前唯一实现 `LoopRuntime`（流式 LLM + 工具循环）是传输无关的，只 yield 类型化 `Event`：路由层把它序列化为 SSE（桌面渠道），bgagent runner 直接消费同一条事件流（后台角色）。渠道差异全部收敛在 spec 字段（`auto_approve` / `write_source` / `run_id` / `verbs` / `write_scope` / `report_dir`）；权限检查由 `spec.policy()` 派生 `ChannelPolicy`、`validate_tool_call` 单入口（见「权限三层」）。`Agent` 持有对话状态（messages / pending confirms / read tracking），`SessionManager` 负责持久化与 TTL 淘汰。入口在 `routes/agent.py` 的 `register()`：`POST /api/agent/chat`（SSE）经 `SessionManager.get_or_create` 恢复会话后驱动 `Agent.chat` → `LoopRuntime`；`permission="ask"` 的写操作另经 `POST /api/agent/confirm` 批准；`POST /api/agent/new-session` 新建会话并返回 `session_id`。会话管理与权限策略的深度论证见 spec `~/md-vault/projects/md-repo/specs/2026-10-09-session-manager-design.md` 与 `~/md-vault/projects/md-repo/specs/2026-10-22-agent-permission-policy-design.md`。
+本模块遵循**声明与执行分离**：`AgentSpec` 描述一个通道**是什么**（模型 / 20 个工具 / prompt / 提醒 / 限额），`Runtime` 决定**怎么执行**——当前唯一实现 `LoopRuntime`（流式 LLM + 工具循环）是传输无关的，只 yield 类型化 `Event`：路由层把它序列化为 SSE（桌面渠道），bgagent runner 直接消费同一条事件流（后台角色）。渠道差异全部收敛在 spec 字段（`auto_approve` / `write_source` / `run_id` / `verbs` / `write_scope` / `report_dir`）；权限检查由 `spec.policy()` 派生 `ChannelPolicy`、`validate_tool_call` 单入口（见「权限三层」）。`Agent` 持有对话状态（messages / pending confirms / read tracking），`SessionManager` 负责持久化与 TTL 淘汰。入口在 `routes/agent.py` 的 `register()`：`POST /api/agent/chat`（SSE）经 `SessionManager.get_or_create` 恢复会话后驱动 `Agent.chat` → `LoopRuntime`；`permission="ask"` 的写操作另经 `POST /api/agent/confirm` 批准；`POST /api/agent/new-session` 新建会话并返回 `session_id`。会话管理与权限策略的深度论证见 spec `~/md-vault/projects/md-repo/specs/2026-10-09-session-manager-design.md` 与 `~/md-vault/projects/md-repo/specs/2026-10-22-agent-permission-policy-design.md`。
 
 ## 模块结构
 
@@ -16,7 +16,7 @@
 | `policy.py` | `ChannelPolicy` 通道能力声明、`validate_tool_call()` 检查单入口（L1/L2/L3）、`VAULT_GATES`（`SuggestionsGate`） |
 | `validate.py` | `parse_since()` 等时间解析辅助（旧 `validate_tool_call` 已移入 `policy.py`） |
 | `reminders.py` | `SystemReminder` / `UserReminder` 基类 + `TimeSystemReminder` / `DocPathUserReminder` |
-| `tools/` | 15 个工具（一模块一工具）+ `tool.py`（`Tool` 基类 / `DocTool`）+ `__init__.py`（注册表） |
+| `tools/` | 20 个工具（一模块一工具；提案 5 工具共居 `propose_tools.py`）+ `tool.py`（`Tool` 基类 / `DocTool` / `expand_propose_family`）+ `__init__.py`（注册表） |
 
 `__init__.py` 是兼容层：重导出公共面（`from server.agent import X` 仍可用），新代码建议直接从子模块 import。
 
@@ -53,14 +53,14 @@
 | `validate_tool_call` | `validate_tool_call(name, args, policy) -> str \| None` | L1 schema → L2 语义边界 → L3 gates；返回错误串或 None |
 | `VAULT_GATES` | `tuple[WriteGate, ...] = (SuggestionsGate(),)` | vault 不变量 gate，任何通道不可关 |
 | `execute_tool` | `execute_tool(name, args, ctx) -> str` | 工具执行门面（未知工具 → 错误串） |
-| `TOOL_REGISTRY` | `dict[str, Tool]` | 15 个工具，按注册序（= 发给 LLM 的顺序） |
+| `TOOL_REGISTRY` | `dict[str, Tool]` | 20 个工具，按注册序（= 发给 LLM 的顺序） |
 | `TOOL_ARGS` | `dict[str, type[BaseModel]]` | 每工具的 pydantic 参数模型 |
 | `TOOLS` | `list[dict]` | OpenAI 工具格式 |
 | `Tool` / `DocTool` | — | `Tool` 模板方法基类（`validate` → `_execute`）；`DocTool` 提供文件不存在 / 移动 / 删除提示 |
 
-### 工具清单（15 个，注册序）
+### 工具清单（20 个，注册序）
 
-ask 6 个（写/决策）：`write_doc` / `delete_doc` / `move_docs` / `edit_doc` / `adopt_proposal` / `reject_proposal`；其余 9 个 allow（读）。
+ask 6 个（写/决策）：`write_doc` / `delete_doc` / `move_docs` / `edit_doc` / `adopt_proposal` / `reject_proposal`；其余 14 个 allow（读 9 + 提案工具族 5）。
 
 | 工具 | 权限 | 说明 |
 |------|------|------|
@@ -74,7 +74,12 @@ ask 6 个（写/决策）：`write_doc` / `delete_doc` / `move_docs` / `edit_doc
 | `get_related_docs` | allow | 知识图谱关联（`graph_get_related`） |
 | `recent_changes` | allow | 变更日志查询（since/source/limit） |
 | `recall_stats` | allow | 召回遥测统计（带时间衰减） |
-| `propose` | allow | 提案通道唯一写入口（DB 记录，零文件落）；`run_id`/`verbs` 为 trusted 戳 |
+| `recall_feedback_stats` | allow | 回答质量反馈统计（D23） |
+| `propose_entity_index` | allow | 提案通道唯一写入口＝工具族（spec 2026-11-26 分型拆分，一型一工具；DB 记录，零文件落），entity_index 型；`run_id`/`verbs` 为 trusted 戳 |
+| `propose_relatedness` | allow | 同上工具族，relatedness 型 |
+| `propose_summary` | allow | 同上工具族，summary 型 |
+| `propose_errata` | allow | 同上工具族，errata 型 |
+| `propose_reminder` | allow | 同上工具族，reminder 型 |
 | `list_proposals` | allow | 列提案记录 |
 | `get_proposal` | allow | 读单条提案 |
 | `adopt_proposal` | **ask** | 采纳（人的决策，confirm 后 `proposals.advance`） |
@@ -116,7 +121,7 @@ validate_tool_call(name, args, spec.policy())   # L1 schema / L2 语义边界 / 
 
 - **L1 pydantic schema**：`{loc}: {msg}` 简单格式（详单回放 + 类型提示在 `Tool.validate`，不重复）。
 - **L2 语义边界**（权威边界）：resolve + vault 内 + 首段非 `.sync` + `write_scope`（仅 ask 工具）+ `report_dir` 禁写。语法层 `_check_md_path`（args-model 校验器）仅做早期失败，**不再是唯一防线**。
-- **L3 gates**：`VAULT_GATES`（vault 不变量，无条件应用、通道不可关）+ `policy.gates`（通道专属，如 MCP 主区只读），按序检查，首个非 None 拒绝。`SuggestionsGate` 拒绝任何 ask 工具对 `suggestions/` 子树的写/移动/删除——提案只能经 `propose` 工具建记录，状态迁移走 `proposals.advance`。
+- **L3 gates**：`VAULT_GATES`（vault 不变量，无条件应用、通道不可关）+ `policy.gates`（通道专属，如 MCP 主区只读），按序检查，首个非 None 拒绝。`SuggestionsGate` 拒绝任何 ask 工具对 `suggestions/` 子树的写/移动/删除——提案只能经提案工具族（`propose_*`）建记录，状态迁移走 `proposals.advance`。
 
 ### 写操作归因 + 可逆层
 
@@ -146,7 +151,7 @@ flowchart LR
         session["session.py<br/>SessionManager"]
         policy["policy.py<br/>validate_tool_call"]
         execute["execute.py<br/>execute_tool"]
-        tools["tools/<br/>Tool 基类 + 15 工具 + 注册表"]
+        tools["tools/<br/>Tool 基类 + 20 工具 + 注册表"]
         aux["events · reminders ·<br/>prompts · validate"]
     end
 
@@ -193,7 +198,7 @@ flowchart LR
 - **`events.py` 易混淆**：本模块的 `Event` 是运行时事件数据类；`server/core/events.py` 是 bgagent 调度用的进程内事件总线。import 路径不同，勿混。
 - **`auto_approve` 不是权限**：它在 `LoopRuntime` 决定是否发 `confirm_request`（跳过确认提示），不进 `ChannelPolicy`。bgagent 恒 `auto_approve=True`；桌面渠道默认 `False`。
 - **ask 工具的 L2 边界才生效**：`write_scope` / `report_dir` 只约束 `permission=="ask"` 的写工具；读工具不受限（agent 可查阅报告与更宽 vault）。
-- **`propose` 是 allow 但非落盘**：提案通道零文件落（DB 记录 + `proposal_transitions` 是唯一状态源），`propose` 不经 `confirm`（它不是对现有文件的写），其状态迁移（adopt/reject）才走 ask 工具。
+- **提案工具族（`propose_*`）是 allow 但非落盘**：提案通道零文件落（DB 记录 + `proposal_transitions` 是唯一状态源），提案工具不经 `confirm`（它不是对现有文件的写），其状态迁移（adopt/reject）才走 ask 工具。
 - **session 保存无鉴权隔离**：`SessionManager` 按 `session_id` 索引，LAN-only 设计（无鉴权，见 AGENTS.md）。
 
 ## 使用示例
