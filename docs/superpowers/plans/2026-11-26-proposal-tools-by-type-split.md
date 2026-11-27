@@ -7,12 +7,13 @@
 ## 步骤
 
 - [x] S0 spec 送审（oracle 对抗评审）+ 修订吸收（r1：P0×3/P1×4/P2×7 并入）
-- [ ] S1 后端核心：schema 模块 + 5 工具 + 注册表/别名/门控 + 工具侧测试家族
-- [ ] S2 执行器：reminder no-op handler + `test_executor.py` 反转钉（可与 S1 并行）
-- [ ] S3 周边接线：config 合法性层 + readback 门 + MCP 直连 + policy 文案 + prompts/config.example + 各自测试（依赖 S1 的 core 常量与 schema 模块）
-- [ ] S4 console 详情分型渲染（designer；可与 S1 并行开发，提交前用户视觉确认）
-- [ ] S5 全量测试对账 + 交叉审计 + 自验收
-- [ ] S6 验收清单成文，交送审人续会话
+- [x] S1 后端核心：schema 模块 + 5 工具 + 注册表/别名/门控 + 工具侧测试家族（commit dfa6e07，222 测绿）
+- [x] S2 执行器：reminder no-op handler + `test_executor.py` 反转钉（commit e70a510，48 测绿）
+- [x] S3 周边接线：家族别名装配/判定贯通 + MCP 直连 + SettingsPage + prompts/文档/测试（18 预期红全修）
+- [x] S4 console 详情分型渲染（commit b7293e9；9877 预览用户目检批准「做得不错」）
+- [x] S5 全量对账（1876 passed / 1 skipped；「tools 消费点」审计过；S3 上报白名单 alias 缺口已修+补钉；expand_propose_family 收口进注册表导出面）
+- [x] S6 验收清单成文，交送审人续会话
+- [x] S7 relatedness 详情卡无向化（↔ + 「边不分向（来源 = 观察自的笔记）」注记；9877 实拍复核）
 
 ## 泳道划分（写域互斥）
 
@@ -50,6 +51,8 @@
 - `tests/functional/mock_llm.py` + `config.example.fun.yaml` +
   `tests/README.md`
 - 文档索引面：AGENTS.md 架构行、README.md、server/{agent,config,bgagent,vault/db}/README.md、GLOSSARY.md
+- **[S2 越域移交] `server/prompts/executor.md`「四个类型 handler」→ 五**；
+  `tests/test_prompt_consistency.py::test_copy_batch_consistency`（L86 计数钉）同步
 - 测试：`test_mcp_gate.py`、`test_config_legal_layer.py`、`test_readback.py`、
   `test_suggestions_validation.py`、`test_config.py`、
   `test_prompt_consistency.py`、`test_abort_signals.py`（含 verb_gate 用例

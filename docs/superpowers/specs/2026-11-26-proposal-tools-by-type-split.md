@@ -298,3 +298,19 @@ coverage 与失败分节同步改写。已知边界备案：adopt 后 14 天窗�
 ## 8. 回滚面
 
 分支独立、无 DB 变更、无配置迁移——回滚 = 不合入分支。
+
+## 9. 实施勘误记录（S5，2026-11-27）
+
+1. `expand_propose_family` 实现落 `tools/tool.py`，`tools/__init__.py` 再导出
+   收口（spec §3.3 写「__init__ 建函数」系位置口径，行为契约不变）。
+2. S1 曾漏两件事，S5 补齐：**白名单成员校验吃 PROPOSE_ALIAS**
+   （validate_ai/bgagent 两处 + 报错文案尾注 alias 说明 +
+   `test_config_validator_relocation` 三态钉）——此缺口会让真网
+   `tools: [propose]` 在装配期被拒，即 D4 零迁移承诺破口。
+3. AGENTS.md 架构行计数按代码事实取 **20 tools**（旧清单漏数
+   recall_feedback_stats）。
+4. S7（用户后补拍）：relatedness 详情卡箭头改 `↔` 并注记
+   「边不分向（来源 = 观察自的笔记）」——关系本体无序（D13），
+   source/target 仅记录观察向。
+5. 已知角落（本期未动，备案）：live 边反向重提会各存一行（upsert 方向
+   敏感），读面按 pair 收口；ignored 对偶过滤为双向。
