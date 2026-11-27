@@ -396,7 +396,7 @@ def test_detail_payload_five_type_templates_exist():
     for t in ("entity_index", "relatedness", "summary", "errata", "reminder"):
         assert f'v-if="renderKind === \'{t}\'"' in page or \
                f'v-else-if="renderKind === \'{t}\'"' in page, f"缺 {t} 模板分支"
-    assert "→" in page and "pp-edge" in page                       # relatedness 双路径
+    assert 'pp-edge-arrow">↔' in page and "边不分向" in page          # relatedness 无向边（观察向注记）
     assert "pp-form-cache" in page and "pp-form-report" in page     # summary form 徽标
     for tok in ("摘要正文", "断言与依据"):                            # summary 区块
         assert tok in page, f"summary 模板缺 {tok}"

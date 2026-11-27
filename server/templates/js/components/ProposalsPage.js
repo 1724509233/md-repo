@@ -671,11 +671,11 @@ export const ProposalsPage = {
                 <span v-if="edgeView.source" class="pp-ref" :class="{ del: edgeView.source.del, priv: edgeView.source.priv }"
                   :title="edgeView.source.ref || '来源位于隐私区'">{{ edgeView.source.label }}<template v-if="edgeView.source.drift"> ⚠ 提案后源已改</template><span v-if="edgeView.source.del" class="pp-src-del">已删</span></span>
                 <span v-else class="pp-ref priv">（没有来源）</span>
-                <span class="pp-edge-arrow">→</span>
+                <span class="pp-edge-arrow">↔</span>
                 <span class="pp-ref" v-if="edgeView.target" :title="edgeView.target">{{ edgeView.target }}</span>
                 <span class="pp-ref priv" v-else>（缺目标路径）</span>
               </div>
-              <p class="pp-para pp-dim">落地形态 = 关联台账一条边，不写文件。</p>
+              <p class="pp-para pp-dim">边不分向（来源 = 观察自的笔记）。落地形态 = 关联台账一条边，不写文件。</p>
             </template>
             <template v-else-if="renderKind === 'summary'">
               <div class="pp-sec-h">摘要正文
