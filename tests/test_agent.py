@@ -1608,6 +1608,21 @@ def test_check_md_path_rejects_drive_qualified():
     assert _check_optional_path("notes/c:x.md") == "notes/c:x.md"
 
 
+def test_check_md_path_rejects_control_chars():
+    """MCP fuzz 审计回归 2026-11-28：null 字节路径曾直穿校验到 FS 调用才炸
+    （ValueError "embedded null byte" → 无上下文 "Error executing tool" 帧）。
+    守卫在共享闸口前置，agent/MCP 四面（read/related/write/edit）同治。"""
+    from server.agent.tools.tool import _check_md_path, _check_optional_path
+
+    for bad in ("x\x00y.md", "a\nb.md", "a\tb.md", "\x00.md", "x\x7f.md"):
+        with pytest.raises(ValueError, match="control characters"):
+            _check_md_path(bad)
+        with pytest.raises(ValueError, match="control characters"):
+            _check_optional_path(bad)
+    # 中文名/普通字符不误伤
+    assert _check_md_path("1-项目/fairy/MOC.md") == "1-项目/fairy/MOC.md"
+
+
 # ── routes/agent.py: agent-cache TTL eviction (review F15b) ──────────────────
 # The route's agent_cache had no TTL of its own (session_mgr.cleanup() evicts
 # session messages, not cached Agents) — the module-level helper is wired into

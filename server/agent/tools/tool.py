@@ -103,6 +103,17 @@ def expand_propose_family(tools, verbs=None) -> list[str]:
 
 # ── Shared path validators ──────────────────────────────────────────────
 
+# 控制字符（含 null/换行/制表）：路径参数的模型生成错误几乎必经此形
+# （\x00 直穿校验到 FS 调用才炸 "embedded null byte"，炸成无上下文错误帧——
+# 2026-11-28 MCP fuzz 审计；守卫前置在共享闸口，agent/MCP 两面同治）。
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _check_path_control_chars(v: str) -> None:
+    if _CONTROL_CHARS.search(v):
+        raise ValueError(f"path contains invalid control characters: {v!r}")
+
+
 def _check_md_path(v: str) -> str:
     """Validate a required .md file path (boundary + extension + .sync/.trash).
 
@@ -110,6 +121,7 @@ def _check_md_path(v: str) -> str:
     (``\\\\server\\share.md``) and extended-length (``\\\\?\\C:\\x.md``)
     shapes hit the leading-``/`` rejection like ``safe_rel_path`` does.
     """
+    _check_path_control_chars(v)
     vn = v.replace("\\", "/")
     if ".." in vn or vn.startswith("/"):
         raise ValueError(f"path outside vault: '{v}'")
@@ -132,6 +144,7 @@ def _check_optional_path(v: str | None) -> str | None:
     Same backslash-normalized boundary checks as :func:`_check_md_path`."""
     if v is None:
         return v
+    _check_path_control_chars(v)
     vn = v.replace("\\", "/")
     if ".." in vn or vn.startswith("/"):
         raise ValueError(f"path outside vault: '{v}'")
