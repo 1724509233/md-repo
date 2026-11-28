@@ -637,6 +637,35 @@ def test_mcp_search_zero_hit_ledgered(db_conn, vault_dir, monkeypatch):
     assert db_conn.execute("SELECT count(*) FROM recall_log").fetchone()[0] == 0
 
 
+def test_mcp_search_invalid_recall_tier_returns_hint(db_conn, vault_dir, monkeypatch):
+    """事故回归 2026-11-28：agent 传 recall="loose"（不存在的档位）曾在
+    segments_search 裸 raise ValueError，经 FastMCP 包成无上下文的
+    "Error executing tool search_docs"，调用端 agent 无法自纠只能崩轮。
+    MCP 面须与 agent 工具面同口径回提示串；搜索未执行 → 不记台账。"""
+    from server.mcp_server import _mcp_search
+
+    calls = _mock_rag_search(monkeypatch, [])
+
+    out = _mcp_search(vault_dir, "分句", recall="loose")
+    assert out == SearchDocsTool.invalid_recall_tier("loose")
+    assert calls == []
+    assert db_conn.execute("SELECT count(*) FROM recall_queries").fetchone()[0] == 0
+
+
+def test_search_docs_agent_tool_invalid_recall_tier_returns_hint(db_conn, vault_dir,
+                                                                 monkeypatch):
+    """同口径钉：agent 工具面的非法档位提示串与 MCP 面共用同一构建源
+    （invalid_recall_tier），且不调 rag_search、不记台账。"""
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, write_source="agent", db_conn=db_conn)
+    calls = _mock_rag_search(monkeypatch, [])
+
+    out = tool.call({"query": "分句", "recall": "loose"}, ctx)
+    assert out == SearchDocsTool.invalid_recall_tier("loose")
+    assert calls == []
+    assert db_conn.execute("SELECT count(*) FROM recall_queries").fetchone()[0] == 0
+
+
 def test_mcp_search_telemetry_failure_never_breaks_response(db_conn, vault_dir,
                                                             monkeypatch):
     """The ledger write is fail-open: a failing recall write must not

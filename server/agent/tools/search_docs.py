@@ -59,6 +59,11 @@ class SearchDocsTool(Tool):
         return (f'No match for "{query}". Try recall="fuzzy" for partial/prefix matching, '
                 f'remove one keyword at a time, or use list_files to browse.')
 
+    @staticmethod
+    def invalid_recall_tier(tier: str) -> str:
+        """消息唯一构建源（agent/MCP 两面共用，防文案漂移；MCP 面 alias 同 fts_syntax_error）。"""
+        return f'Error: invalid recall tier "{tier}". Use one of: strict, near, relaxed, fuzzy.'
+
     def _execute(self, args, ctx: ToolContext) -> str:
         import html as _html
 
@@ -67,7 +72,7 @@ class SearchDocsTool(Tool):
         expand = args.expand
         tier = args.recall
         if tier not in ("strict", "near", "relaxed", "fuzzy"):
-            return f'Error: invalid recall tier "{tier}". Use one of: strict, near, relaxed, fuzzy.'
+            return self.invalid_recall_tier(tier)
         # 隐私读边界（spec 2026-11-18 §2.3）：名单由通道注入的 ctx.privacy
         # 现读（mtime 活视图）；None/空 = () 惰性，SQL 子句整体缺席。
         privacy_dirs = ctx.privacy.dirs if ctx.privacy is not None else ()

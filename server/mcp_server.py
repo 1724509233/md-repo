@@ -30,6 +30,7 @@ _read_doc_tool = ReadDocTool()
 _edit_doc_tool = EditDocTool()
 search_no_match = SearchDocsTool.search_no_match
 fts_syntax_error = SearchDocsTool.fts_syntax_error
+invalid_recall_tier = SearchDocsTool.invalid_recall_tier
 related_no_file = GetRelatedDocsTool.related_no_file
 related_no_links = GetRelatedDocsTool.related_no_links
 
@@ -288,10 +289,19 @@ def _mcp_search(vault_dir: Path, query: str, top_k: int = 5,
     ``privacy_dirs`` (spec 2026-11-18 §2.3): the stdio process's privacy
     list (PrivacyConfig live view) — model-surface filter, empty = zero
     change.
+
+    档位校验（2026-11-28 recall="loose" 崩轮事故）：非法档位与 agent 工具面
+    同口径回提示串而非裸 raise——ValueError 经 FastMCP 包成无上下文的
+    "Error executing tool search_docs"，调用端 agent 无法自纠只能崩轮。
+    搜索未执行，不记台账（与 fts_syntax_error 同约定）。
     """
     import html as _html
 
     from server.ai import rag_search
+    from server.vault.db.segments_sql import RECALL_TIERS
+
+    if recall not in RECALL_TIERS:
+        return invalid_recall_tier(recall)
 
     try:
         results = rag_search(str(vault_dir), query, top_k=top_k,
