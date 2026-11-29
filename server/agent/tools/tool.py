@@ -5,6 +5,7 @@ Subclasses declare ``name`` + ``args_model`` and implement ``_execute``.
 """
 from __future__ import annotations
 
+import inspect
 import re
 import sqlite3
 import time
@@ -157,6 +158,14 @@ def _check_optional_path(v: str | None) -> str | None:
 def _tool(model: type[BaseModel], name: str) -> dict:
     t = openai.pydantic_function_tool(model, name=name)
     t["function"].pop("strict", None)
+    # The model docstring lands twice (function.description AND
+    # parameters.description — token waste on every request) and keeps the
+    # class-body indentation on continuation lines. Keep one dedented copy.
+    params = t["function"]["parameters"]
+    params.pop("description", None)
+    desc = t["function"].get("description")
+    if desc:
+        t["function"]["description"] = inspect.cleandoc(desc)
     return t
 
 
