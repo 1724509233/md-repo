@@ -112,7 +112,7 @@ fake WS（send/recv 队列替身）+ fake runhub（真 RunHub + 假 `_get_agent`
 1. 设置页热生效（`enabled` 开关 + 代际重建，走 2026-11-22 热apply契约）。
 2. B 态浏览器播放器（`--no-local` + WebAudio 调度 + ≤50ms 静音 + heard 上报）——仅当出现异机访问或「主机不出声」需求。
 3. barge_in 真打断（浏览器 VAD）——上行帧词汇已预留。
-4. tts-server 生命周期托管（拉起/探活进监控页）。
+4. ~~tts-server 生命周期托管（拉起/探活进监控页）~~ **已否决（2026-11-30 用户拍板）**：tts-server 是独立服务，md-repo 作为客户端不托管其生命周期——运维韧性（常驻/自拉起/端口有主）归 tts-server 自己侧。
 5. `interrupted` 快照的回灌用法（ASR 时代的对话状态资产）。
 
 ## 9. 联调验收（用户手跑，指南 §10 八场景）
