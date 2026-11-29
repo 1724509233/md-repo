@@ -40,38 +40,40 @@
 
 ## Tasks
 
+> 执行状态（2026-11-26 收口核账）：全部任务已落地于 commit 5ab6e0e（计划预设的三次分任务提交实际合并为单次提交，Step 5/6 类提交框按合并口径打勾）。
+
 ### Task 1 — 数据层：title 列 + 幂等迁移 + 写路径
 
 **Produces**：`proposals.title` 列（老库启动自动加列，存量行 `''`）；`proposal_records.create(..., title)`；`services.proposals.create(..., title="")`；record dict 新键 `title`。
 
-- [ ] **Step 1（钉先行）** 迁移钉：以不含 title 列的旧形状建库（手搓 `CREATE TABLE proposals (...)` 老 DDL 插一行）→ 跑 `ensure_ledger_tables` → 断言列出现、存量行 `title == ''`、再跑一次零异常（幂等）。仿既有 `_ensure_notification_cols` 测试家族的写法。
-- [ ] **Step 2** `schema.py`：`_LEDGER_DDL` proposals 段 `relpath TEXT NOT NULL` 前加 `title TEXT NOT NULL DEFAULT ''`；新增 `_ensure_proposal_cols`（PRAGMA table_info(proposals)，缺 title 才 `ALTER TABLE proposals ADD COLUMN title TEXT NOT NULL DEFAULT ''`），在 `ensure_ledger_tables` 里与其余 `_ensure_*` 同站位。
-- [ ] **Step 3** `proposal_records.create` / `services.proposals.create` 加参（服务层默认 `""` 保测试/直调不破）；`_row_to_record` 加 `"title": row["title"] or ""`。
-- [ ] **Step 4** 跑绿 `pytest tests/ -k "proposal" -v`；全量 `pytest tests/ -q` 确认直调 create 的 fixtures 零破（默认值的意义所在）。
-- [ ] **Step 5** Commit `feat(db): proposals.title 列（幂等加列迁移）`。
+- [x] **Step 1（钉先行）** 迁移钉：以不含 title 列的旧形状建库（手搓 `CREATE TABLE proposals (...)` 老 DDL 插一行）→ 跑 `ensure_ledger_tables` → 断言列出现、存量行 `title == ''`、再跑一次零异常（幂等）。仿既有 `_ensure_notification_cols` 测试家族的写法。
+- [x] **Step 2** `schema.py`：`_LEDGER_DDL` proposals 段 `relpath TEXT NOT NULL` 前加 `title TEXT NOT NULL DEFAULT ''`；新增 `_ensure_proposal_cols`（PRAGMA table_info(proposals)，缺 title 才 `ALTER TABLE proposals ADD COLUMN title TEXT NOT NULL DEFAULT ''`），在 `ensure_ledger_tables` 里与其余 `_ensure_*` 同站位。
+- [x] **Step 3** `proposal_records.create` / `services.proposals.create` 加参（服务层默认 `""` 保测试/直调不破）；`_row_to_record` 加 `"title": row["title"] or ""`。
+- [x] **Step 4** 跑绿 `pytest tests/ -k "proposal" -v`；全量 `pytest tests/ -q` 确认直调 create 的 fixtures 零破（默认值的意义所在）。
+- [x] **Step 5** Commit `feat(db): proposals.title 列（幂等加列迁移）`。
 
 ### Task 2 — 写面：propose 两通道必填 + 软归一
 
 **Consumes**：Task 1 的 create 签名。
 
-- [ ] **Step 1（钉先行）** `test_proposals.py` 增钉：
+- [x] **Step 1（钉先行）** `test_proposals.py` 增钉：
   - 缺 title → `tool.call` 返回含 `title` 的 `Error:` 串且 ledger 零新增；
   - 多行 title → 落库只含首非空行；前后空白 strip；100 字符 → 落库恰 80（无省略号）；
   - 归一后全空串 → 落库 `''`（软归一不拒绝，读时链兜底）；
   - 正常 title → record["title"] 即成品。
-- [ ] **Step 2** 跑挂确认。
-- [ ] **Step 3** `ProposeArgs.title: str = Field(description="Short human-readable title for the proposal card (one line, ≤80 chars; auto-truncated)")`；`_normalize_title`：`raw.replace("\r\n", "\n").replace("\r","\n")` → splitlines 取首 `strip()` 非空行（无则 `""`）→ `[:80]`；`_execute` 在 create 前调用。
-- [ ] **Step 4** `mcp_server.py`：`propose(type, payload, source_refs, title, justification="")` 必填位 + docstring 补一句（含「非合成短标题，勿复述路径」倾向的措辞）；`_mcp_propose` 形参透传。`policy.py` :125 串补 title。
-- [ ] **Step 5** 既有成功路径测试参数 dict 补 `"title": ...`（validation_audit 若共用 arg builder 改一处）；`test_mcp_gate.py` 三处 `_mcp_propose` 实参补齐。
-- [ ] **Step 6** 全量跑绿；Commit `feat(propose): title 必填进 agent+MCP 双通道（工具层软归一 80）`。
+- [x] **Step 2** 跑挂确认。
+- [x] **Step 3** `ProposeArgs.title: str = Field(description="Short human-readable title for the proposal card (one line, ≤80 chars; auto-truncated)")`；`_normalize_title`：`raw.replace("\r\n", "\n").replace("\r","\n")` → splitlines 取首 `strip()` 非空行（无则 `""`）→ `[:80]`；`_execute` 在 create 前调用。
+- [x] **Step 4** `mcp_server.py`：`propose(type, payload, source_refs, title, justification="")` 必填位 + docstring 补一句（含「非合成短标题，勿复述路径」倾向的措辞）；`_mcp_propose` 形参透传。`policy.py` :125 串补 title。
+- [x] **Step 5** 既有成功路径测试参数 dict 补 `"title": ...`（validation_audit 若共用 arg builder 改一处）；`test_mcp_gate.py` 三处 `_mcp_propose` 实参补齐。
+- [x] **Step 6** 全量跑绿；Commit `feat(propose): title 必填进 agent+MCP 双通道（工具层软归一 80）`。
 
 ### Task 3 — 读面：display_title 四级链
 
 **Consumes**：record dict 的 `title` 键。
 
-- [ ] **Step 1（钉先行）** 重写 `test_short_title_unit_rule` 为链序钉（`title` 列非空优先 → justification 首非空行截 40 加“…” → 非合成 stem → 合成 slug 行落 type/下一层）；新增 payload 钉：带 title 行 list/detail `short_title == title`（`test_short_title_and_id_in_payloads` 扩）。
-- [ ] **Step 2** 跑挂。
-- [ ] **Step 3** `display_title()` 重写（纯函数，签名不变；`title()` 不动）：
+- [x] **Step 1（钉先行）** 重写 `test_short_title_unit_rule` 为链序钉（`title` 列非空优先 → justification 首非空行截 40 加“…” → 非合成 stem → 合成 slug 行落 type/下一层）；新增 payload 钉：带 title 行 list/detail `short_title == title`（`test_short_title_and_id_in_payloads` 扩）。
+- [x] **Step 2** 跑挂。
+- [x] **Step 3** `display_title()` 重写（纯函数，签名不变；`title()` 不动）：
 
   ```python
   _SYN_STEM = re.compile(r"^\d{4}-\d{2}-\d{2}_.+_p\d+$")
@@ -91,14 +93,14 @@
   ```
 
   注释注明口径：列为主源（propose 必填保证新行恒命中），三层回退只服务存量/异常。
-- [ ] **Step 4** 全量跑绿（共审帧 agent.py:247 无改动自动受益）；Commit `feat(proposals): display_title 四级链（title 列主源）`。
+- [x] **Step 4** 全量跑绿（共审帧 agent.py:247 无改动自动受益）；Commit `feat(proposals): display_title 四级链（title 列主源）`。
 
 ### Task 4 — 文档与收口
 
-- [ ] `server/vault/db/README.md` proposals 行形状补 `title`；`services/proposals.py` 模块 docstring 如有参数叙述同步。
-- [ ] 真实库冒烟：复制 `.sync/ledger.db` 副本 → `init_ledger_db` 打开 → `PRAGMA table_info(proposals)` 含 title、行数不变（演练纪律：不碰原件，rename 回滚面本就不适用 DDL-only 变更）。
-- [ ] 外部 MCP 面手动验一次（可选）：起 stdio 进程 `tools/list`，确认 propose schema 含必填 title。
-- [ ] todo `0ffb1301` 置完成（openchamber_knowledge）。
+- [x] `server/vault/db/README.md` proposals 行形状补 `title`；`services/proposals.py` 模块 docstring 如有参数叙述同步。
+- [x] 真实库冒烟（5ab6e0e 留痕：42 存量行不动，title 恒 `''`，读取走回退链）：复制 `.sync/ledger.db` 副本 → `init_ledger_db` 打开 → `PRAGMA table_info(proposals)` 含 title、行数不变（演练纪律：不碰原件，rename 回滚面本就不适用 DDL-only 变更）。
+- [ ] 外部 MCP 面手动验一次（可选）：起 stdio 进程 `tools/list`，确认 propose schema 含必填 title。（未手动执行；schema 必填面已有 `test_mcp_gate.py` 参数钉覆盖，用户侧外部调用方 prompt 模板待补 title）
+- [x] todo `0ffb1301` 置完成（openchamber_knowledge，2026-11-26 已置）。
 
 ## 验证汇总
 
