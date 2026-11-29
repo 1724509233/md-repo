@@ -59,13 +59,26 @@ def test_config_example_narrator_has_list_proposals():
     assert "list_proposals" in block.split("model:")[0]
 
 
-# ── Task 6：system.md 提案段按 v2a 重写（审计 #4 #9）──
+# ── Task 6：system.md 提案段（已被 2026-11-28 内核化试验移除，见下）──
 
-def test_system_prompt_v2a_proposal_facts():
+# ── 2026-11-28 内核化试验（issues/2026-11-28-prompt-kernel-trial.md）─────
+# system.md 收缩为「契约+风格」内核：schema 能自述的不进提示词；
+# 提案段（SuggestionsGate 硬闸 + schema 兜底真相）、few-shot、理念段删除。
+# 体积棘轮：回填必须先破本钉——破钉即留痕，防止无声膨胀回原状。
+
+def test_system_prompt_kernel_present():
+    """2026-11-29 重构：system.md = 指针化内核（执行/输出 + [[个人记忆]]/[[AGENTS]] 委托）。"""
     t = read("server/prompts/system.md")
-    assert "投影" not in t                        # v1 残骸清零（隔离事实一句带过）
-    assert "零文件落" in t                        # v2a 事实
-    assert "list_proposals" in t and "adopt_proposal" in t  # 不再对提案面失明
+    assert "[[相对路径]]" in t          # UI 软链渲染契约（静默失败类，不可删）
+    assert "[[个人记忆]]" in t          # 委托链在场（指针断线=agent 失明，静默失败类）
+    assert "旁白" in t                  # 工具调用间旁白（2026-11-29 用户点名，链路：runtime token 帧 + chatRestore 块）
+    assert "投影" not in t              # v1 残骸禁字延续
+    assert "零文件落" not in t          # 提案段确已删（真相归 schema + 工具层闸门）
+
+
+def test_system_prompt_kernel_size_ratchet():
+    t = read("server/prompts/system.md")
+    assert len(t) < 1000, f"内核已膨胀至 {len(t)} 字符——逐条论证后显式上调本钉"
 
 
 # ── Task 7：文案对表批（审计 #3 #6 #8 #16）──
@@ -96,20 +109,12 @@ def test_notes_organizer_report_path_matches_registry():
 
 
 # ── 提案工具分型拆分（spec 2026-11-26 §3.7/§6-11）：prompt 调用面对齐 ──────
-
-_FAMILY = ("propose_entity_index", "propose_relatedness", "propose_summary",
-           "propose_errata", "propose_reminder")
+# 注：system.md 内核化后不再枚举提案家族（真相归 schema），分型名钉只留 bgagent 角色 prompt。
 
 
 def test_prompts_use_split_tool_names():
     """角色 prompt 的调用签名 = 分型后注册名；退役动词对模型不再有「propose
     会拒绝」的重定向承诺（内部工具面无 retired 入口，D6）。"""
-    sysm = read("server/prompts/system.md")
-    for name in _FAMILY:
-        assert name in sysm                       # 五名齐（system.md 全家族列举）
-    assert "propose(" not in sysm                 # 旧调用形态清零
-    assert "已退役——工具面上不存在" in sysm       # 退役三动词新措辞（语义锚）
-
     cons = read("server/prompts/consolidator.md")
     assert "propose_entity_index" in cons and "propose_summary" in cons
     assert "propose(" not in cons
