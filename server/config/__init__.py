@@ -1,4 +1,4 @@
-"""Server configuration package: core, ai, log, notifications, search, bgagent."""
+"""Server configuration package: core, ai, log, notifications, search, tts, bgagent."""
 from .ai import AIConfig
 from .bgagent import (
     TRIGGER_DEFAULTS,
@@ -11,6 +11,7 @@ from .core import ServerConfig, load_server_config
 from .log import LogConfig
 from .notifications import NotificationsConfig, load_notifications
 from .search import SearchConfig, load_search
+from .tts import TtsTeeConfig, load_tts
 
 __all__ = [
     "ServerConfig",
@@ -21,6 +22,8 @@ __all__ = [
     "load_notifications",
     "SearchConfig",
     "load_search",
+    "TtsTeeConfig",
+    "load_tts",
     "ModelConfig",
     "BackgroundAgentConfig",
     "load_background_agents",

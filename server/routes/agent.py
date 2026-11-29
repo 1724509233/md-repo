@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import time
+from contextlib import asynccontextmanager
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -18,6 +19,7 @@ from ..agent.reminders import (
     TimeSystemReminder,
 )
 from ..agent.runhub import QueueFull, RunHub
+from ..agent.ttstee import TtsTee
 from ..agent.spec import AgentSpec, ModelConfig
 from ..agent.tools import TOOL_REGISTRY
 from ..agent.tools.tool import expand_propose_family
@@ -274,6 +276,28 @@ def register(app, ctx) -> None:
                         + [{"role": "user", "content": text}]))
     # 测试 seam（T3）：路由专项测试直驱 runhub 取确定性（生产代码不读此键）
     app.state.runhub = runhub
+
+    # TTS tee 装配（spec 2026-11-29 §1，config-gated spawn）：tee 的反向
+    # interrupt 帧要回调 runhub.stop，故必须挂在 runhub 诞生处；enabled=false
+    # （默认）时零任务零连接，与现状同形。interrupted 落 .sync/logs（§2）。
+    # spec §1 原文 app.add_event_handler("startup"/"shutdown")——本仓钉住的
+    # FastAPI 0.142/Starlette 1.7 已删除该 API；按上游迁移指南用 lifespan 链
+    # 等价实现同一契约（startup 起 / shutdown 停，TestClient 与 uvicorn 同路）。
+    if ctx.tts_tee is not None and ctx.tts_tee.enabled:
+        _tts_tee = TtsTee(runhub, url=ctx.tts_tee.url, voice=ctx.tts_tee.voice,
+                          log_path=ctx.vault_dir / ".sync" / "logs" / "tts_interrupted.jsonl")
+        _prev_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def _tts_lifespan(app):
+            async with _prev_lifespan(app):
+                await _tts_tee.start()
+                try:
+                    yield
+                finally:
+                    await _tts_tee.stop()
+
+        app.router.lifespan_context = _tts_lifespan
 
     @app.post("/api/ai/chat")
     async def ai_chat(request: Request):

@@ -37,7 +37,7 @@ class CachedStatic(StaticFiles):
 def create_app(vault_dir: Path, db_conn, ledger_conn=None, ai_config=None,
                bg_targets: dict[str, dict] | None = None,
                privacy=None, settings: SettingsDeps | None = None,
-               search_cfg=None) -> FastAPI:
+               search_cfg=None, tts_tee=None) -> FastAPI:
     """Create the FastAPI application.
 
     ``db_conn``: the index/file-ledger connection (``.sync/index.db``).
@@ -81,6 +81,7 @@ def create_app(vault_dir: Path, db_conn, ledger_conn=None, ai_config=None,
         privacy=privacy,
         settings=settings,
         search_cfg=search_cfg,
+        tts_tee=tts_tee,
     )
     app.state.ctx = ctx
     register_all(app, ctx)

@@ -15,7 +15,13 @@ from .core import events
 from .api import create_app
 from .bgagent.notify import GuardedNotificationHook, cleanup_old_notifications
 from .bgagent.scheduler import BgSupervisor, agent_caps
-from .config import load_background_agents, load_notifications, load_search, load_server_config
+from .config import (
+    load_background_agents,
+    load_notifications,
+    load_search,
+    load_server_config,
+    load_tts,
+)
 from .config.core import lan_gate_check
 from .routes import SettingsDeps
 from .services.egress import log_model_endpoints
@@ -156,6 +162,9 @@ def main(argv: list[str] | None = None) -> None:
     # Search global default layer (plan 2026-11-23 T8): top_k default/max +
     # code-block exclusion. Hot-updated on settings save via ctx.search_cfg.
     search_cfg = load_search(config_path)
+    # TTS tee（spec 2026-11-29 §5，boot-only 默认关）：装配点在 routes/agent.py
+    # 的 runhub 诞生处读本对象决定 spawn（enabled=false 零任务零连接）。
+    tts_cfg = load_tts(config_path)
 
     bg_agents = load_background_agents(config_path, vault_dir)
     # Tool-whitelist validation (card 13): the registry owner owns the
@@ -242,7 +251,7 @@ def main(argv: list[str] | None = None) -> None:
     app = create_app(vault_dir=vault_dir, db_conn=conn, ledger_conn=ledger_conn,
                      ai_config=config.ai, bg_targets=_agent_caps(bg_agents),
                      privacy=privacy, settings=settings_deps,
-                     search_cfg=search_cfg)
+                     search_cfg=search_cfg, tts_tee=tts_cfg)
 
     config_obj = uvicorn.Config(
         app, host=config.host, port=config.port, log_level=config.log.level.lower()

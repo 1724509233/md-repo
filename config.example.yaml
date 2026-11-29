@@ -237,3 +237,11 @@ search:
   top_k_default: 12   # 请求不带 top_k 时的返回片段数
   top_k_max: 50       # 请求 top_k 超限钳制（不报错）
   exclude_code: true  # true = 围栏代码块不进召回；页内「含代码」开关可逐次覆盖
+
+# TTS tee（可选，默认关；boot-only——v1 不进设置页热生效面，改开关需重启，
+# spec 2026-11-29）：agent 发言流经进程内 tee 转发到本机 tts-server，
+# tts-server 负责分句/合成/声卡出声/抢占（md-repo 零播放器代码）。
+tts_tee:
+  enabled: false
+  url: "ws://127.0.0.1:6006/ws"
+  voice: null            # null = tts 预置默认音色；填注册名（白名单 [a-z0-9_-]{1,32}）

@@ -61,6 +61,10 @@ class WebContext:
     # /api/settings 保存成功后换引用（同 notif 套路）；None = 未接线 → 路由用
     # SearchConfig() 缺省。
     search_cfg: object | None = None
+    # TTS tee 配置活引用（spec 2026-11-29 §5）：main.py 装载 load_tts 结果，
+    # routes/agent.py 装配点（RunHub 诞生处）读它决定是否 spawn。
+    # None / enabled=false = 默认关（零任务零连接，与现状同形）。
+    tts_tee: object | None = None
 
 
 from . import agent, console, egress, home, memory, notifications, recall, settings, sync, trash
