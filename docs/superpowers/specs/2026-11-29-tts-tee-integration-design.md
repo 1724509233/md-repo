@@ -124,6 +124,7 @@ fake WS（send/recv 队列替身）+ fake runhub（真 RunHub + 假 `_get_agent`
 3. barge_in 真打断（浏览器 VAD）——上行帧词汇已预留。
 4. ~~tts-server 生命周期托管（拉起/探活进监控页）~~ **已否决（2026-11-30 用户拍板）**：tts-server 是独立服务，md-repo 作为客户端不托管其生命周期——运维韧性（常驻/自拉起/端口有主）归 tts-server 自己侧。
 5. `interrupted` 快照的回灌用法（ASR 时代的对话状态资产）。
+6. 起链前 `/health` 能力位自检（guide 2026-11-30 更新新列 `model/presets/clones`，「可在起链前自检」——可选非义务；价值=音色/模型档位不匹配在 hello 前提前预警）。
 
 ## 9. 联调验收（用户手跑，指南 §10 八场景）
 
