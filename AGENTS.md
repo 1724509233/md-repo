@@ -115,11 +115,11 @@ The vault directory is both the data store and the Obsidian vault. `.sync/` insi
 
 ## Design Spec
 
-Spec 已归档至 vault：`~/md-vault/projects/md-repo/specs/2026-09-27-md-sync-design.md`。架构变更前用 md-vault MCP `search_docs("md-sync design")` 检索、`read_doc("projects/md-repo/specs/2026-09-27-md-sync-design.md")` 读全文。
+Spec 已归档至 vault：`~/md-vault/1-项目/md-repo/specs/2026-09-27-md-sync-design.md`（vault 已按数字分区重组，旧 `projects/md-repo/` 路径不存在）。架构变更前用 md-vault MCP `search_docs("md-sync design")` 检索、`read_doc("1-项目/md-repo/specs/2026-09-27-md-sync-design.md")` 读全文。
 
 ## 文档归档
 
-归档位置：`~/md-vault/projects/md-repo/`（plans/ specs/ adr/ benchmarks/ review/ issues/ + 顶层杂项）。
+归档位置：`~/md-vault/1-项目/md-repo/`（plans/ specs/ adr/ benchmarks/ review/ issues/ notes/ reference/ + 顶层杂项）。
 
 **沉淀规则（2026-11-17 用户定）**: 需要反复修复/返工的问题在 `issues/`（本地台账，git 不入）留完整复盘（含被打回的轮次与错误假设），可提交的约束进 AGENTS.md Gotchas；一次性修好的 bug 不单独成文，账本 + commit 即可。
 
