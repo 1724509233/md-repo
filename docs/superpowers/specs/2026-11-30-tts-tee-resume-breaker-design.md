@@ -36,7 +36,7 @@ class ConnState:          # 每 session 一个，_conns: dict[sid, ConnState] �
 
 - 段 1 = 原 `run_id`（首段无后缀，常规路径零变化）；恢复后段 n≥2 用 tee 自造 **`{run_id}-s{n}`**。
   - **v2 修正（评审 M5a）**：弃 `~` 分隔符——指南 §8 建议字符集 `[A-Za-z0-9_-]{1,64}`（硬约束仅避冒号），`-s{n}` 后缀使全串落在建议集内（rid=uuid hex12 不含连字符，无碰撞面），零成本消除「tts 若严校验 run_id → 每段 bad_frame 三振断链」的违例预算赌注。`/debug` 可辨识性靠 `-sN` 后缀 + 本 spec 备案，不押注越界字符。
-- 段数上限 **5/run**；触顶 → 本 run 静默到终态 + 一条 warning；计数随腿消亡。与退避曲线合成约 5 分钟 flapping 容忍再弃音。
+- 段数上限 **5/run**；**计数时点=hello 成功落地**（hello 炸的原地同 id 重试不重复烧号）；触顶 → 本 run 静默到终态 + 一条 warning；计数随腿消亡。与退避曲线合成约 5 分钟 flapping 容忍再弃音。
 
 ### 2.3 恢复算法（帧驱动，重订阅补洞——零自造缓冲）
 
@@ -47,6 +47,7 @@ RunHub 结构依据（评审确认）：buffer 是真相源、waiter 只是实�
 3. **恢复触发与守卫（v2 修正，评审 M1——本案最重竞态）**：dead 期任一后续帧到达 → 尝试恢复前，**必须先校验** `_runhub._runs.get(sid)` 存在且 `.run_id == rid`；不符（run 已被新问替换/蒸发）→ **静默收腿，绝不 hello**（否则 A 腿迟到的段 hello 会抢占刚开播的 run B，A 的洞内旧音播出、B 的实时 token 变 late_token 三振断链）。校验通过 → 经 `_conn_for` 尝试连接（受 §1 退避闸门）。
 4. **段重建（v3 重排，评审 must-1/must-2）**：连接活 → **发 hello 前先同步复验** `_runhub._runs.get(sid) is not None and .run_id == rid`（建连后的复验：§2.3.3 的守卫罩不住 `_conn_for` 的 await 窗——期间 B 可完成 submit+认领+hello 落地，A 腿迟到的段 hello 将抢占 B、A 终帧后 tts 入 idle、B 的实时 token 变 late_token 三振断链；复验不符 → 静默收腿。此后竞态窗口由回放逐帧复验闭合（§2.3.4 次子条））→ 发 `hello{"run_id":"{rid}-s{n}"}` → **hello 成功才**：`aclose()` 旧生成器 → `subscribe(sid, run_id=rid, cursor=last_sent_seq)` → 消费回放，missed 帧恰好一次带出（ring 语义）→ 转 live。
    - **hello 成功之前绝不 aclose 旧生成器（v3，评审 must-2）**：hello 炸 → 旧腿仍在场、按 §2.3.2 dead 态纪律继续供唤醒源、`last_sent_seq` 冻结、可原样再试（同 id `{rid}-s{n}` 重发对 tts 无害——旧段会话尚未建立）。若先 aclose：新 gen 未消费则 waiter 未注册（runhub.py:192-194 首次 `__anext__` 才注册），旧腿已弃 → 等待腿失聪，只能靠 sweep 收尸——S2 的正确形态即此序。
+   - **hello 成功但段内首帧即炸**：等同标准 dead 循环——`conn.dead`、段状态冻结、`last_sent_seq` 保持段起始 cursor（本段零成功发送 ⇒ 下次恢复整洞重放，帧集与本次完全相同，不重不漏）；段号按 hello 落地已烧（空段零出声，残留会话由 tts ping ≤30s 清场，§2.4 模型）。病态「tts 收 hello 即断」每轮烧一个段号，上限 5 封顶转静默到终态——退避曲线 + 段帽双闸自动限死，不设新机制。hello 自身线级 at-least-once（S3）两分支皆有界：未达无残留；已达即空段残留 ≤30s。
    - **回放循环内逐帧复验 `slot==rid`（评审 should-1）**：一次同步 dict 读，顺带罩住「hello 与回放之间的理论微窗」与「回放中途 run 被 evict/discard」（订阅生成器绑在 Run 对象上不吐 resync——resync 仅产生于 subscribe 入口（runhub.py:179-184），此场景由逐帧复验本身收腿，pin26 变体）。
    - 副作用备案：hello 成功到重订阅之间 tts 上下文已切 seg n；若此刻 run 恰好切换 → resync → 静默收腿 → **段 hello 残留由同连接下一次 hello 抢占清场**（入 §6）。
 5. **resync → 一律静默收腿（v2 修正，评审 M2 + YAGNI S5a）**：不取尾重试。**整条「读尾降级」砍除**——其有效域是断链横跨 >20000 帧（buffer_max）才触发的 trim，稀有中稀有，却养着「resync 两种来源（run 被替换/cursor 被剪）形态不可区分 + 取尾与重订阅间 run 可被就地蒸发 → 热死循环」两个洞。resync 即静默收腿、屏幕兜底，与 §2.3.7 备案口径同构。
@@ -101,7 +102,7 @@ TtsTee
 25. 结构单源钉：`_next_try` 表不存在；连接域状态全部经 ConnState 可达。
 26. **新鲜度守卫钉（M1 + must-1）**：A 终帧触发恢复 vs 新问 B 认领竞态 → 断言守卫钉在「**建连后、发段 hello 前**」的复验位：A 腿收腿不 hello、B 的流不受扰；变体：回放中途 run 被 evict/discard → 逐帧复验收腿（should-1）。
 27. **resync 即收腿钉（M2，含 run 被替换与 cursor 被剪两形态）**：一次静默收腿，无重订阅循环。
-28. **段 2 不越 attach 点钉（M3）**：attach 前有存量帧 + hello 后首个 send 即炸 → 恢复后首推帧 = attach 截断点之后。
+28. **段 2 不越 attach 点钉（M3）**：attach 前有存量帧 + hello 后首个 send 即炸 → 恢复后首推帧 = attach 截断点之后（且整洞重放帧集与炸前一轮完全相同）；段号按 hello 落地烧、重试同 id 不重复计数。
 29. **dead 期状态纪律钉（M4）**：dead 期 tool_call 帧 → 恢复回放后恰一条 msg_end、synth_seq 不双进。
 30. **hello 失败回等待钉（S2）**：段重建 hello 炸 → 不消费回放、`last_sent_seq` 不变、可再试不丢帧。
 31. **等待腿清场钉（S6-vi）**：`stop()`/shutdown 与 DELETE-discard 各自清掉等待恢复态腿。
