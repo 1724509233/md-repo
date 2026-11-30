@@ -1,6 +1,6 @@
 # TTS tee 续传 + 熔断 + 状态归位 设计草稿
 
-> 日期：2026-11-30 · 状态：**DRAFT v2（已过一轮 oracle 评审，M1–M5/S1–S6 已吸收，待文字级复审）** · 母案：`2026-11-29-tts-tee-integration-design.md`（本案修订其 §4/§7）
+> 日期：2026-11-30 · 状态：**v3（两轮 oracle 评审通过在望——复审「最小 diff 清单」已全落文，oracle 按 diff 文字核验即可定稿）** · 母案：`2026-11-29-tts-tee-integration-design.md`（本案修订其 §4/§7）
 
 ## 0. 三项联动改动（一个 lane）
 
@@ -24,7 +24,7 @@ class ConnState:          # 每 session 一个，_conns: dict[sid, ConnState] �
 - `fails` 跨过 5 → `degraded=True` 打**一条** warning（文案 `backing off (up to 60s)`——第 5 连败时曲线还在 16/32s 段，不写死 60s）。
 - degraded 期间逐次失败降 debug；成功 `fails=0, degraded=False`，刚从 degraded 恢复打一条带 N 的 recovered warning。
 - **半开不死**：不设独立态，退避顶格 60s 即慢节奏半开（YAGNI 确认：正确姿态）。
-- **run 认领时清零该 session 退避链**（`fails=0, next_try=0`，run 边界=用户意图边界）：否则 tts 重启后新任务首帧可迟滞至 60s，相对旧行为（≤1s 重试）是体验倒退。半开顶格只惩罚「同一场静默里连续炸」；段上限负责 flapping 防线。
+- **run 认领时清零该 session 退避链**（`fails/next_try/degraded` **三字段同清**，且不产 recovered 日志沿；run 边界=用户意图边界）：否则 tts 重启后新任务首帧可迟滞至 60s，相对旧行为（≤1s 重试）是体验倒退。半开顶格只惩罚「同一场静默里连续炸」；段上限负责 flapping 防线。
 
 ## 2. 分段续传（核心）
 
@@ -45,8 +45,11 @@ RunHub 结构依据（评审确认）：buffer 是真相源、waiter 只是实�
 1. **初始化（v2 修正，评审 M3）**：腿启动与**每段起点** `last_sent_seq ≔ 本段起始 cursor`（绝不默认 0——否则「hello 成功但首 token 即炸」形态下 cursor=0 会穿透 `cursor < head-1` 判定，把 attach 点之前的存量帧推出去，违反「attach 起」截断铁律）。
 2. **dead 期纪律（v2 修正，评审 M4）**：发送失败（`conn.dead`）后订阅腿**不退出**，继续消费帧但**只观察 seq、不变更任何段状态**（`narration_open/synth_seq/last_msg_id` 一律冻结——重订阅回放会对同一批 tool_call/done 帧**重执行映射**，若 dead 期消费先动了状态，回放会吞 msg_end 或计数错位）。一切映射副作用归回放通道。
 3. **恢复触发与守卫（v2 修正，评审 M1——本案最重竞态）**：dead 期任一后续帧到达 → 尝试恢复前，**必须先校验** `_runhub._runs.get(sid)` 存在且 `.run_id == rid`；不符（run 已被新问替换/蒸发）→ **静默收腿，绝不 hello**（否则 A 腿迟到的段 hello 会抢占刚开播的 run B，A 的洞内旧音播出、B 的实时 token 变 late_token 三振断链）。校验通过 → 经 `_conn_for` 尝试连接（受 §1 退避闸门）。
-4. **段重建**：连接活 → `aclose()` 旧生成器 → `subscribe(sid, run_id=rid, cursor=last_sent_seq)` 重订阅 → **先成功发出 `hello{"run_id":"{rid}-s{n}"}`**（**hello 发送失败 → 回等待态：`last_sent_seq` 不变、旧腿丢弃、可再试——绝不消费回放**，否则回放首帧即 late_token 违例（评审 S2））→ hello 成功后才消费回放：missed 帧恰好一次带出（ring 语义）→ 转 live。
-5. **resync → 一律静默收腿（v2 修正，评审 M2 + YAGNI S5a）**：不取尾重试。**整条「读尾降级」砍除**——其有效域是断链横跨 >20000 帧（buffer_max）才触发的 trim，稀有中稀有，却养着「resync 两种来源（run 被替换/cursor 被剪）形态不可区分 + 取尾与重订阅间 run 可被就地蒸发 → 热死循环」两个洞。resync 即静默收腿、屏幕兜底，与 §2.3.6 备案口径同构。
+4. **段重建（v3 重排，评审 must-1/must-2）**：连接活 → **发 hello 前先同步复验** `_runhub._runs.get(sid) is not None and .run_id == rid`（建连后的复验：§2.3.3 的守卫罩不住 `_conn_for` 的 await 窗——期间 B 可完成 submit+认领+hello 落地，A 腿迟到的段 hello 将抢占 B、A 终帧后 tts 入 idle、B 的实时 token 变 late_token 三振断链；复验不符 → 静默收腿。通过后窗口结构性关闭：此刻 B 尚不存在，B 的 hello 最早要等 `_watch` 下一拍 ≥300ms，而 A 的回放毫秒级完成）→ 发 `hello{"run_id":"{rid}-s{n}"}` → **hello 成功才**：`aclose()` 旧生成器 → `subscribe(sid, run_id=rid, cursor=last_sent_seq)` → 消费回放，missed 帧恰好一次带出（ring 语义）→ 转 live。
+   - **hello 成功之前绝不 aclose 旧生成器（v3，评审 must-2）**：hello 炸 → 旧腿仍在场、按 §2.3.2 dead 态纪律继续供唤醒源、`last_sent_seq` 冻结、可原样再试（同 id `{rid}-s{n}` 重发对 tts 无害——旧段会话尚未建立）。若先 aclose：新 gen 未消费则 waiter 未注册（runhub.py:192-194 首次 `__anext__` 才注册），旧腿已弃 → 等待腿失聪，只能靠 sweep 收尸——S2 的正确形态即此序。
+   - **回放循环内逐帧复验 `slot==rid`（评审 should-1）**：一次同步 dict 读，顺带罩住「hello 与回放之间的理论微窗」与「回放中途 run 被 evict/discard」（后者出 resync → 静默收腿，pin27）。
+   - 副作用备案：hello 成功到重订阅之间 tts 上下文已切 seg n；若此刻 run 恰好切换 → resync → 静默收腿 → **段 hello 残留由同连接下一次 hello 抢占清场**（入 §6）。
+5. **resync → 一律静默收腿（v2 修正，评审 M2 + YAGNI S5a）**：不取尾重试。**整条「读尾降级」砍除**——其有效域是断链横跨 >20000 帧（buffer_max）才触发的 trim，稀有中稀有，却养着「resync 两种来源（run 被替换/cursor 被剪）形态不可区分 + 取尾与重订阅间 run 可被就地蒸发 → 热死循环」两个洞。resync 即静默收腿、屏幕兜底，与 §2.3.7 备案口径同构。
 6. **run 在断链期间已终了**：run 仍在保留期 → 新鲜度守卫通过 → 重订阅回放带出洞内帧直至终帧 → 补完、`run_end{msg_id}`（finished）或 `interrupt{msg_id}`（stopped，**迟到但有效的审计**——tts 对段 id 走 stop 事务幂等）照发；超保留期（evict）→ resync → 静默收腿。
 7. **断链期 run 终了且连接始终未回**：什么都不发。残留清场**不靠我们**（见 §2.4 模型修正）：旧会话由 tts 自身 ping 超时（≤30s）清场，有界且无需我方兜底。
 
@@ -71,7 +74,7 @@ RunHub 结构依据（评审确认）：buffer 是真相源、waiter 只是实�
 
 ### 2.6 帧驱动触发器的已知边界（备案，评审 S1）
 
-退避闸门关闭窗内到达的首帧被 skip，恢复要等闸门过期后**下一帧**——首字最多迟一个残余退避窗（degraded 态 ≤60s）。接受备案，不做「等待腿主动补探」兜底（约 5 行，真疼再加）。新 run 不受影响（认领即清零退避，§1）。
+退避闸门关闭窗内到达的首帧被 skip，恢复要等闸门过期后**下一帧**——首字最多迟一个残余退避窗（degraded 态 ≤60s）。**更完整的边界（v3，评审 should-2）**：若闸门关闭窗内 run 恰好终了（终帧是洞内最后一帧）→ 之后再无任何帧 → 唤醒源永绝，该洞**不是迟滞而是永不补**（同 §2.3.7 残留，接受）——故 §2.3.6「保留期内→补完」是**条件承诺**。接受备案，不做「等待腿主动补探」兜底（约 5 行，真疼再加）。新 run 不受影响（认领即清零退避，§1）。
 
 ## 3. 状态归位汇总
 
@@ -96,13 +99,14 @@ TtsTee
 23. 断链期 run 终了钉（保留期内）：恢复 → 补洞 → 终帧 → `run_end`/`interrupt`（msg_id=run 级最后真 id，哪怕 done 在前段）。
 24. 跨段 msg 状态钉：前段计到 `-n3` → 后段从 `-n4` 续；`last_msg_id` 跨段更新后终帧用新值。
 25. 结构单源钉：`_next_try` 表不存在；连接域状态全部经 ConnState 可达。
-26. **新鲜度守卫钉（M1）**：A 终帧触发恢复 vs 新问 B 认领竞态 → A 腿收腿不 hello、B 的流不受扰。
+26. **新鲜度守卫钉（M1 + must-1）**：A 终帧触发恢复 vs 新问 B 认领竞态 → 断言守卫钉在「**建连后、发段 hello 前**」的复验位：A 腿收腿不 hello、B 的流不受扰；变体：回放中途 run 被 evict/discard → 逐帧复验收腿（should-1）。
 27. **resync 即收腿钉（M2，含 run 被替换与 cursor 被剪两形态）**：一次静默收腿，无重订阅循环。
 28. **段 2 不越 attach 点钉（M3）**：attach 前有存量帧 + hello 后首个 send 即炸 → 恢复后首推帧 = attach 截断点之后。
 29. **dead 期状态纪律钉（M4）**：dead 期 tool_call 帧 → 恢复回放后恰一条 msg_end、synth_seq 不双进。
 30. **hello 失败回等待钉（S2）**：段重建 hello 炸 → 不消费回放、`last_sent_seq` 不变、可再试不丢帧。
 31. **等待腿清场钉（S6-vi）**：`stop()`/shutdown 与 DELETE-discard 各自清掉等待恢复态腿。
 32. **断链期点停钉（S6-vii，契约§2.3.6：回放补发 interrupt）**：stopped 终帧进洞 → 恢复回放于段 n 发出 `interrupt{msg_id}`（tts 幂等接）；超保留期 → 静默收腿不补。
+33. **认领清零钉（v3，评审 should-4/S4）**：degraded 态下新 run 被认领 → 首次恢复尝试 ≤1s，且不产 recovered 日志沿（三字段同清）。
 
 全量 `pytest tests/ -q` 保持全绿（基线 1912）。
 
@@ -118,10 +122,12 @@ TtsTee
 - 线级 at-least-once（S3）：极低概率重复一词，兜底=fuse+视觉权威。
 - 帧驱动触发的残余退避窗迟滞（S1/§2.6）。
 - 旧会话残留 ≤30s（tts ping 超时清场，我方无动作，§2.4）。
+- **段 hello 残留**（v3）：hello 成功→重订阅之间 run 切换致 resync 收腿时，tts 上 seg n 已建——由同连接下一次 hello 抢占清场，我方无动作（§2.3.4）。
 - `/debug` 出现 `-sN` 段 id：本 spec 备案可解释性。
 - 退避 vs ≤1/s 契约：上限语义，合法（评审确认；「第 5 连败即 60s」文案瑕疵已修）。
 
 ## 7. 评审史
 
 - v1 DRAFT → oracle `ses_dd5bf0852ffeJI6ry2gc5Bc63j` 全审：**需修订后再审**；M1–M5 全部吸收于上（各节标注），S1/S2/S4/S5a/S6 采纳，S3 备案，S5b/c/d 确认保留。
-- 复审范围（oracle 已承诺）：文字级复审 + S6 钉单核对。
+- v2 → 同 lane 复审（文字级 + S6 钉单核对）：**最小 diff 后定稿，无需三轮全审**。must-1（建连后发 hello 前复验——await 窗未罩）、must-2（hello 成功前绝不 aclose 旧腿——否则等待腿失聪，pin30 钉对文错）、should-1（回放逐帧复验）、should-2（§2.6 永不补边界）、should-3（degraded 旗标同清）、should-5（§2.3.5 引号笔误）与钉单调整（pin26 改钉位、新增 pin33）**已全落本文 = v3**。
+- 定稿门：oracle 按 diff 文字核验通过后，状态改「定稿」并派工实现。
