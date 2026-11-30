@@ -1,9 +1,9 @@
-"""TTS tee 测试钉（spec docs/superpowers/specs/2026-11-29-tts-tee-integration-design.md §6，11 钉）。
+"""TTS tee 测试钉（spec docs/superpowers/specs/2026-11-29-tts-tee-integration-design.md §6，16 钉）。
 
 md-repo → 本机 tts-server 的进程内帧转发器（server/agent/ttstee.py）：RunHub 的
-第二订阅者，龙头铁律只推 token 帧（hello/token/run_end/interrupt/pong 词汇表，
-法源 md-repo-connector-guide.md §3）；反向收 interrupted（JSONL 落账）/interrupt
-（程序化停跑）/error/ping。
+第二订阅者，龙头铁律只推 token 帧（hello/token/msg_end/run_end/interrupt/pong
+词汇表，msg_end 为 2026-11-30 协议增量，法源 md-repo-connector-guide.md §3）；
+反向收 interrupted（JSONL 落账）/interrupt（程序化停跑）/error/ping。
 
 不连真实 WS 服务端：fake WS 替身 + 真 RunHub（先例 tests/test_runhub.py）。
 仓库风格：无 pytest-asyncio，async 场景用 asyncio.run() 包同步测试函数。
@@ -186,14 +186,18 @@ def test_pin1_frame_mapping_and_faith_to_the_faucet_law(tmp_path):
         await pump(lambda: ws.sent and ws.sent[-1]["type"] == "run_end",
                    "run_end")
         types = [f["type"] for f in ws.sent]
-        assert types == ["hello", "token", "token", "run_end"]
+        # 2026-11-30 协议增量：tool_call 收旁白行 → 合成 msg_end 一帧（钉 12 系）；
+        # done 无 message_id 键 → 不发 done 收行 msg_end，run_end 亦无 msg_id 键
+        assert types == ["hello", "token", "msg_end", "token", "run_end"]
         hello = ws.sent[0]
         assert hello["session_id"] == "s1" and hello["run_id"] == rid
         assert [f["text"] for f in ws.sent if f["type"] == "token"] == ["你", "好"]
         assert ws.sent[-1]["run_id"] == rid
+        assert "msg_id" not in ws.sent[-1]
         # 龙头铁律：出 WS 的帧型恒在协议词汇表内（hello 先于一切 token 已由
         # types[0] 钉住；runhub 帧型泄漏即越界）
-        assert set(types) <= {"hello", "token", "run_end", "interrupt", "pong"}
+        assert set(types) <= {"hello", "token", "msg_end", "run_end", "interrupt",
+                              "pong"}
         assert all(set(f.keys()) == {"type", "text"}
                    for f in ws.sent if f["type"] == "token")
         await hub.wait_idle("s1")
@@ -612,5 +616,209 @@ def test_pin11_voice_passthrough(tmp_path):
         assert "voice" not in hello  # 省略 = tts 预置默认音色
         hello = await run_case("koko")
         assert hello["voice"] == "koko"
+
+    asyncio.run(go())
+
+
+# ── 钉 12–16：msg_end 协议增量（2026-11-30 表定稿，spec §2 映射表）──────────
+
+
+def test_pin12_narration_msg_end_on_first_tool_call(tmp_path):
+    """旁白行关闭：token×2 → 同批 tool_call×2 → 恰 1 帧 msg_end（合成 id
+    {run_id}-n1，位置在旁白 tokens 之后），后续 token 转发继续；同 run 第二条
+    旁白再遇 tool_call → -n2。"""
+    async def go():
+        g = asyncio.Event()
+        agent = FakeAgent(script={
+            "m": [("wait", g),
+                  ("token", {"text": "你"}), ("token", {"text": "好"}),
+                  ("tool_call", {"name": "read_doc"}),
+                  ("tool_call", {"name": "search_docs"}),  # 同批：不得重发
+                  ("tool_result", {"ok": True}),
+                  ("token", {"text": "继续"}),
+                  ("tool_call", {"name": "list_files"}),
+                  ("token", {"text": "收"}),
+                  ("done", {})],  # 无 message_id → done 收行不发（run_end 无键）
+        })
+        hub = Hub(agent)
+        tee, created, _ = make_tee(hub, tmp_path)
+        rid = hub.hub.submit("s1", "m", None)
+        ws = await await_hello(tee, created, rid)
+        g.set()
+        await pump(lambda: ws.sent and ws.sent[-1]["type"] == "run_end", "run_end")
+        types = [f["type"] for f in ws.sent]
+        # 位置钉：n1 恰在首段旁白 tokens 之后、「继续」token 之前；n2 同构
+        assert types == ["hello", "token", "token", "msg_end", "token",
+                         "msg_end", "token", "run_end"]
+        ends = [f for f in ws.sent if f["type"] == "msg_end"]
+        assert len(ends) == 2  # 同批双 tool_call 只触发第一帧
+        assert [f["msg_id"] for f in ends] == [f"{rid}-n1", f"{rid}-n2"]
+        assert all(set(f.keys()) == {"type", "run_id", "msg_id"} for f in ends)
+        await hub.wait_idle("s1")
+        await tee.stop()
+
+    asyncio.run(go())
+
+
+def test_pin13_done_msg_end_uses_real_message_id(tmp_path):
+    """done 帧带 message_id → msg_end{msg_id=真 id}，且先于 run_end；合成 id
+    不得出现在这条 msg_end 上。"""
+    async def go():
+        g = asyncio.Event()
+        mid = "ca11ab00d1e2"
+        agent = FakeAgent(script={"m": [("wait", g), ("token", {"text": "n"}),
+                                        ("done", {"reason": "final",
+                                                  "message_id": mid})]})
+        hub = Hub(agent)
+        tee, created, _ = make_tee(hub, tmp_path)
+        rid = hub.hub.submit("s1", "m", None)
+        ws = await await_hello(tee, created, rid)
+        g.set()
+        await pump(lambda: ws.sent and ws.sent[-1]["type"] == "run_end", "run_end")
+        types = [f["type"] for f in ws.sent]
+        assert types == ["hello", "token", "msg_end", "run_end"]
+        assert ws.sent[2] == {"type": "msg_end", "run_id": rid, "msg_id": mid}
+        assert types.index("msg_end") < types.index("run_end")  # 帧流内顺序硬序
+        await hub.wait_idle("s1")
+        await tee.stop()
+
+    asyncio.run(go())
+
+
+def test_pin14_run_end_carries_last_message_id(tmp_path):
+    """run_end 可选键：done 落过真 id → run_end 带 msg_id=真 id；从未有 done
+    （崩溃终态）→ run_end 无 msg_id 键。"""
+    async def go():
+        # A：done 带 message_id → finished → run_end 带键
+        gA = asyncio.Event()
+        midA = "deadbeefcafe"
+        agentA = FakeAgent(script={"m": [("wait", gA), ("token", {"text": "a"}),
+                                         ("done", {"reason": "final",
+                                                   "message_id": midA})]})
+        hubA = Hub(agentA)
+        teeA, createdA, _ = make_tee(hubA, tmp_path)
+        ridA = hubA.hub.submit("s1", "m", None)
+        wsA = await await_hello(teeA, createdA, ridA)
+        gA.set()
+        await pump(lambda: wsA.sent and wsA.sent[-1]["type"] == "run_end",
+                   "run_end A")
+        assert wsA.sent[-1] == {"type": "run_end", "run_id": ridA, "msg_id": midA}
+        await hubA.wait_idle("s1")
+        await teeA.stop()
+
+        # B：崩溃终态无 done → run_end 无 msg_id 键
+        gB = asyncio.Event()
+        agentB = FakeAgent(script={"m": [("wait", gB),
+                                         ("raise", RuntimeError("boom"))]})
+        hubB = Hub(agentB)
+        teeB, createdB, _ = make_tee(hubB, tmp_path)
+        ridB = hubB.hub.submit("s1", "m", None)
+        wsB = await await_hello(teeB, createdB, ridB)
+        gB.set()
+        await pump(lambda: wsB.sent and wsB.sent[-1]["type"] == "run_end",
+                   "run_end B")
+        assert wsB.sent[-1] == {"type": "run_end", "run_id": ridB}  # 键省略
+        await teeB.stop()
+
+    asyncio.run(go())
+
+
+def test_pin15_interrupt_carries_partial_message_id(tmp_path):
+    """stopped 终态 → interrupt 帧带 msg_id=agent.last_partial_message_id
+    （取消 unwind 期盖的行身份戳）；戳为 None / 读戳面抛错 → 键省略（fail-open）。"""
+    class StampingAgent(FakeAgent):
+        """仿 runtime._append_partial：取消 unwind 期给 agent 盖中断轮身份戳。"""
+
+        def __init__(self, stamp, **kw):
+            super().__init__(**kw)
+            self._stamp = stamp
+
+        async def chat(self, message, **kwargs):
+            try:
+                async for ev in super().chat(message, **kwargs):
+                    yield ev
+            except asyncio.CancelledError:
+                self.last_partial_message_id = self._stamp
+                raise
+
+    async def go():
+        # A：盖了戳 → interrupt 帧带真 id
+        g = asyncio.Event()
+        stamp = "ab12cd34ef56"
+        agent = StampingAgent(stamp, script={"m": [("wait", g)]})
+        hub = Hub(agent)
+        tee, created, _ = make_tee(hub, tmp_path)
+        rid = hub.hub.submit("s1", "m", None)
+        ws = await await_hello(tee, created, rid)
+        ws.push({"type": "interrupt", "run_id": rid})
+        await pump(lambda: hub.hub._runs["s1"].state == "stopped", "stopped")
+        await pump(lambda: any(f["type"] == "interrupt" for f in ws.sent),
+                   "interrupt frame")
+        assert ws.sent[-1] == {"type": "interrupt", "run_id": rid, "msg_id": stamp}
+        await tee.stop()
+
+        # B：戳恒 None（普通 agent，runhub 开跑清零即此形）→ 无键
+        gB = asyncio.Event()
+        agentB = FakeAgent(script={"m": [("wait", gB)]})
+        hubB = Hub(agentB)
+        teeB, createdB, _ = make_tee(hubB, tmp_path)
+        ridB = hubB.hub.submit("s1", "m", None)
+        wsB = await await_hello(teeB, createdB, ridB)
+        wsB.push({"type": "interrupt", "run_id": ridB})
+        await pump(lambda: hubB.hub._runs["s1"].state == "stopped", "stopped B")
+        await pump(lambda: any(f["type"] == "interrupt" for f in wsB.sent),
+                   "interrupt B")
+        assert wsB.sent[-1] == {"type": "interrupt", "run_id": ridB}  # 键省略
+        await teeB.stop()
+
+        # C：读戳面异常（_get_agent 炸）/属性缺失 → fail-open 得 None
+        class BoomHub:
+            _runs = {}
+
+            def _get_agent(self, sid):
+                raise RuntimeError("agent cache gone")
+
+        teeC = TtsTee(BoomHub(), url="ws://127.0.0.1:6006/ws",
+                      log_path=tmp_path / "c.jsonl")
+        assert teeC._partial_msg_id("s9") is None
+
+        class Bare:
+            pass
+
+        class BareHub:
+            _runs = {}
+
+            def _get_agent(self, sid):
+                return Bare()
+
+        teeD = TtsTee(BareHub(), url="ws://127.0.0.1:6006/ws",
+                      log_path=tmp_path / "d.jsonl")
+        assert teeD._partial_msg_id("s9") is None
+
+    asyncio.run(go())
+
+
+def test_pin16_interrupted_echo_keeps_msg_id(tmp_path):
+    """反向帧 interrupted 带 msg_id（tts 侧 echo 的 tee 出站帧身份）→ 全帧透收
+    JSONL，msg_id 随行落盘（零代码覆盖，钉的是透收契约）。"""
+    async def go():
+        g = asyncio.Event()
+        agent = FakeAgent(script={"m": [("wait", g), ("done", {})]})
+        hub = Hub(agent)
+        tee, created, _ = make_tee(hub, tmp_path)
+        rid = hub.hub.submit("s1", "m", None)
+        ws = await await_hello(tee, created, rid)
+        ws.push({"type": "interrupted", "run_id": rid, "msg_id": "ff00ee11dd22",
+                 "bytes_heard": 4800, "char_pos": 3, "heard_text": "你好呀"})
+        log_path = tmp_path / "tts_interrupted.jsonl"
+        await pump(lambda: log_path.exists()
+                   and log_path.read_text(encoding="utf-8").strip(),
+                   "interrupted jsonl row")
+        row = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+        assert row["msg_id"] == "ff00ee11dd22"
+        assert row["run_id"] == rid and row["heard_text"] == "你好呀"
+        g.set()
+        await hub.wait_idle("s1")
+        await tee.stop()
 
     asyncio.run(go())

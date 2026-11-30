@@ -1,12 +1,16 @@
 """TTS tee: in-process frame forwarder, md-repo → local tts-server (T1 tee, A 态).
 
 RunHub 的第二订阅者（与网页 SSE 平级）：监视 run 诞生，把 agent 说出口的话
-（仅 token 帧）按 tts-server 帧词汇转发（hello/token/run_end/interrupt/pong），
-反向收 interrupted（JSONL 落账）/ interrupt（barge_in 程序化停跑）/ error /
-ping。分句、合成、声卡出声、抢占、队列保险丝全在服务端——本模块一概不碰。
+（token 帧 + msg_end 边界帧）按 tts-server 帧词汇转发（hello/token/msg_end/
+run_end/interrupt/pong），反向收 interrupted（JSONL 落账）/ interrupt（barge_in
+程序化停跑）/ error / ping。分句、合成、声卡出声、抢占、队列保险丝全在服务端
+——本模块一概不碰。msg_end 为 2026-11-30 协议增量（spec §2 映射表）：旁白行
+关闭（tool_call 首帧，合成 id {run_id}-n{seq}）与消息完成（done 帧真
+message_id）两类收行；run_end/interrupt 带可选 msg_id 键。
 
 行为三律（约束 tee 一切行为，spec §0 / 指南 §1）：
-1. 龙头铁律：只有 token 帧文本出 WS；reasoning/tool_call/… 永不推。
+1. 龙头铁律：出 WS 的只有 token 与 msg_end 边界帧；reasoning/tool_call/…
+   内容永不推。
 2. 听觉浏览、视觉权威：tee 一切异常 fail-open（logger.warning），chat 主
    路径零影响——绝不向 RunHub 抛任何东西。
 3. 后来者抢占 / 被抢即弃 / 队列封顶：新 run 新 hello（服务端事务）；no-
@@ -149,6 +153,9 @@ class TtsTee:
             if conn.dead:  # hello 腿断 → 抑制=零转发，本 run 放弃
                 return
             suppressed = False  # run 中途腿断：丢帧至终态，不重 hello 不补 token（§4）
+            narration_open = False  # 旁白开放态：本轮已转发过 token（§2 msg_end a）
+            synth_seq = 0  # 合成 msg_id 计数器：每 run 从 1 递增（§2 msg_end a）
+            last_msg_id = None  # 最后一次已知的真 message_id（done 帧，§2 run_end）
             agen = self._runhub.subscribe(sid, run_id=rid, cursor=cursor)
             try:
                 async for frame in agen:
@@ -156,18 +163,46 @@ class TtsTee:
                     if ftype == "run_status" and frame.get("running") is False:
                         if not suppressed and not conn.dead:
                             # finished/error→run_end（残渣值得出完）；stopped→interrupt
-                            out = ("interrupt" if frame.get("state") == "stopped"
-                                   else "run_end")
-                            await self._send(conn, {"type": out, "run_id": rid})
+                            if frame.get("state") == "stopped":
+                                out = {"type": "interrupt", "run_id": rid}
+                                mid = self._partial_msg_id(sid)
+                            else:
+                                out = {"type": "run_end", "run_id": rid}
+                                mid = last_msg_id
+                            if mid:  # 可选键：从未有过真 id 则省略（合成 id 不入）
+                                out["msg_id"] = mid
+                            await self._send(conn, out)
                         return
                     if ftype == "resync":  # run 被替换：本腿静默收工
                         return
-                    # 龙头铁律：除上面终态外，只有 token 出得了这扇门
-                    if ftype == "token" and not suppressed:
+                    # msg_end 旁白行关闭（§2 a）：开放态见该轮首帧 tool_call 即收行
+                    # （合成 id；同批后续 tool_call 因开放态已闭不重发）。降级同
+                    # token 受抑制；帧内容本身仍不出 WS（龙头铁律）。
+                    if ftype == "tool_call" and narration_open:
+                        narration_open = False
+                        if not suppressed and not conn.dead:
+                            synth_seq += 1
+                            await self._send(conn, {"type": "msg_end", "run_id": rid,
+                                                    "msg_id": f"{rid}-n{synth_seq}"})
+                    # msg_end 消息完成（§2 b）：done 带 message_id → 真 id 收行，
+                    # 每个 done 都发（含最终条）；done 天然先于终态帧 → 序在 run_end 前
+                    elif ftype == "done":
+                        narration_open = False
+                        mid = frame.get("message_id")
+                        if mid:
+                            last_msg_id = mid
+                            if not suppressed and not conn.dead:
+                                await self._send(conn, {"type": "msg_end",
+                                                        "run_id": rid,
+                                                        "msg_id": mid})
+                    # 龙头铁律：除上面终态与 msg_end 外，只有 token 出得了这扇门
+                    elif ftype == "token" and not suppressed:
                         await self._send(conn, {"type": "token",
                                                 "text": frame.get("text", "")})
                         if conn.dead:
                             suppressed = True
+                        else:
+                            narration_open = True
             finally:
                 await agen.aclose()
         except asyncio.CancelledError:
@@ -177,6 +212,19 @@ class TtsTee:
                            "session_id=%r run_id=%r", sid, rid, exc_info=True)
         finally:
             self._attaches.pop(rid, None)
+
+    def _partial_msg_id(self, sid: str) -> Optional[str]:
+        """interrupt 帧的真 id：读 runhub._get_agent(sid).last_partial_message_id
+        （中断轮的行身份戳，runtime._append_partial 在取消 unwind 期盖上——见到
+        终态帧时已就位；读 runhub 私有面是既有备案只读 seam，spec §7 同族）。
+        全程 fail-open：_get_agent 抛 / 属性缺失 / 为 None → None（键省略）。
+        合成 id 永不经此路。"""
+        try:
+            mid = getattr(self._runhub._get_agent(sid),
+                          "last_partial_message_id", None)
+        except Exception:  # noqa: BLE001 — 读戳失败 = 省略键，interrupt 照发
+            return None
+        return mid if isinstance(mid, str) and mid else None
 
     # ── 连接面（惰性建连 + 节流，指南 §7）──────────────────────────────────
 

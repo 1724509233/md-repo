@@ -8,7 +8,7 @@
 md-repo 侧新增一个自包含 tee：订阅 RunHub 的每个新 run，把 agent 说出口的话（仅 `token` 帧）按指南帧词汇转发到本机 tts-server（`ws://127.0.0.1:6006/ws`）。tts-server 负责分句、合成、本地声卡出声、抢占/打断/队列保险丝——**全部在服务端，md-repo 不碰**。agent/runtime/runhub/DB 零改动；`routes/agent.py` 只在装配点加数行；删文件即无痕。
 
 三条行为原则（指南 §1，约束 tee 一切行为）：
-1. **龙头铁律**：只推 `token` 帧；reasoning/tool_call/tool_result/round/token_usage/confirm_request/user_message/queue_update 永不推。
+1. **龙头铁律**：只推 `token` 帧与 `msg_end` 边界帧（2026-11-30 增量）；reasoning/tool_call（其内容）/tool_result/round/token_usage/confirm_request/user_message/queue_update 永不推。
 2. **听觉浏览、视觉权威**：音频可跳可丢可放弃，屏幕兜底；tee 任何故障不得影响 chat 主路径。
 3. **后来者抢占 / 被抢即弃 / 队列封顶**：新 run hello 即抢占（服务端事务），tee 不补播。
 
@@ -44,13 +44,17 @@ md-repo 侧新增一个自包含 tee：订阅 RunHub 的每个新 run，把 agen
 |---|---|
 | `run_status{running:true}` | 无动作（hello 已在订阅前发） |
 | `token` | `{"type":"token","text":frame["text"]}`（载荷键 = `text`，runtime.py:327） |
-| `reasoning`/`tool_call`/`tool_result`/`round`/`token_usage`/`confirm_request`/`user_message`/`queue_update` | 过滤不推（龙头铁律） |
-| `run_status{running:false, state:"finished"}` | `run_end{run_id}`，订阅任务收工 |
-| `run_status{running:false, state:"stopped"}` | `interrupt{run_id}`（用户点停；静音预算见 §7 备案） |
-| `run_status{running:false, state:"error"}`（前有 `error` 帧） | `run_end{run_id}`（残渣值得出完；指南 §4 允许裁量，本设计选 run_end） |
+| `tool_call`（消息开放态——本轮已转发过 token——首帧触发；同批后续不触发） | **`{"type":"msg_end","run_id":...,"msg_id":"{run_id}-n{seq}"}`**（旁白行关闭，2026-11-30 协议增量）。msg_id 为 tee **合成串**：tool_call 所随的中间 assistant 行**无真 message_id**（runtime 中间行不带 id，真 id 只在 done 落定），故由 tee 自造 `{run_id}-n{seq}`，seq 每 run 从 1 递增。帧内容本身仍不推（龙头铁律） |
+| `done`（带 `message_id` 键） | **`{"type":"msg_end","run_id":...,"msg_id":<真 message_id>}`**（消息完成收行；每个 done 都发，含最终条——协议方「可发可不发」取「发」）。done 帧天然先于终态帧 → msg_end 恒发在 run_end 之前。无 `message_id` 键的 done 不发 |
+| `reasoning`/`tool_result`/`round`/`token_usage`/`confirm_request`/`user_message`/`queue_update` | 过滤不推（龙头铁律） |
+| `run_status{running:false, state:"finished"}` | `run_end{run_id, msg_id?}`（可选键 msg_id = 该 run 最后一次已知的真 message_id，来自 done 帧；从未有过则整个键省略——**合成 id 不得进 run_end**），订阅任务收工 |
+| `run_status{running:false, state:"stopped"}` | `interrupt{run_id, msg_id?}`（用户点停；可选键 msg_id 读 `runhub._get_agent(sid).last_partial_message_id`——中断轮行身份戳，`_append_partial` 取消 unwind 期盖上，见终态帧时已就位；整段读取 fail-open：抛/缺/None → 省略键。静音预算见 §7 备案） |
+| `run_status{running:false, state:"error"}`（前有 `error` 帧） | `run_end{run_id, msg_id?}`（残渣值得出完；指南 §4 允许裁量，本设计选 run_end；msg_id 规则同上） |
+
+**msg_end 顺序铁律**：帧流内事件，顺序恒为 旁白 tokens → msg_end → 后续帧；done 的 msg_end 必须先于 run_end。降级路径（suppressed/conn.dead）下 msg_end 与 token 同规则受抑制。合成计数器/读戳异常一律 fail-open（跳过该帧 msg_id 或该 msg_end，绝不打断 token 转发）。
 
 **反向帧（同一条 WS 收到）**：
-- `interrupted{run_id,bytes_heard,char_pos,heard_text}` → JSONL 落 `.sync/logs/tts_interrupted.jsonl`（追加行含 ts/session_id/run_id/原帧字段；`char_pos` 坐标系=清洗后文本，续话用途留 ASR 时代，今天只存）。写失败静默（logger.warning）。
+- `interrupted{run_id,bytes_heard,char_pos,heard_text,msg_id?}` → JSONL 落 `.sync/logs/tts_interrupted.jsonl`（追加行含 ts/session_id/run_id/原帧字段；`char_pos` 坐标系=清洗后文本，续话用途留 ASR 时代，今天只存）。`msg_id` 为 tts 侧 echo 的 tee 出站帧身份（msg_end 的 msg_id），**全帧透收零代码**随行落盘。文档义务：**未完成任务的 id 不存在 → 该字段缺失 → tts 侧退 run_id + heard_text 前缀匹配**——这是 tts 侧语义，tee 只透收不合成不补全。写失败静默（logger.warning）。
 - `interrupt{run_id}`（播放器 barge_in 转发）→ 调 `runhub.stop(session_id)`（网页点停的程序化等价，routes/agent.py:428 同函数）。
 - `error{code,msg}` → logger.warning；除 `too_many_errors`（服务端随后断链）外不断链、不中断转发。
 
@@ -97,11 +101,17 @@ fake WS（send/recv 队列替身）+ fake runhub（真 RunHub + 假 `_get_agent`
 9. **蒸发守卫钉**：run 从 _runs 移除 → 订阅任务被 cancel 且补发 run_end。
 10. **配置钉**：默认关（无段=关）；非法值 raise 前缀 `tts_tee.`；enabled=false 时装配点零任务零连接（回归：默认形态与现状逐比特同形）。
 11. **voice 钉**：voice=null → hello 无 voice 键；voice 填名 → 透传。
+12. **旁白 msg_end 钉**（2026-11-30 增量）：token×N → 同批 tool_call×2 → 恰 1 帧 msg_end（合成 id `{run_id}-n1`，位置在 tokens 后），后续 token 转发继续；同 run 第二条旁白 → `-n2`。
+13. **done msg_end 钉**：done{message_id} → msg_end{msg_id=真 id} 且先于 run_end。
+14. **run_end 带 id 钉**：done 后 finished → run_end 含 msg_id=真 id；无 done 的 run → run_end 无 msg_id 键。
+15. **interrupt 带 id 钉**：取消 unwind 期盖 `last_partial_message_id` + stopped 终态 → interrupt 含该 id；属性缺失/None/读戳抛错 → 无键。
+16. **interrupted echo 透收钉**：注入带 msg_id 的 interrupted 反向帧 → JSONL 行含 msg_id。
 
-全量 `pytest tests/ -q` 必须保持全绿（现 1892 钉）。
+全量 `pytest tests/ -q` 必须保持全绿（现 1912 钉）。
 
 ## 7. 备案与已知非目标
 
+- **部署顺序红线（2026-11-30 msg_end 协议增量）**：**tts-server 必须先升级到能收 `msg_end` 的版本**，再启用带 msg_end 的 md-repo tee——旧版 tts-server 对未知帧型记 `bad_frame`，累计三振 `too_many_errors` 断链（§4 违例预算机制反噬升级方）。回滚顺序同理：先关 tee（或回滚 md-repo）再回滚 tts-server。
 - **停止→interrupt 帧延迟**：终态帧在 `_save_and_boundary` 的 persist await 之后（毫秒级）。指南端到端 ≤300ms 静音预算由 md-repo 停止主导——联调实测超预算时，启用指南预留的「stop 路由 +1 行广播」逃生舱（本设计默认不加）。
 - **抢占后首音 0.3–1s**：MLX worker 协作式取消，预期行为，不按 <300ms 验收。
 - 监视循环 300ms 扫描成本忽略级；`_runs` 只读访问是接受备案的进程内 seam，若未来 runhub 提供公开枚举面则切换。
