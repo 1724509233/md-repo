@@ -1,6 +1,6 @@
 # TTS tee 续传 + 熔断 + 状态归位 设计草稿
 
-> 日期：2026-11-30 · 状态：**v3（两轮 oracle 评审通过在望——复审「最小 diff 清单」已全落文，oracle 按 diff 文字核验即可定稿）** · 母案：`2026-11-29-tts-tee-integration-design.md`（本案修订其 §4/§7）
+> 日期：2026-11-30 · 状态：**定稿（两轮 oracle 评审 + diff 核验通过，`ses_dd5bf0852ffeJI6ry2gc5Bc63j`）** · 母案：`2026-11-29-tts-tee-integration-design.md`（本案修订其 §4/§7）· 合码门：§5.1 tts 侧 §7 banner 改写先行
 
 ## 0. 三项联动改动（一个 lane）
 
@@ -45,12 +45,12 @@ RunHub 结构依据（评审确认）：buffer 是真相源、waiter 只是实�
 1. **初始化（v2 修正，评审 M3）**：腿启动与**每段起点** `last_sent_seq ≔ 本段起始 cursor`（绝不默认 0——否则「hello 成功但首 token 即炸」形态下 cursor=0 会穿透 `cursor < head-1` 判定，把 attach 点之前的存量帧推出去，违反「attach 起」截断铁律）。
 2. **dead 期纪律（v2 修正，评审 M4）**：发送失败（`conn.dead`）后订阅腿**不退出**，继续消费帧但**只观察 seq、不变更任何段状态**（`narration_open/synth_seq/last_msg_id` 一律冻结——重订阅回放会对同一批 tool_call/done 帧**重执行映射**，若 dead 期消费先动了状态，回放会吞 msg_end 或计数错位）。一切映射副作用归回放通道。
 3. **恢复触发与守卫（v2 修正，评审 M1——本案最重竞态）**：dead 期任一后续帧到达 → 尝试恢复前，**必须先校验** `_runhub._runs.get(sid)` 存在且 `.run_id == rid`；不符（run 已被新问替换/蒸发）→ **静默收腿，绝不 hello**（否则 A 腿迟到的段 hello 会抢占刚开播的 run B，A 的洞内旧音播出、B 的实时 token 变 late_token 三振断链）。校验通过 → 经 `_conn_for` 尝试连接（受 §1 退避闸门）。
-4. **段重建（v3 重排，评审 must-1/must-2）**：连接活 → **发 hello 前先同步复验** `_runhub._runs.get(sid) is not None and .run_id == rid`（建连后的复验：§2.3.3 的守卫罩不住 `_conn_for` 的 await 窗——期间 B 可完成 submit+认领+hello 落地，A 腿迟到的段 hello 将抢占 B、A 终帧后 tts 入 idle、B 的实时 token 变 late_token 三振断链；复验不符 → 静默收腿。通过后窗口结构性关闭：此刻 B 尚不存在，B 的 hello 最早要等 `_watch` 下一拍 ≥300ms，而 A 的回放毫秒级完成）→ 发 `hello{"run_id":"{rid}-s{n}"}` → **hello 成功才**：`aclose()` 旧生成器 → `subscribe(sid, run_id=rid, cursor=last_sent_seq)` → 消费回放，missed 帧恰好一次带出（ring 语义）→ 转 live。
+4. **段重建（v3 重排，评审 must-1/must-2）**：连接活 → **发 hello 前先同步复验** `_runhub._runs.get(sid) is not None and .run_id == rid`（建连后的复验：§2.3.3 的守卫罩不住 `_conn_for` 的 await 窗——期间 B 可完成 submit+认领+hello 落地，A 腿迟到的段 hello 将抢占 B、A 终帧后 tts 入 idle、B 的实时 token 变 late_token 三振断链；复验不符 → 静默收腿。此后竞态窗口由回放逐帧复验闭合（§2.3.4 次子条））→ 发 `hello{"run_id":"{rid}-s{n}"}` → **hello 成功才**：`aclose()` 旧生成器 → `subscribe(sid, run_id=rid, cursor=last_sent_seq)` → 消费回放，missed 帧恰好一次带出（ring 语义）→ 转 live。
    - **hello 成功之前绝不 aclose 旧生成器（v3，评审 must-2）**：hello 炸 → 旧腿仍在场、按 §2.3.2 dead 态纪律继续供唤醒源、`last_sent_seq` 冻结、可原样再试（同 id `{rid}-s{n}` 重发对 tts 无害——旧段会话尚未建立）。若先 aclose：新 gen 未消费则 waiter 未注册（runhub.py:192-194 首次 `__anext__` 才注册），旧腿已弃 → 等待腿失聪，只能靠 sweep 收尸——S2 的正确形态即此序。
-   - **回放循环内逐帧复验 `slot==rid`（评审 should-1）**：一次同步 dict 读，顺带罩住「hello 与回放之间的理论微窗」与「回放中途 run 被 evict/discard」（后者出 resync → 静默收腿，pin27）。
+   - **回放循环内逐帧复验 `slot==rid`（评审 should-1）**：一次同步 dict 读，顺带罩住「hello 与回放之间的理论微窗」与「回放中途 run 被 evict/discard」（订阅生成器绑在 Run 对象上不吐 resync——resync 仅产生于 subscribe 入口（runhub.py:179-184），此场景由逐帧复验本身收腿，pin26 变体）。
    - 副作用备案：hello 成功到重订阅之间 tts 上下文已切 seg n；若此刻 run 恰好切换 → resync → 静默收腿 → **段 hello 残留由同连接下一次 hello 抢占清场**（入 §6）。
 5. **resync → 一律静默收腿（v2 修正，评审 M2 + YAGNI S5a）**：不取尾重试。**整条「读尾降级」砍除**——其有效域是断链横跨 >20000 帧（buffer_max）才触发的 trim，稀有中稀有，却养着「resync 两种来源（run 被替换/cursor 被剪）形态不可区分 + 取尾与重订阅间 run 可被就地蒸发 → 热死循环」两个洞。resync 即静默收腿、屏幕兜底，与 §2.3.7 备案口径同构。
-6. **run 在断链期间已终了**：run 仍在保留期 → 新鲜度守卫通过 → 重订阅回放带出洞内帧直至终帧 → 补完、`run_end{msg_id}`（finished）或 `interrupt{msg_id}`（stopped，**迟到但有效的审计**——tts 对段 id 走 stop 事务幂等）照发；超保留期（evict）→ resync → 静默收腿。
+6. **run 在断链期间已终了**（**条件承诺**——完整边界见 §2.6：闸门窗内终了且无后继帧则永不补）：run 仍在保留期 → 新鲜度守卫通过 → 重订阅回放带出洞内帧直至终帧 → 补完、`run_end{msg_id}`（finished）或 `interrupt{msg_id}`（stopped，**迟到但有效的审计**——tts 对段 id 走 stop 事务幂等）照发；超保留期（evict）→ resync → 静默收腿。
 7. **断链期 run 终了且连接始终未回**：什么都不发。残留清场**不靠我们**（见 §2.4 模型修正）：旧会话由 tts 自身 ping 超时（≤30s）清场，有界且无需我方兜底。
 
 ### 2.4 帧词汇在段上的规则 + 对端会话模型（v2 修正，评审 M5b）
@@ -130,4 +130,4 @@ TtsTee
 
 - v1 DRAFT → oracle `ses_dd5bf0852ffeJI6ry2gc5Bc63j` 全审：**需修订后再审**；M1–M5 全部吸收于上（各节标注），S1/S2/S4/S5a/S6 采纳，S3 备案，S5b/c/d 确认保留。
 - v2 → 同 lane 复审（文字级 + S6 钉单核对）：**最小 diff 后定稿，无需三轮全审**。must-1（建连后发 hello 前复验——await 窗未罩）、must-2（hello 成功前绝不 aclose 旧腿——否则等待腿失聪，pin30 钉对文错）、should-1（回放逐帧复验）、should-2（§2.6 永不补边界）、should-3（degraded 旗标同清）、should-5（§2.3.5 引号笔误）与钉单调整（pin26 改钉位、新增 pin33）**已全落本文 = v3**。
-- 定稿门：oracle 按 diff 文字核验通过后，状态改「定稿」并派工实现。
+- 定稿门：oracle 按 diff 文字核验。**核验结果：定稿**——两条 must 正确落位无新矛盾；三条 should 措辞级残留已随定稿 commit 落文（§2.3.4 删 ≥300ms 下界断言改「逐帧复验闭合」、evict/discard 收腿机制改「逐帧复验」非 resync、§2.3.6 加条件承诺回指）。派工对照基准：pin26 变体措辞为准。
