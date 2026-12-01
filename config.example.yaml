@@ -14,6 +14,16 @@ client:
   vault_dir: ./vault
   device_name: mac
   poll_interval: 300
+  # 归档飞轮 client-archiver（可选，默认关；spec 2026-12-01 §3.1）：到点扫仓库
+  # 根 archive.manifest.yaml 组清单 → server /api/archive/*（映射权威在仓库，
+  # 这里只是机器本地旋钮）；对本地 vault 副本零读写。同一仓库只许在一台的
+  # repos 清单里出现（A5.2 单归档机纪律）。无 archive 段 = 归档关闭。
+  # archive:
+  #   enabled: false
+  #   interval_minutes: 15     # 独立节拍（与 poll_interval 解耦），∈[5,1440]
+  #   api_token: ""            # 对应 server.archive.api_token；server URL 复用上方 server_url
+  #   repos:
+  #     - ~/AI/md-repo         # 列了 = 本机对该仓库启用；manifest 缺失则跳过+日志
 
 # AI 配置 (可选) — 支持 tool calling（agent 工具调用）
 ai:
