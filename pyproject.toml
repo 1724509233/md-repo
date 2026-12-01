@@ -26,6 +26,7 @@ mcp = ["mcp[cli]>=2.0"]
 
 [project.scripts]
 md-vault-mcp = "server.mcp_server:main"
+md-archive = "client.archive_cli:cli_main"
 
 [build-system]
 requires = ["setuptools>=68.0"]

@@ -13,6 +13,10 @@ class ClientConfig:
     vault_dir: Path
     device_name: str
     poll_interval: int
+    # Raw `client.archive` section (archive-flywheel, spec 2026-12-01 §3.1).
+    # None = section absent = archiving off (pure-replica machines: zero
+    # config, zero actions). Parsing/validation lives in client/archive.py.
+    archive: dict | None = None
 
 
 def load_client_config(config_path: str) -> ClientConfig:
@@ -42,4 +46,5 @@ def load_client_config(config_path: str) -> ClientConfig:
         vault_dir=vault.resolve(),
         device_name=client["device_name"],
         poll_interval=int(client.get("poll_interval", 300)),
+        archive=client.get("archive") if isinstance(client.get("archive"), dict) else None,
     )
