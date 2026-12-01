@@ -179,3 +179,12 @@ A. config（lan_exposure/privacy.dirs 解析校验）+ LAN 闸门 + is_loopback 
 
 - 同步面隐私排除（与 API 鉴权同包）；嵌套目录粒度；摘录泄漏的本地模型哨兵；文档级/frontmatter 标记；`/api/egress` 导出；隐私名单的 Web 编辑 UI。
 - **接受的事实性残余（记录在案）**：经反向代理访问时 `lan_exposure` 闸门管不到代理本身的暴露（前提转移给部署者）；agent loop 中途崩溃丢失本次未 flush 的 egress 行（fail-open 审计的既定代价，与 recall 台账同款）。
+
+## 8. 已核实现状缺口（2026-11-18 评审快照，做相关功能时先对照，勿当已解决）
+
+> 自 AGENTS.md 红线节转存（2026-12-01 AGENTS 瘦身）；修复后请回此更新状态。
+
+- 外部 MCP 无提案状态回查（stdio 工具面仅 read/search/related/write/edit/propose，无 list_proposals/get_proposal）。
+- change_log 对外部写归因退化为 watchdog。
+- auto 轨（entity_index/relatedness）免鉴权可入机器区且 source_refs 不验存在性。
+- 长驻 MCP 进程在主服务器未运行时检索看不到自己的写入。
