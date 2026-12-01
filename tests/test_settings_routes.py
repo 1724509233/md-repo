@@ -248,6 +248,118 @@ def test_get_ai_section_absent_is_null(tmp_path, vault_dir, db_conn):
     assert data["log"]["dir"] == ".sync/logs"
 
 
+# ── 采样参数六键（2026-11-30）：白名单直通 / 越界 422 / 复用物化与比较集 ──────
+
+SAMPLING = {"top_p": 0.9, "top_k": 40, "frequency_penalty": -0.5,
+            "presence_penalty": 0.25, "reasoning_effort": "medium",
+            "thinking_token_budget": 2048}
+
+
+def test_put_sampling_keys_whitelisted_roundtrip(tmp_path, vault_dir, db_conn):
+    """六键过 ai / bg model 白名单：落盘 + 加载器同值 + GET 原样回显。"""
+    import yaml
+    w = _wire(tmp_path, vault_dir, db_conn, name="samp-ok")
+    c = TestClient(w.app)
+    rev = c.get("/api/settings").json()["revision"]
+    ai = dict(_body(rev)["ai"], **SAMPLING)
+    entry = _bg_payload(model=dict(_bg_payload()["model"],
+                                   **dict(SAMPLING, reasoning_effort="low")))
+    r = c.put("/api/settings", json=_body(rev, ai=ai, background_agents=[entry]))
+    assert r.status_code == 200, r.text
+
+    doc = yaml.safe_load(w.config_path.read_bytes().decode("utf-8"))
+    for k, v in SAMPLING.items():
+        assert doc["ai"][k] == v, k
+    m = doc["background_agents"][0]["model"]
+    for k, v in SAMPLING.items():
+        assert m[k] == (v if k != "reasoning_effort" else "low"), k
+
+    data = c.get("/api/settings").json()
+    for k, v in SAMPLING.items():
+        assert data["ai"][k] == v, k
+    bg_m = data["background_agents"][0]["model"]
+    assert bg_m["top_p"] == 0.9 and bg_m["reasoning_effort"] == "low"
+
+
+def test_put_sampling_out_of_range_is_422_zero_write(tmp_path, vault_dir, db_conn):
+    """ai 段越界 → 422（section=ai），零落盘零备份，未编辑键不受扰。"""
+    w = _wire(tmp_path, vault_dir, db_conn, name="samp-422")
+    c = TestClient(w.app)
+    before = w.config_path.read_bytes()
+    for over in ({"top_p": 1.5}, {"top_p": -0.1}, {"top_k": 0},
+                 {"presence_penalty": 2.5}, {"frequency_penalty": -3},
+                 {"reasoning_effort": "ultra"}, {"thinking_token_budget": 0}):
+        rev = c.get("/api/settings").json()["revision"]
+        r = c.put("/api/settings", json=_body(
+            rev, ai=dict(_body(rev)["ai"], **over)))
+        assert r.status_code == 422, f"{over} → {r.status_code}"
+        err = r.json()["errors"][0]
+        assert err["section"] == "ai", err
+        assert next(k for k in over if k in err["message"])  # 键名进消息（前端定位）
+    assert w.config_path.read_bytes() == before
+    assert list(w.cfg_dir.glob("config.yaml.bak-*")) == []
+
+
+def test_put_bg_model_sampling_out_of_range_is_422(tmp_path, vault_dir, db_conn):
+    """bg model 子域越界 → 422（section=background_agents，消息带条目 alias）。"""
+    w = _wire(tmp_path, vault_dir, db_conn, name="samp-bg-422")
+    c = TestClient(w.app)
+    before = w.config_path.read_bytes()
+    rev = c.get("/api/settings").json()["revision"]
+    r = c.put("/api/settings", json=_body(
+        rev, background_agents=[_bg_payload(
+            model={"model_id": "qwen2.5:14b", "top_k": 0})]))
+    assert r.status_code == 422, r.text
+    err = r.json()["errors"][0]
+    assert err["section"] == "background_agents"
+    assert "top_k" in err["message"] and "gardener" in err["message"]
+    assert w.config_path.read_bytes() == before
+    assert list(w.cfg_dir.glob("config.yaml.bak-*")) == []
+
+
+def test_put_model_from_ai_materializes_sampling_keys(tmp_path, vault_dir, db_conn):
+    """复用物化集含六键：条目 model 段 = 主智能体模型段复制品（采样参数随迁）。"""
+    import yaml
+    w = _wire(tmp_path, vault_dir, db_conn, name="reuse-samp")
+    c = TestClient(w.app)
+    rev = c.get("/api/settings").json()["revision"]
+    ai = dict(_body(rev)["ai"], **SAMPLING)
+    entry = _bg_payload(model_from_ai=True)
+    entry.pop("model")
+    r = c.put("/api/settings", json=_body(rev, ai=ai, background_agents=[entry]))
+    assert r.status_code == 200, r.text
+
+    doc = yaml.safe_load(w.config_path.read_bytes().decode("utf-8"))
+    m = doc["background_agents"][0]["model"]
+    for k, v in SAMPLING.items():
+        assert m[k] == v, k
+    # 物化后逐字段相等 = 复用态
+    assert c.get("/api/settings").json()["background_agents"][0]["model_matches_ai"] is True
+
+
+def test_get_model_matches_ai_compares_sampling_keys(tmp_path, vault_dir, db_conn):
+    """比较集含六键：条目仅在 top_p 上一字之差即判否（其余字段逐字同主模型）。"""
+    w = _wire(tmp_path, vault_dir, db_conn, name="match-samp")
+    c = TestClient(w.app)
+    ai = dict(_body("x")["ai"], **SAMPLING)  # api_key 缺省 = 保持 AI_KEY
+
+    rev = c.get("/api/settings").json()["revision"]
+    entry = _bg_payload(model_from_ai=True)
+    entry.pop("model")
+    assert c.put("/api/settings", json=_body(rev, ai=ai,
+                                             background_agents=[entry])).status_code == 200
+    assert c.get("/api/settings").json()["background_agents"][0]["model_matches_ai"] is True
+
+    rev = c.get("/api/settings").json()["revision"]
+    off = dict(SAMPLING, top_p=0.5)
+    entry = _bg_payload(model={"model_id": "qwen2.5:14b",
+                               "base_url": "http://localhost:11434/v1",
+                               "api_key": AI_KEY, **off})
+    r = c.put("/api/settings", json=_body(rev, ai=ai, background_agents=[entry]))
+    assert r.status_code == 200, r.text
+    assert c.get("/api/settings").json()["background_agents"][0]["model_matches_ai"] is False
+
+
 def test_503_unwired_app(client):  # conftest client fixture：不接线即天然覆盖
     assert client.get("/api/settings").status_code == 503
     assert client.put("/api/settings", json={}).status_code == 503

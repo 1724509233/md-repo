@@ -78,6 +78,72 @@ def test_model_fields_parsed(tmp_path: Path):
     assert a.model.temperature == 0.3
 
 
+# ── 采样参数六键（2026-11-30）：解析 + None 缺省保持 + 越界 fail-fast ─────────
+
+SAMPLING_KEYS = ("top_p", "top_k", "frequency_penalty", "presence_penalty",
+                 "reasoning_effort", "thinking_token_budget")
+
+_SAMPLING_MODEL_YAML = (
+    "      max_tokens: 2048\n"
+    "      top_p: 0.9\n"
+    "      top_k: 40\n"
+    "      frequency_penalty: -0.5\n"
+    "      presence_penalty: 1\n"
+    "      reasoning_effort: xhigh\n"
+    "      thinking_token_budget: 1024\n"
+)
+
+
+def test_model_sampling_fields_parsed(tmp_path: Path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "p.md").write_text("x", encoding="utf-8")
+    body = _agent_yaml().replace("model_id: qwen",
+                                 "model_id: qwen\n" + _SAMPLING_MODEL_YAML)
+    a = load_background_agents(str(_write_config(tmp_path, body)), vault)[0]
+    assert a.model.max_tokens == 2048
+    assert a.model.top_p == 0.9 and isinstance(a.model.top_p, float)
+    assert a.model.top_k == 40 and isinstance(a.model.top_k, int)
+    assert a.model.frequency_penalty == -0.5
+    assert a.model.presence_penalty == 1.0
+    assert a.model.reasoning_effort == "xhigh"
+    assert a.model.thinking_token_budget == 1024
+
+
+def test_model_sampling_defaults_none_kept(tmp_path: Path):
+    """键缺省 / 显式 null = None 缺省保持（不下发该参数）。"""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "p.md").write_text("x", encoding="utf-8")
+    body = _agent_yaml().replace("model_id: qwen",
+                                 "model_id: qwen\n      top_p: null\n")
+    a = load_background_agents(str(_write_config(tmp_path, body)), vault)[0]
+    for k in SAMPLING_KEYS:
+        assert getattr(a.model, k) is None, k
+
+
+def test_model_sampling_out_of_range_rejected(tmp_path: Path):
+    """越界 fail-fast，消息带条目定位前缀（前端段名/键名映射依赖）。"""
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "p.md").write_text("x", encoding="utf-8")
+    for key, val in (("top_p", "1.5"), ("top_k", "0"),
+                     ("presence_penalty", "3"), ("reasoning_effort", "ultra"),
+                     ("thinking_token_budget", "0")):
+        base = tmp_path / f"cfg-{key}-{val}"
+        (base / "prompts").mkdir(parents=True)
+        (base / "prompts" / "p.md").write_text("x", encoding="utf-8")
+        body = _agent_yaml().replace("model_id: qwen",
+                                     f"model_id: qwen\n      {key}: {val}\n")
+        cfg = _write_config(base, body)
+        with pytest.raises(ValueError,
+                           match=rf"background_agents\[0\].*\.model\.{key}"):
+            load_background_agents(str(cfg), vault)
+
+
 def test_missing_section_returns_empty(tmp_path: Path):
     vault = tmp_path / "vault"
     vault.mkdir()

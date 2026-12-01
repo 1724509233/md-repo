@@ -23,6 +23,15 @@ ai:
   max_tokens: 4096
   context_window: 131072
   temperature: 0.7
+  # 采样参数（可选，2026-11-30）：任一键缺省 = 不下发该参数 = 跟随 LLM 服务端缺省；
+  # 越界/非法值启动报错（ai.<key> 定位）。top_k 与 thinking_token_budget 非
+  # openai SDK 具名参数，下发时走 extra_body。
+  # top_p: 0.95                  # 核采样概率，0 到 1（闭区间）
+  # top_k: 40                    # 候选数，不小于 1 的整数
+  # frequency_penalty: 0.0       # 词频惩罚，-2 到 2（闭区间）
+  # presence_penalty: 0.0        # 主题惩罚，-2 到 2（闭区间）
+  # reasoning_effort: low        # 思考强度，none / low / medium / xhigh（空 = 不设 = 跟随服务端）
+  # thinking_token_budget: 2048  # 思考令牌预算，不小于 1 的整数
   # tools: [read_doc, search_docs, propose]  # 可选：工具白名单；缺省 = 全部工具；未知名/空列表启动报错
   #   （propose = 提案工具族别名，展开为 5 个 propose_*；也可逐个写具体名如 propose_summary）
   # confirm_timeout: 300  # ask 确认超时（秒）：确认框无人应答超时自动拒绝（运行脱离连接 spec §2）
@@ -63,6 +72,9 @@ background_agents:
       context_window: 16384
       max_tokens: 4096
       temperature: 0.7
+      # 采样参数（top_p / top_k / frequency_penalty / presence_penalty /
+      # reasoning_effort / thinking_token_budget）同 ai: 段语义：缺省 = 不下发；
+      # 注释示例见下方 abort-analyzer 条目的 model 段
 
   # ── 记忆运行时：碎片整理（consolidator，示例，取消注释启用）─────────────
   # 夜巡消化近期人类通道的碎片；唯一写动作 = propose 工具（零文件落：
@@ -225,6 +237,13 @@ background_agents:
 #     model_id: qwen2.5:14b
 #     base_url: "http://localhost:11434/v1"
 #     api_key: ""
+#     # 采样参数（可选，2026-11-30）：缺省/留空 = 不下发该参数 = 跟随服务端缺省
+#     top_p: 0.95                    # 0 到 1
+#     top_k: 40                      # 不小于 1 的整数（非 SDK 参数，走 extra_body）
+#     frequency_penalty: 0.0         # -2 到 2
+#     presence_penalty: 0.0          # -2 到 2
+#     reasoning_effort: low          # none / low / medium / xhigh
+#     thinking_token_budget: 2048    # 不小于 1 的整数（非 SDK 参数，走 extra_body）
 
 # 通知量级守卫（v2.2 债单 #6 / D33）：当日通知行数上限，超出折叠为单日摘要行。
 # 同 alias 的 review 类通知（proposal_paths 相交）自动合并。

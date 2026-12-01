@@ -2025,6 +2025,32 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 .st-pv-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--brass) 10%, transparent); }
 .st-pv-btn:disabled { opacity: .5; cursor: default; }
 .st-pv-btn-xs { padding: 1px 9px; font-size: 10.5px; }
+/* 逐参数说明小图标（2026-12-01 用户定稿：行业口径说明标，非操作按钮观感）：视觉 16px 小圆标
+   （淡描边 + --ink-soft 弱化字色），hover/focus 才出淡底（color-mix 10% brass，仿 st-pv-btn:hover）；
+   ::after 透明外圈扩触区 inset -5px → 命中区 26px（≥24px 触控标准）。
+   .st-lblrow = label 文案 + 说明标贴尾行（同基线、5px 间隔）。动效仅颜色过渡，无 reduced-motion 降级需求。 */
+.st-lblrow { display: flex; align-items: baseline; gap: 5px; }
+.st-info-btn {
+  position: relative; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; padding: 0; margin: 0; box-sizing: border-box; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); background: transparent;
+  font-family: var(--sans); font-size: 10px; line-height: 1; color: var(--ink-soft); cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.st-info-btn::after { content: ""; position: absolute; inset: -5px; border-radius: 999px; } /* 透明扩触区 26×26 */
+.st-info-btn:hover { background: color-mix(in srgb, var(--brass) 10%, transparent); color: var(--ink); }
+.st-info-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--brass) 55%, transparent); outline-offset: 1px; }
+/* 参数说明气泡（2026-12-01 二轮定稿：行内展开废止——行高抖动）：单例 Teleport body + fixed 视口坐标
+   （.st-modal.open 恒带 transform，fixed 后代定位被祖先劫持，故 body 顶层挂载）。贴图标下缘 8px 锚定，
+   下缘空间不足 JS 置 .above 翻转上方（top 已按图标上缘计算，translateY(-100%) 贴齐）。
+   z85 照 AGENTS 层序表：设置浮窗 81 之上、confirm 90 / toast 100 之下；卡片底色用 --paper/--line token。 */
+.st-info-bubble {
+  position: fixed; z-index: 85; max-width: 260px; box-sizing: border-box; padding: 7px 11px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink);
+  font-family: var(--sans); font-size: 11px; line-height: 1.55; white-space: normal; word-break: break-word;
+  box-shadow: 0 10px 28px rgba(25, 22, 18, .16);
+}
+.st-info-bubble.above { transform: translateY(-100%); }
 .st-pv { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .st-pv-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 10.5px; }
 .st-pv-path { font-family: var(--mono); color: var(--ink-soft); word-break: break-all; overflow-wrap: anywhere; }

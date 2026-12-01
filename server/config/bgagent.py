@@ -10,6 +10,7 @@ from croniter import croniter
 
 from ..core.constants import (PROPOSALS_DIR, PROPOSE_ALIAS, PROPOSE_FAMILY)
 from ..core.types import ModelConfig
+from .ai import parse_sampling
 
 logger = logging.getLogger("md-vault.config")
 
@@ -369,6 +370,9 @@ def load_background_agents(config_path: str, vault_dir: Path) -> list[Background
                 context_window=int(model_raw.get("context_window", 16384)),
                 max_tokens=int(model_raw["max_tokens"]) if model_raw.get("max_tokens") is not None else None,
                 temperature=float(model_raw["temperature"]) if model_raw.get("temperature") is not None else None,
+                # 采样六键（2026-11-30）：与 ai 段同一契约（parse_sampling）——
+                # 键缺省 / null = None（不下发）；越界 fail-fast，消息带条目定位前缀。
+                **parse_sampling(model_raw, f"background_agents[{i}] ({alias}).model"),
             ),
             budget_runs_per_day=int(raw.get("budget_runs_per_day", 3)),
             budget_max_proposals=int(raw.get("budget_max_proposals", 5)),

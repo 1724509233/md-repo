@@ -1306,6 +1306,78 @@ def test_model_config_none_omits_params(tmp_path: Path):
     assert "temperature" not in captured
 
 
+def _capturing_agent(tmp_path: Path):
+    """(agent, captured) —— 假 client 捕获 create kwargs（同 max_tokens 透传钉形）。"""
+    import asyncio  # noqa: F401  (调用方 run() 用)
+
+    captured: dict = {}
+
+    async def fake_stream():
+        chunk = MagicMock()
+        chunk.choices = [MagicMock()]
+        chunk.choices[0].delta.content = "ok"
+        chunk.choices[0].delta.tool_calls = None
+        chunk.usage = None
+        yield chunk
+
+    async def capture_create(**kwargs):
+        captured.update(kwargs)
+        return fake_stream()
+
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = capture_create
+    agent, _vault = _make_agent(tmp_path)
+
+    def call():
+        async def run():
+            async for _ in agent.chat("hi"):
+                pass
+
+        with patch("server.agent.runtime.AsyncOpenAI", return_value=mock_client):
+            asyncio.run(run())
+
+    return agent, captured, call
+
+
+def test_model_config_sampling_passthrough(tmp_path: Path):
+    """采样六键透传：SDK 标准 kwargs 直传 create；top_k / thinking_token_budget
+    非 SDK 参数，收进 extra_body（且不得出现在顶层 kwargs）。"""
+    agent, captured, call = _capturing_agent(tmp_path)
+    m = agent.spec.model
+    m.top_p = 0.9
+    m.top_k = 40
+    m.frequency_penalty = -0.5
+    m.presence_penalty = 0.25
+    m.reasoning_effort = "low"
+    m.thinking_token_budget = 1024
+
+    call()
+
+    assert captured["top_p"] == 0.9
+    assert captured["frequency_penalty"] == -0.5
+    assert captured["presence_penalty"] == 0.25
+    assert captured["reasoning_effort"] == "low"
+    assert captured["extra_body"] == {"top_k": 40, "thinking_token_budget": 1024}
+    assert "top_k" not in captured
+    assert "thinking_token_budget" not in captured
+
+
+def test_model_config_sampling_none_omits_keys_and_extra_body(tmp_path: Path):
+    """None = 不下发：create kwargs 不含六键中任何一键，也不含空 extra_body；
+    只配 top_p（两 extra_body 键均 None）时 extra_body 仍不构造。"""
+    agent, captured, call = _capturing_agent(tmp_path)
+    call()
+    for k in ("top_p", "top_k", "frequency_penalty", "presence_penalty",
+              "reasoning_effort", "thinking_token_budget", "extra_body"):
+        assert k not in captured, k
+
+    captured.clear()
+    agent.spec.model.top_p = 0.3
+    call()
+    assert captured["top_p"] == 0.3
+    assert "extra_body" not in captured
+
+
 def test_async_openai_client_timeout_120(tmp_path: Path):
     """AsyncOpenAI 显式 timeout=120（防 SDK 默认 600s 挂起）。"""
     import asyncio
@@ -1474,6 +1546,38 @@ def _spec_ctx(tmp_path: Path, tools):
             tools=tools,
         ),
     )
+
+
+def test_build_agent_spec_wires_sampling_and_limits(tmp_path: Path):
+    """交互通道接线钉（2026-11-30）：ai: 段 max_tokens/temperature 与采样六键
+    必须经 _build_agent_spec 流入 ModelConfig——主聊天通道从此吃 ai 配置。"""
+    from server.routes.agent import _build_agent_spec
+
+    ctx = _spec_ctx(tmp_path, None)
+    cfg = ctx.ai_config
+    cfg.max_tokens = 2048
+    cfg.temperature = 0.2
+    cfg.top_p = 0.9
+    cfg.top_k = 40
+    cfg.frequency_penalty = 0.3
+    cfg.presence_penalty = -0.5
+    cfg.reasoning_effort = "low"
+    cfg.thinking_token_budget = 512
+    model = _build_agent_spec(ctx).model
+    assert (model.max_tokens, model.temperature) == (2048, 0.2)
+    assert (model.top_p, model.top_k) == (0.9, 40)
+    assert (model.frequency_penalty, model.presence_penalty) == (0.3, -0.5)
+    assert (model.reasoning_effort, model.thinking_token_budget) == ("low", 512)
+
+
+def test_build_agent_spec_sampling_none_passthrough(tmp_path: Path):
+    """六键缺省 None → ModelConfig 同 None（不下发，跟随服务端缺省）。"""
+    from server.routes.agent import _build_agent_spec
+
+    model = _build_agent_spec(_spec_ctx(tmp_path, None)).model
+    assert model.top_p is None and model.top_k is None
+    assert model.frequency_penalty is None and model.presence_penalty is None
+    assert model.reasoning_effort is None and model.thinking_token_budget is None
 
 
 def test_build_agent_spec_filters_tools(tmp_path: Path):

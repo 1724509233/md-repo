@@ -1,5 +1,5 @@
 """Server configuration package: core, ai, log, notifications, search, tts, bgagent."""
-from .ai import AIConfig
+from .ai import AIConfig, SAMPLING_KEYS, parse_sampling
 from .bgagent import (
     TRIGGER_DEFAULTS,
     TRIGGER_OPS,
@@ -17,6 +17,8 @@ __all__ = [
     "ServerConfig",
     "load_server_config",
     "AIConfig",
+    "SAMPLING_KEYS",
+    "parse_sampling",
     "LogConfig",
     "NotificationsConfig",
     "load_notifications",

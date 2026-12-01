@@ -49,6 +49,20 @@ md-sync 服务端读取 `config.yaml` 的解析包：拆成五个模块，各自
 | `max_rounds` | `15` | agent 流式循环轮数上限 |
 | `read_doc_max_chars` | `4000` | `read_doc` 截断阈值 |
 | `tools` | `None` | 主 agent 工具白名单；None = 未配置 = 全量（未知名启动报错，见下） |
+| `top_p` | `None` | 核采样概率 ∈ `[0, 1]`；None/缺省 = **不下发该参数**（跟随服务端缺省，下六键同） |
+| `top_k` | `None` | 候选数 ∈ 整数 `≥ 1`；非 openai SDK 具名参数，下发走 `extra_body` |
+| `frequency_penalty` | `None` | 词频惩罚 ∈ `[-2, 2]` |
+| `presence_penalty` | `None` | 主题惩罚 ∈ `[-2, 2]` |
+| `reasoning_effort` | `None` | 思考强度 ∈ `{none, low, medium, xhigh}`；空/缺省 = 不设 = 跟随服务端 |
+| `thinking_token_budget` | `None` | 思考令牌预算 ∈ 整数 `≥ 1`；非 SDK 具名参数，下发走 `extra_body` |
+
+采样六键（2026-11-30）与 `ModelConfig` 同名同义，解析与校验单源 = `ai.py` 的
+`parse_sampling(raw, prefix)`（`SAMPLING_KEYS` 是键名单源，前端 `SettingsPage`
+`SAMPLE_KEYS` 是它的镜像）：`ai:` 段与 bgagent `model:` 段共用；类型/范围违规
+fail-fast，消息以 `{prefix}.{key}` 开头（`ai.top_p …` / `background_agents[0]
+(alias).model.top_p …` = 设置页段名与条目定位锚）。`top_k` 与
+`thinking_token_budget` 非 SDK 具名参数，`agent/runtime.py` 收进 `create` 的
+`extra_body`（两者皆 None 时不构造该键）。
 
 **LogConfig**（YAML 扁平键 `server.log_level` / `log_dir` / `log_retention_days`）
 

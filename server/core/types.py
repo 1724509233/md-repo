@@ -23,6 +23,14 @@ class ModelConfig:
     context_window: int = 16384
     max_tokens: int | None = None
     temperature: float | None = None
+    # 采样参数（2026-11-30）：None / 缺省 = 不下发该参数（跟随 LLM 服务端缺省）。
+    # top_k 与 thinking_token_budget 非 openai SDK 具名参数（runtime 走 extra_body）。
+    top_p: float | None = None
+    top_k: int | None = None
+    frequency_penalty: float | None = None
+    presence_penalty: float | None = None
+    reasoning_effort: str | None = None
+    thinking_token_budget: int | None = None
 
 
 @dataclass(frozen=True)

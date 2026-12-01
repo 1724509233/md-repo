@@ -959,6 +959,9 @@ EXAMPLE_ALLOWED_KEYS = {
 EXAMPLE_ALLOWED_MODEL_KEYS = {
     "provider", "model_id", "base_url", "api_key", "context_window",
     "max_tokens", "temperature",
+    # 采样参数六键（2026-11-30）：可选，缺省 = 不下发该参数
+    "top_p", "top_k", "frequency_penalty", "presence_penalty",
+    "reasoning_effort", "thinking_token_budget",
 }
 
 
@@ -985,7 +988,8 @@ def _extract_example_entry() -> dict:
 
 
 def test_config_example_abort_analyzer_loads_through_schema(tmp_path):
-    """零新配置键：示例条目的每个键都是既有 bgagent schema 的键；整条经
+    """零新配置键：示例条目的每个键都是既有 bgagent schema 的键（采样六键
+    2026-11-30 入 schema，白名单同步见 EXAMPLE_ALLOWED_MODEL_KEYS）；整条经
     load_background_agents 加载成功；prompt 文件真实存在（相对 config
     目录的 server/prompts/ 形态）。"""
     import yaml

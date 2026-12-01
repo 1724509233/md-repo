@@ -107,6 +107,18 @@ def _build_agent_spec(ctx) -> AgentSpec:
             base_url=ctx.ai_config.base_url,
             api_key=ctx.ai_config.api_key,
             context_window=ctx.ai_config.context_window,
+            # 交互通道接线（2026-11-30 用户拍板）：max_tokens/temperature 与采样
+            # 六键全部从 ai 段流入——此前主聊天通道对 ai 的模型限流与采样全盲
+            # （只有 bgagent/home/legacy ask 吃这些值）。六键 None = 不下发
+            # （runtime 条件透传，见 server/agent/runtime.py）。
+            max_tokens=ctx.ai_config.max_tokens,
+            temperature=ctx.ai_config.temperature,
+            top_p=ctx.ai_config.top_p,
+            top_k=ctx.ai_config.top_k,
+            frequency_penalty=ctx.ai_config.frequency_penalty,
+            presence_penalty=ctx.ai_config.presence_penalty,
+            reasoning_effort=ctx.ai_config.reasoning_effort,
+            thinking_token_budget=ctx.ai_config.thinking_token_budget,
         ),
         tools=tools,
         system_reminders=[TimeSystemReminder()],

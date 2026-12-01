@@ -40,6 +40,15 @@
  *   只进编辑镜像、绝不入 raw 直通面——新别名条目会把它原样落进 config）；勾选态隐藏模型字段组
  *   （表单值原地保留，取消勾选即回显），payload 条目 = 其余键照常 + model_from_ai:true 且省略 model
  *   （服务端以写回后的主模型段物化，瞬态键不落盘）；勾选计入条目 dirty 指纹。执行器条目 raw 直通不受扰。
+ *   采样参数组（2026-11-30 用户拍板 + 形态返工）：top_p/top_k/frequency_penalty/presence_penalty/
+ *   reasoning_effort/thinking_token_budget 六键每处收进一个默认折叠组——主模型区一处、每个 bg
+ *   条目模型编辑区一处（复用勾选态随整组模型字段隐藏）；六键全走标准控件（number 框/枚举下拉），
+ *   空输入框本身即「未设置」= 不下发该键、服务端内置默认生效（空标量省略键铁律③），无任何空态
+ *   特殊表达；reasoning_effort 闭集枚举（none=关闭思考，low/medium/xhigh=开启+深度，空=不下发）。
+ *   组头折叠钮 title tooltip = 参数组含义；各键说明 = label 旁说明钮点击展开（格内行内 v-if，
+ *   同时最多一条，非浮层），均无常驻小字（文案纪律）。
+ *   折叠组错误可见性兜底 = 组头旁涉错红标（条目行涉错红标同款）+ 保存失败自动展开
+ *   （locateFirst 预检 / apply422 回显）连组一并展开。
  *
  * payload 构造契约（spec §4.1/§4.2，buildPayload 是本页唯一写面——四条铁律）：
  * ① api_key 三态：未触碰（touched 集合无此键）⇒ payload 省略该键（服务端回填原明文）；
@@ -79,6 +88,40 @@ const AI_PARAMS = [
 ]
 const LOG_LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
 
+// ─── 采样参数组（2026-11-30 用户拍板 + 形态返工：六键统一收进一个默认折叠组——主模型区一处 +
+//     每个 bg 条目模型编辑区一处；置于生成温度字段之后）。六键全走标准控件（number 框/闭集枚举
+//     下拉），空输入框本身即「未设置」= 不下发该参数、服务端内置默认生效（payload 走空标量省略
+//     键铁律③）——无任何空态特殊表达。数值行 min/max/step 进原生 input 属性；reasoning_effort
+//     闭集枚举下拉（选项文案中文，提交值英文枚举：none=关闭思考，low/medium/xhigh=开启+深度，
+//     空=未设置不下发）
+// ph = placeholder（页面惯例「例如 …」，base_url/model_id 先例）；tip = 参数说明（2026-11-30
+// 用户定稿文案逐字，2026-12-01 放开字数限制）——label 旁说明标 hover/点击钉住出气泡（单一数据源，非原生 title）
+const SAMPLE_NUMS = [
+  { key: 'top_p', label: '核采样概率', min: 0, max: 1, step: 0.01, ph: '例如 0.9（0–1）',
+    tip: '核采样：每步按概率降序取累计概率达 top_p 的最小候选集内采样。范围 0～1：调大更多样、调小更稳，0.9～1 平衡、0.1～0.5 偏确定。与温度作用重叠，通常二选一调。' },
+  { key: 'top_k', label: '采样候选数', min: 1, step: 1, ph: '例如 40',
+    tip: '每步只从概率前 k 名的候选里采样（vLLM/Splash 系扩展参数）。范围 ≥1：k 小更稳、k 大更多样，常用 20～100；k=1 等于贪心。通常与 top_p 二选一，勿同时收紧。' },
+  { key: 'frequency_penalty', label: '频率惩罚', min: -2, max: 2, step: 0.1, ph: '例如 0.3（-2 ~ 2）',
+    tip: '按 token 已出现次数成比例罚分，抑制复读与车轱辘话。范围 -2～2：复读多时调 0.1～1.0，负值鼓励复用已现词；留空不下发（=不罚）。' },
+  { key: 'presence_penalty', label: '存在惩罚', min: -2, max: 2, step: 0.1, ph: '例如 0.5（-2 ~ 2）',
+    tip: '对已出现过的 token 一律施加固定罚分（不看次数），鼓励开新话题。范围 -2～2：话题展开、避免绕圈用 0.1～1.0；留空不下发（=不罚）。' },
+  { key: 'thinking_token_budget', label: '思考令牌预算', min: 1, step: 1, ph: '例如 16384',
+    tip: '思考 token 上限，防思考失控挤占输出预算。范围 ≥1，常用 8k～16k。仅在开启思考时有意义，且不应超过最大输出 tokens。' }
+]
+const SAMPLE_RE_KEYS = ['top_p', 'top_k', 'frequency_penalty', 'presence_penalty', 'thinking_token_budget']
+const SAMPLE_KEYS = ['top_p', 'top_k', 'frequency_penalty', 'presence_penalty', 'reasoning_effort', 'thinking_token_budget']
+const REASONING_TIP = '思考深度：关闭=不思考，低/中/极高=开启并控篇幅（此深度档为 Splash 类端点特性，其他服务端可能不支持）。简单任务用关闭或低省开销更快；复杂推理用中/高。留空跟随推理端缺省。' // 用户定稿逐字（2026-12-01 放开字数限制），气泡文案单一数据源
+const REASONING_EFFORTS = [
+  { v: '', label: '未设置' }, // 空串 = 不下发该键（提交值不变，仅选项文案中性化）
+  { v: 'none', label: '关闭' },
+  { v: 'low', label: '低' },
+  { v: 'medium', label: '中' },
+  { v: 'xhigh', label: '极高' }
+]
+// 折叠组涉错键判定：ai 段直挂（ai.top_p…）或 bg 条目 model 子域（bg.0.model.top_p…）
+const isSampFk = k => SAMPLE_KEYS.includes(String(k).split('.').pop()) &&
+  (String(k).startsWith('ai.') || String(k).includes('.model.'))
+
 // ─── 后台智能体段（Task 9；UI 文案统一「后台智能体」，代码键名 background_agents 不动）───
 // 触发事件全集与后端 change_log 操作集对齐（服务端仍是权威：保存走加载器校验，422 原文回显）。
 // 契约缺口备案：/api/settings 的 _meta 只带 tools/verbs/restart_fields，trigger 事件集未随
@@ -109,11 +152,13 @@ const BG_MODELED = new Set(['alias', 'name', 'enabled', 'cron', 'target_dir', 'p
   'max_rounds', 'timeout_s', 'budget_runs_per_day', 'budget_max_proposals', 'trigger', 'tools', 'verbs', 'model',
   'model_matches_ai'])
 const BG_TRIG_KEYS = new Set(['source', 'events', 'metric', 'arm_count', 'min_interval_h', 'low_score'])
-const BG_MODEL_KEYS = new Set(['provider', 'model_id', 'base_url', 'api_key', 'context_window', 'max_tokens', 'temperature'])
+const BG_MODEL_KEYS = new Set(['provider', 'model_id', 'base_url', 'api_key', 'context_window', 'max_tokens', 'temperature',
+  ...SAMPLE_KEYS])
 
 function bgBlankModel() {
   return {
     provider: '', model_id: '', base_url: '', context_window: '', max_tokens: '', temperature: '',
+    top_p: '', top_k: '', frequency_penalty: '', presence_penalty: '', reasoning_effort: '', thinking_token_budget: '',
     keySet: false, keyMask: '', keyTouched: false, keyInput: ''
   }
 }
@@ -160,6 +205,9 @@ function bgEntryView(raw) {
       provider: strOrEmpty(m.provider), model_id: strOrEmpty(m.model_id), base_url: strOrEmpty(m.base_url),
       context_window: numOrEmpty(m.context_window), max_tokens: numOrEmpty(m.max_tokens),
       temperature: numOrEmpty(m.temperature),
+      top_p: numOrEmpty(m.top_p), top_k: numOrEmpty(m.top_k),
+      frequency_penalty: numOrEmpty(m.frequency_penalty), presence_penalty: numOrEmpty(m.presence_penalty),
+      reasoning_effort: strOrEmpty(m.reasoning_effort), thinking_token_budget: numOrEmpty(m.thinking_token_budget),
       keySet: !!(key && key.set), keyMask: strOrEmpty(key && key.mask),
       keyTouched: false, keyInput: ''
     },
@@ -239,6 +287,9 @@ function buildBgEntry(vm, family) {
   setStr(model, 'model_id', vm.model.model_id)
   setStr(model, 'base_url', vm.model.base_url)
   for (const p of BG_MODEL_NUMS) { const v = toNum(vm.model[p.key]); if (v !== null) model[p.key] = v }
+  // 采样参数组：数值键走空值省略键（铁律③，留空=不下发该键）；枚举键非空才发
+  for (const k of SAMPLE_RE_KEYS) { const v = toNum(vm.model[k]); if (v !== null) model[k] = v }
+  { const re = String(vm.model.reasoning_effort || '').trim(); if (re) model.reasoning_effort = re }
   if (vm.model.keyTouched) model.api_key = String(vm.model.keyInput) // touched 三态（铁律①）
   e.model = model
   return e
@@ -272,6 +323,11 @@ const strOrEmpty = v => (v == null ? '' : String(v))
 const MSG_INT = '需为整数'
 const MSG_NUM = '需为数字'
 const MSG_TOOLS = '至少选择一个工具'
+// 采样组镜像加载器范围校验的消息（文案家族同 low_score/daily_cap 既有先例）
+const MSG_RANGE_0_1 = '需为 0 到 1 之间的数字'
+const MSG_INT_GE1 = '需为不小于 1 的整数'
+const MSG_RANGE_2_2 = '需为 -2 到 2 之间的数字'
+const MSG_ENUM = '取值不在可选范围内'
 const isIntVal = v => v !== '' && v != null && Number.isInteger(Number(v))
 const isNumVal = v => v !== '' && v != null && Number.isFinite(Number(v))
 // cron 5 段形 + 数值域粗检（最终合法性归服务端 croniter：字母形态——月/周日名、L/W/# 等——放行）
@@ -307,11 +363,29 @@ function checkPrivacyDir(v) {
   if (['.sync', '.trash', 'suggestions'].includes(norm.toLowerCase())) return '系统目录不能设为隐私目录'
   return ''
 }
+// 采样六键预检（主模型区与 bg 条目 model 子域共用；镜像加载器校验点——闭区间范围/整数下限/
+// 闭集枚举，留空 = 未设置直接放行）。obj = 值宿主，pfx = 错误键前缀，add = 预检错误收集器
+function checkSampling(obj, pfx, sec, add) {
+  const tp = obj.top_p
+  if (tp !== '' && tp != null && (!isNumVal(tp) || Number(tp) < 0 || Number(tp) > 1)) add(pfx + 'top_p', sec, MSG_RANGE_0_1)
+  for (const k of ['top_k', 'thinking_token_budget']) {
+    const v = obj[k]
+    if (v !== '' && v != null && (!isIntVal(v) || Number(v) < 1)) add(pfx + k, sec, MSG_INT_GE1)
+  }
+  for (const k of ['frequency_penalty', 'presence_penalty']) {
+    const v = obj[k]
+    if (v !== '' && v != null && (!isNumVal(v) || Number(v) < -2 || Number(v) > 2)) add(pfx + k, sec, MSG_RANGE_2_2)
+  }
+  const re = obj.reasoning_effort
+  if (re !== '' && re != null && !REASONING_EFFORTS.some(o => o.v !== '' && o.v === re)) add(pfx + 'reasoning_effort', sec, MSG_ENUM)
+}
 // 422 message → 字段键启发式（已知键词表；定位不了走卡片顶兜底，不硬猜。词表序 = 具体优先，
 // 如 verbs 先于 tools——「verbs is required when tools contains 'propose'」归 verbs）
 const AI_FIELD_MAP = [
   [/tools/, 'tools'],
-  ...AI_PARAMS.map(p => [new RegExp(p.key), p.key])
+  ...AI_PARAMS.map(p => [new RegExp(p.key), p.key]),
+  // 采样六键（422 定位表；词面即键名，加载器报错含键名）
+  ...SAMPLE_KEYS.map(k => [new RegExp(k), k])
 ]
 const BG_FIELD_MAP = [
   [/invalid cron/i, 'cron'],
@@ -324,6 +398,13 @@ const BG_FIELD_MAP = [
   [/trigger\./, 'trigger'],
   [/verbs/, 'verbs'],
   [/model_id/, 'model.model_id'],
+  // 采样六键落 model 子域（具体键先于泛 model 词；top 词尾界防 top_p/top_k 互吞与 top_k_default 误食）
+  [/frequency_penalty/, 'model.frequency_penalty'],
+  [/presence_penalty/, 'model.presence_penalty'],
+  [/reasoning_effort/, 'model.reasoning_effort'],
+  [/thinking_token_budget/, 'model.thinking_token_budget'],
+  [/top_p\b/, 'model.top_p'],
+  [/top_k\b/, 'model.top_k'],
   [/'propose' and 'write_doc'/, 'tools'],
   [/\btools\b/, 'tools'],
   [/\balias\b/, 'alias']
@@ -364,6 +445,7 @@ export const SettingsPage = {
       async (open) => {
         if (!open) {
           confirmOpen.value = false   // 兜底：设置浮层关死则确认浮层同收（正常路径已各自落定）
+          hideSampTip()               // 说明气泡同收（Teleport 挂 body，不随常驻壳隐藏而消失）
           dirOpen.value = false       // 候选下拉随手收起（重开不残留展开态）
           dirActive.value = -1
           const gear = document.getElementById('settings-rail-btn')
@@ -420,6 +502,80 @@ export const SettingsPage = {
       fieldErrors.value = {}
       cardErrors.value = {}
       dirErr.value = ''
+    }
+
+    // ═══ 采样参数折叠组（六键一组、默认折叠；主区一个开合态、bg 条目一个——切条目即复位；
+    //     保存/数据回填不打回折叠：开合是视图开关非编辑态）═══
+    // 错误可见性兜底：折叠组内字段出错 → 组头钮旁出涉错红标（条目行涉错红标同款），保存失败
+    // 自动展开路径（locateFirst 预检 / apply422 回显）连同所在组一并展开（错误不可见是红线）。
+    const aiSampOpen = ref(false)
+    const bgSampOpen = ref(false)
+    // 逐键说明气泡（2026-12-01 二轮定稿：行内展开致行高抖动 → 悬浮气泡）。sampTipOpen 值 = 当前
+    // 显示的键名（'' = 无），单例同时最多一条；Teleport body——.st-modal.open 恒带 transform，
+    // fixed 后代定位会被祖先劫持（同 FileTree 右键菜单 body 顶层先例）。混合触发沿用：hover/聚焦 =
+    // 即时预览、移开即隐；点击图标 = 钉住（移开不隐），再点图标 / Esc / 点气泡外任意处关闭。
+    // 滚动策略（取最稳实现）：任何滚动（capture 连 .st-modal-body 内滚一并捕获）→ 立即隐藏并清钉——
+    // 气泡 fixed 视口坐标锚定图标，面板滚动图标即走；重定位需锚点 ref + 双层监听，收益低成本高。
+    const sampTipOpen = ref('')
+    const sampTipPinned = ref('')
+    const sampTipPos = ref({ left: 0, top: 0, above: false })
+    let sampTipPinEl = null // 钉住锚点钮（hover 回落到钉住项时按它重定位；非渲染态不入 ref）
+    const sampTipText = computed(() => {
+      const k = sampTipOpen.value
+      if (!k) return ''
+      if (k === 'reasoning_effort') return REASONING_TIP
+      const d = SAMPLE_NUMS.find(x => x.key === k)
+      return d ? d.tip : ''
+    })
+    function positionSampTip(el) {
+      if (!el || !el.getBoundingClientRect || !el.isConnected) return
+      const r = el.getBoundingClientRect()
+      const above = window.innerHeight - r.bottom < 120 && r.top > 140 // 下缘不足 → 翻转图标上方
+      const left = Math.min(Math.max(r.left - 8, 10), Math.max(window.innerWidth - 270, 10))
+      sampTipPos.value = { left, top: above ? r.top - 8 : r.bottom + 8, above }
+    }
+    const hideSampTip = () => { sampTipPinned.value = ''; sampTipOpen.value = ''; sampTipPinEl = null }
+    const sampTipEnter = (key, e) => { sampTipOpen.value = key; positionSampTip(e && e.currentTarget) }
+    const sampTipLeave = () => { // 回落到钉住项（无钉则收起），钉住项按钉住锚点重定位
+      sampTipOpen.value = sampTipPinned.value
+      if (sampTipOpen.value) positionSampTip(sampTipPinEl)
+    }
+    function sampTipToggle(key, e) {
+      if (sampTipPinned.value === key) hideSampTip() // 再点 = 解钉并收起
+      else { sampTipPinned.value = key; sampTipOpen.value = key; sampTipPinEl = e && e.currentTarget; positionSampTip(sampTipPinEl) } // 点击 = 钉住（离开不清）
+    }
+    // 外点守卫（AGENTS 2026-11-23 浮层红线）：本气泡旗标 sampTipOpen 的全部写入点都在本组件，
+    // 管理它的外点守卫只有下面这一处——图标入口与气泡本体各带 data-samp-info 标记、双双豁免
+    //（入口豁免防「点开又秒关」同点抵消，照 FAB/抽屉先例）。既有 7 处 document click 守卫
+    //（TopBar toc / ProposalsPage 来源列 / app.js 更多菜单+通知+抽屉+关联+提案筛选帮助）各管
+    // 自身旗标、无一读写 sampTipOpen，跨组件无同点抵消面——对号清单见钉测试注。
+    function onSampTipDocClick(e) {
+      if (!sampTipOpen.value) return
+      const t = e.target
+      if (t && t.closest && t.closest('[data-samp-info]')) return
+      hideSampTip()
+    }
+    // Esc：window 捕获段拦截（先于 app document 冒泡段 Escape 分层链）——气泡在场只收气泡、
+    // 不外溢关设置浮层（组件自有浮层各关各的，P1-5 分层纪律）。IME isComposing 红线照抄 app 链；
+    // 关闭确认浮层在场时让位（其自身 keydown 链优先）。
+    function onSampTipKeydown(e) {
+      if (e.key !== 'Escape' || !sampTipOpen.value || e.isComposing || confirmOpen.value) return
+      e.stopPropagation()
+      hideSampTip()
+    }
+    function onSampTipScroll() { if (sampTipOpen.value) hideSampTip() }
+    document.addEventListener('click', onSampTipDocClick)
+    window.addEventListener('keydown', onSampTipKeydown, true)
+    window.addEventListener('scroll', onSampTipScroll, true)
+    onBeforeUnmount(() => {
+      document.removeEventListener('click', onSampTipDocClick)
+      window.removeEventListener('keydown', onSampTipKeydown, true)
+      window.removeEventListener('scroll', onSampTipScroll, true)
+    })
+    const sampHasErr = pfx => SAMPLE_KEYS.some(k => !!fieldErrors.value[pfx + k])
+    const sampErrTip = pfx => {
+      const k = SAMPLE_KEYS.find(x => !!fieldErrors.value[pfx + x])
+      return k ? String(fieldErrors.value[pfx + k]) : ''
     }
 
     // ═══ 分段保存状态徽标 + 关闭守卫（spec §6：X / backdrop / Escape 任一路径先过 requestClose）═══
@@ -555,7 +711,14 @@ export const SettingsPage = {
           context_window: numOrEmpty(ai && ai.context_window),
           max_rounds: numOrEmpty(ai && ai.max_rounds),
           read_doc_max_chars: numOrEmpty(ai && ai.read_doc_max_chars),
-          confirm_timeout: numOrEmpty(ai && ai.confirm_timeout)
+          confirm_timeout: numOrEmpty(ai && ai.confirm_timeout),
+          // 采样参数组（折叠组；留空 = 未设置 = 不下发该键）
+          top_p: numOrEmpty(ai && ai.top_p),
+          top_k: numOrEmpty(ai && ai.top_k),
+          frequency_penalty: numOrEmpty(ai && ai.frequency_penalty),
+          presence_penalty: numOrEmpty(ai && ai.presence_penalty),
+          reasoning_effort: strOrEmpty(ai && ai.reasoning_effort),
+          thinking_token_budget: numOrEmpty(ai && ai.thinking_token_budget)
         },
         // 条目镜像（Task 9 接管编辑）：raw 副本存底本，未知键保存时直通回条目
         background_agents: (d.background_agents || []).map(bgEntryView),
@@ -588,7 +751,9 @@ export const SettingsPage = {
         toolsMode.value = 'all'
         toolsSel.value = [...(meta.value.tools || [])]
       }
-      // 服务端真相回填 = 条目编辑态归零（保存后重载同路径：折叠列表、解武装、清校验错误态）
+      // 服务端真相回填 = 条目编辑态归零（保存后重载同路径：折叠列表、解武装、清校验错误态）。
+      // 采样组开合旗标不在此复位：开合是纯视图开关非编辑态，保存/回填打回折叠属误设计
+      //（2026-11-30 用户反馈「保存后为什么自动收起」）；条目上下文变化才复位（bgSelect/bgAdd）
       bgEditing.value = -1
       disarmBgDelete()
       clearAllErrors()
@@ -613,6 +778,8 @@ export const SettingsPage = {
       if (!a) return false
       if (String(a.base_url || '').trim() || String(a.model || '').trim()) return true
       if (AI_PARAMS.some(p => toNum(a[p.key]) !== null)) return true
+      if (SAMPLE_RE_KEYS.some(k => toNum(a[k]) !== null)) return true // 采样数值键计入「改动过」
+      if (String(a.reasoning_effort || '').trim()) return true
       if (toolsMode.value === 'custom') return true
       return false
     })
@@ -816,12 +983,18 @@ export const SettingsPage = {
     function bgSelect(i) {
       if (bgEditing.value === i) { bgEditing.value = -1; return }
       disarmBgDelete()
+      bgSampOpen.value = false // 切换条目：采样组复位为默认折叠
+      sampTipOpen.value = '' // 说明展开/钉住态随条目上下文一并归零
+      sampTipPinned.value = ''
       bgEditing.value = i
     }
     function bgAdd() {
       clearAllErrors() // 条目下标即错误键前缀，列表增删后旧键全部失配——结构变化即清，下次保存重算
       form.value.background_agents.push(bgBlankEntry())
       disarmBgDelete()
+      bgSampOpen.value = false // 新开条目：采样组默认折叠
+      sampTipOpen.value = ''
+      sampTipPinned.value = ''
       bgEditing.value = form.value.background_agents.length - 1
     }
     function disarmBgDelete() {
@@ -910,6 +1083,7 @@ export const SettingsPage = {
           if (!isNumVal(v)) add('ai.' + p.key, 'ai', MSG_NUM)
         } else if (!isIntVal(v)) add('ai.' + p.key, 'ai', MSG_INT)
       }
+      checkSampling(a, 'ai.', 'ai', add) // 采样六键（折叠组内错误经 locateFirst 开组兜底）
       // 工具不准空（用户拍板）：自定义白名单空选 = 非法（加载器拒 ai.tools 空列表）
       if (toolsMode.value === 'custom' && !toolsSel.value.length) add('ai.tools', 'ai', MSG_TOOLS)
       // 后台条目（执行器只读条目不进编辑面，跳过）
@@ -949,6 +1123,7 @@ export const SettingsPage = {
             if (v === '' || v == null) continue
             if (p.key === 'temperature' ? !isNumVal(v) : !isIntVal(v)) add(pfx + 'model.' + p.key, 'bg', p.key === 'temperature' ? MSG_NUM : MSG_INT)
           }
+          checkSampling(e.model, pfx + 'model.', 'bg', add) // 采样六键（复用勾选态字段隐藏不提交，不预检）
         }
       }
       // 杂项：daily_cap / log_retention_days 整数 ≥1（可空 = 省略键回缺省）
@@ -979,12 +1154,19 @@ export const SettingsPage = {
       for (const p of list) fe[p.key] = fe[p.key] ? fe[p.key] + '；' + p.msg : p.msg
       return fe
     }
-    // 预检失败定位：跳所在分段 → 涉错 bg 条目自动展开 → 滚动定位 → 键盘红线焦点
+    // 预检失败定位：跳所在分段 → 涉错 bg 条目自动展开 → 折叠采样组涉错同点展开（错误不可见是红线）
+    // → 滚动定位 → 键盘红线焦点。bgSampOpen 复位走 bgSelect/bgAdd 显式调用（hydrate 不复位——
+    // 视图开合不随数据回填归零），无 watch 参与，
+    // 此处同步展开不会被条目切换复位误杀
     async function locateFirst(list) {
       const first = list[0]
       section.value = first.sec
       const m = /^bg\.(\d+)\./.exec(first.key)
       if (m) bgEditing.value = Number(m[1])
+      if (isSampFk(first.key)) {
+        if (first.key.startsWith('ai.')) aiSampOpen.value = true
+        else bgSampOpen.value = true
+      }
       await nextTick()
       if (!panelRef.value) return
       const el = panelRef.value.querySelector('[data-fk="' + first.key + '"]')
@@ -1021,6 +1203,7 @@ export const SettingsPage = {
       const ce = {}
       const card = (sec, msg) => { (ce[sec] || (ce[sec] = [])).push(msg) }
       let expand = -1
+      let sampBg = false // 涉错落在折叠采样组（bg 条目 model 子域）→ 随条目展开一并开组
       for (const e of errors) {
         const msg = String((e && e.message) || '')
         const sec = e && e.section
@@ -1028,8 +1211,10 @@ export const SettingsPage = {
         if (msg.includes('主智能体模型未配置')) { fe['ai.model'] = clean; continue } // 复用引用缺失 → 挂主模型字段
         if (sec === 'ai') {
           const hit = AI_FIELD_MAP.find(([re]) => re.test(msg))
-          if (hit) fe['ai.' + hit[1]] = clean
-          else card('ai', clean)
+          if (hit) {
+            fe['ai.' + hit[1]] = clean
+            if (SAMPLE_KEYS.includes(hit[1])) aiSampOpen.value = true // 折叠组内错误 → 组即展开
+          } else card('ai', clean)
           continue
         }
         if (sec === 'background_agents') {
@@ -1041,6 +1226,7 @@ export const SettingsPage = {
               fe[key] = fe[key] ? fe[key] + '；' + clean : clean
             }
             if (expand < 0) expand = idxs[0]
+            if (SAMPLE_KEYS.includes(String(fk).split('.').pop())) sampBg = true
           } else card('bg', clean) // 条目定不到或键词表映射不了 → bg 卡顶兜底
           continue
         }
@@ -1060,8 +1246,10 @@ export const SettingsPage = {
       }
       fieldErrors.value = fe
       cardErrors.value = ce
-      // 折叠条目字段错误不可见是红线：自动展开首个涉错条目（列表行另有涉错红标兜底）
+      // 折叠条目字段错误不可见是红线：自动展开首个涉错条目（列表行另有涉错红标兜底）；
+      // 涉错在采样组内 → 条目展开的同点连组一并展开
       if (expand >= 0 && bgEditing.value !== expand) bgEditing.value = expand
+      if (expand >= 0 && sampBg) bgSampOpen.value = true
     }
 
     // 返回 true = 已保存（保存并关闭据此放行）；false = 未保存，错误已按字段/卡顶/toast 就位
@@ -1127,6 +1315,12 @@ export const SettingsPage = {
         const v = toNum(a[prm.key])
         if (v !== null) ai[prm.key] = v
       }
+      // 采样参数组：数值键空值省略键（铁律③），枚举键非空才发——留空 = 未设置 = 不下发该键
+      for (const k of SAMPLE_RE_KEYS) {
+        const v = toNum(a[k])
+        if (v !== null) ai[k] = v
+      }
+      { const re = String(a.reasoning_effort || '').trim(); if (re) ai.reasoning_effort = re }
       if (apiKeyTouched.value) ai.api_key = String(apiKeyInput.value)
       if (toolsMode.value === 'custom') ai.tools = [...toolsSel.value]
       else ai.tools = null // 全量的显式形态（区别于省略——文档里旧白名单须被清掉）
@@ -1168,6 +1362,10 @@ export const SettingsPage = {
     return {
       state, panelRef, requestClose,
       SECTIONS, AI_PARAMS, LOG_LEVELS, section,
+      // 采样参数折叠组（主区/条目各一开合态 + 逐键说明单开态 + 组头涉错兜底 + 描述与 tip 数据源）
+      SAMPLE_NUMS, REASONING_TIP, REASONING_EFFORTS,
+      aiSampOpen, bgSampOpen, sampTipOpen, sampTipPos, sampTipText, sampTipEnter, sampTipLeave, sampTipToggle,
+      sampHasErr, sampErrTip,
       loading, loadError, form, meta, load,
       apiKeySet, apiKeyMask, apiKeyTouched, apiKeyInput, apiKeyHint, clearApiKey,
       toolsMode, toolsSel, setToolsMode, toggleTool, toolLabel, toolCls, toolTitle,
@@ -1191,6 +1389,15 @@ export const SettingsPage = {
     }
   },
   template: `
+    <!-- 逐参数说明气泡（单例、Teleport body：.st-modal.open 恒带 transform，fixed 后代定位被祖先
+         劫持——body 顶层挂载同 FileTree 菜单先例）。fixed 视口坐标由 positionSampTip 写 sampTipPos；
+         下缘不足自动翻转图标上方（.above）。z85：设置浮窗 81 之上、confirm 90 / toast 100 之下。
+         data-samp-info = 外点守卫豁免标记（本体 + 图标入口，防同点抵消）。 -->
+    <Teleport to="body">
+      <div v-if="sampTipOpen" id="st-samp-bubble" class="st-info-bubble" :class="{ above: sampTipPos.above }"
+        data-samp-info role="tooltip"
+        :style="{ left: sampTipPos.left + 'px', top: sampTipPos.top + 'px' }">{{ sampTipText }}</div>
+    </Teleport>
     <!-- backdrop：压暗主页面，点击关闭（与 X/Escape 同经 requestClose——dirty 守卫唯一入口） -->
     <div class="st-backdrop" :class="{ show: state.settingsOpen }" aria-hidden="true" @click="requestClose"></div>
 
@@ -1281,6 +1488,53 @@ export const SettingsPage = {
                           v-model="form.ai[p.key]" @input="clearErr('ai.' + p.key)">
                         <span v-if="err('ai.' + p.key)" class="st-field-err">{{ err('ai.' + p.key) }}</span>
                       </label>
+                    </div>
+                    <!-- 采样参数折叠组（默认折叠，置生成温度所在数值网格之后；st-pv-btn 折叠钮先例 +
+                         aria-expanded，钮 title = 参数组含义；逐键说明 = label 旁 ? 钮点击格内行内展开，
+                         无常驻小字——文案纪律）。六键全走
+                         标准控件：number 框/枚举下拉，空输入框本身即「未设置」（= 不下发该参数）。
+                         折叠钮是 button → 容器恒 div（label 内禁 button，AGENTS 红线）。
+                         折叠组涉错兜底：组头旁涉错红标（条目行涉错红标同款 .st-bg-err）+ 保存失败
+                         自动展开路径（locateFirst/apply422）连同本组一并展开——错误不可见是红线 -->
+                    <div class="st-field">
+                      <div class="st-trg-head">
+                        <button type="button" class="st-pv-btn" :aria-expanded="aiSampOpen"
+                          title="核采样、惩罚与思考深度等生成参数，均可选；留空 = 不下发该参数，由服务端内置默认生效"
+                          @click="aiSampOpen = !aiSampOpen">{{ aiSampOpen ? '收起采样参数' : '展开采样参数' }}</button>
+                        <span v-if="!aiSampOpen && sampHasErr('ai.')" class="st-bg-err" :title="sampErrTip('ai.')">需修正</span>
+                      </div>
+                      <div v-if="aiSampOpen" class="st-grid">
+                        <div v-for="p in SAMPLE_NUMS" :key="p.key" class="st-field">
+                          <!-- 说明标在 label 兄弟位（label 内禁 button——2026-11-22 事故铁律）；
+                               st-info-btn 16px 小圆标（命中区 26px）：hover/focus 预览、点击钉住 -->
+                          <div class="st-lblrow">
+                            <label class="st-lbl" :for="'st-samp-ai-' + p.key">{{ p.label }}</label>
+                            <button type="button" class="st-info-btn" data-samp-info :aria-expanded="sampTipOpen === p.key"
+                              :aria-describedby="sampTipOpen === p.key ? 'st-samp-bubble' : null"
+                              :aria-label="p.label + '说明'" @click="sampTipToggle(p.key, $event)" @mouseenter="sampTipEnter(p.key, $event)"
+                              @mouseleave="sampTipLeave()" @focus="sampTipEnter(p.key, $event)" @blur="sampTipLeave()">?</button>
+                          </div>
+                          <input :id="'st-samp-ai-' + p.key" class="st-input" :data-fk="'ai.' + p.key" :class="{ 'is-err': err('ai.' + p.key) }"
+                            type="number" :min="p.min" :max="p.max" :step="p.step" :placeholder="p.ph"
+                            v-model="form.ai[p.key]" @input="clearErr('ai.' + p.key)">
+                          <span v-if="err('ai.' + p.key)" class="st-field-err">{{ err('ai.' + p.key) }}</span>
+                        </div>
+                        <div class="st-field">
+                          <div class="st-lblrow">
+                            <label class="st-lbl" for="st-eff-ai">思考深度</label>
+                            <button type="button" class="st-info-btn" data-samp-info :aria-expanded="sampTipOpen === 'reasoning_effort'"
+                              :aria-describedby="sampTipOpen === 'reasoning_effort' ? 'st-samp-bubble' : null"
+                              aria-label="思考深度说明" @click="sampTipToggle('reasoning_effort', $event)"
+                              @mouseenter="sampTipEnter('reasoning_effort', $event)" @mouseleave="sampTipLeave()"
+                              @focus="sampTipEnter('reasoning_effort', $event)" @blur="sampTipLeave()">?</button>
+                          </div>
+                          <select id="st-eff-ai" class="st-input" data-fk="ai.reasoning_effort" :class="{ 'is-err': err('ai.reasoning_effort') }"
+                            v-model="form.ai.reasoning_effort" @change="clearErr('ai.reasoning_effort')">
+                            <option v-for="o in REASONING_EFFORTS" :key="o.v" :value="o.v">{{ o.label }}</option>
+                          </select>
+                          <span v-if="err('ai.reasoning_effort')" class="st-field-err">{{ err('ai.reasoning_effort') }}</span>
+                        </div>
+                      </div>
                     </div>
                     <div class="st-field" role="group" aria-labelledby="st-tools-lbl">
                       <span class="st-lbl" id="st-tools-lbl">工具白名单</span>
@@ -1541,6 +1795,53 @@ export const SettingsPage = {
                             v-model="bgForm.model[p.key]" @input="clearErr('bg.' + bgEditing + '.model.' + p.key)">
                           <span v-if="err('bg.' + bgEditing + '.model.' + p.key)" class="st-field-err">{{ err('bg.' + bgEditing + '.model.' + p.key) }}</span>
                         </label>
+                      </div>
+                      <!-- 采样参数折叠组（与主模型区同构：六键全走标准控件——number 框/枚举下拉，
+                            空输入框本身即「未设置」；每条目一个开合态，切条目复位折叠、保存不打回；逐键说明
+                            = label 旁 ? 钮点击行内展开（组头钮 title = 组含义），无常驻小字）。复用勾选态本组随整组模型字段隐藏
+                           不渲染——值原地保留、保存物化回显 -->
+                      <div class="st-field">
+                        <div class="st-trg-head">
+                          <button type="button" class="st-pv-btn" :aria-expanded="bgSampOpen"
+                            title="核采样、惩罚与思考深度等生成参数，均可选；留空 = 不下发该参数，由服务端内置默认生效"
+                            @click="bgSampOpen = !bgSampOpen">{{ bgSampOpen ? '收起采样参数' : '展开采样参数' }}</button>
+                          <span v-if="!bgSampOpen && sampHasErr('bg.' + bgEditing + '.model.')" class="st-bg-err"
+                            :title="sampErrTip('bg.' + bgEditing + '.model.')">需修正</span>
+                        </div>
+                        <div v-if="bgSampOpen" class="st-grid">
+                          <div v-for="p in SAMPLE_NUMS" :key="p.key" class="st-field">
+                            <!-- 说明标在 label 兄弟位（label 内禁 button 红线）；混合触发与主区共用
+                                 sampTipOpen/sampTipPinned 单 ref（同屏只编辑一处条目） -->
+                            <div class="st-lblrow">
+                              <label class="st-lbl" :for="'st-samp-bg-' + bgEditing + '-' + p.key">{{ p.label }}</label>
+                              <button type="button" class="st-info-btn" data-samp-info :aria-expanded="sampTipOpen === p.key"
+                                :aria-describedby="sampTipOpen === p.key ? 'st-samp-bubble' : null"
+                                :aria-label="p.label + '说明'" @click="sampTipToggle(p.key, $event)" @mouseenter="sampTipEnter(p.key, $event)"
+                                @mouseleave="sampTipLeave()" @focus="sampTipEnter(p.key, $event)" @blur="sampTipLeave()">?</button>
+                            </div>
+                            <input :id="'st-samp-bg-' + bgEditing + '-' + p.key" class="st-input" :data-fk="'bg.' + bgEditing + '.model.' + p.key"
+                              :class="{ 'is-err': err('bg.' + bgEditing + '.model.' + p.key) }" type="number"
+                              :min="p.min" :max="p.max" :step="p.step" :placeholder="p.ph"
+                              v-model="bgForm.model[p.key]" @input="clearErr('bg.' + bgEditing + '.model.' + p.key)">
+                            <span v-if="err('bg.' + bgEditing + '.model.' + p.key)" class="st-field-err">{{ err('bg.' + bgEditing + '.model.' + p.key) }}</span>
+                          </div>
+                          <div class="st-field">
+                            <div class="st-lblrow">
+                              <label class="st-lbl" :for="'st-eff-bg-' + bgEditing">思考深度</label>
+                              <button type="button" class="st-info-btn" data-samp-info :aria-expanded="sampTipOpen === 'reasoning_effort'"
+                                :aria-describedby="sampTipOpen === 'reasoning_effort' ? 'st-samp-bubble' : null"
+                                aria-label="思考深度说明" @click="sampTipToggle('reasoning_effort', $event)"
+                                @mouseenter="sampTipEnter('reasoning_effort', $event)" @mouseleave="sampTipLeave()"
+                                @focus="sampTipEnter('reasoning_effort', $event)" @blur="sampTipLeave()">?</button>
+                            </div>
+                            <select :id="'st-eff-bg-' + bgEditing" class="st-input" :data-fk="'bg.' + bgEditing + '.model.reasoning_effort'"
+                              :class="{ 'is-err': err('bg.' + bgEditing + '.model.reasoning_effort') }"
+                              v-model="bgForm.model.reasoning_effort" @change="clearErr('bg.' + bgEditing + '.model.reasoning_effort')">
+                              <option v-for="o in REASONING_EFFORTS" :key="o.v" :value="o.v">{{ o.label }}</option>
+                            </select>
+                            <span v-if="err('bg.' + bgEditing + '.model.reasoning_effort')" class="st-field-err">{{ err('bg.' + bgEditing + '.model.reasoning_effort') }}</span>
+                          </div>
+                        </div>
                       </div>
                       </template>
                     </div>

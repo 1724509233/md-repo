@@ -44,10 +44,12 @@ from ..agent.tools import TOOL_REGISTRY, validate_tool_whitelists
 from ..bgagent.scheduler import agent_caps
 from ..config import (
     TRIGGER_OPS,
+    SAMPLING_KEYS,
     load_background_agents,
     load_notifications,
     load_search,
     load_server_config,
+    parse_sampling,
 )
 from ..config.doc_io import (
     SettingsWriteError,
@@ -72,15 +74,18 @@ _RESTART_FIELDS = ["log.dir"]
 _LOG_DEFAULT_DIR = ".sync/logs"
 
 # 页面可见键集合——字段级写回只对 set 内键 set/delete（未建模键零触碰）。
+# 采样六键（2026-11-30）随 ai 段与 bg model 子域双双入可见面（SAMPLING_KEYS
+# 单源于 config/ai.py，前端 SettingsPage SAMPLE_KEYS 是它的镜像）。
 _AI_KEYS = frozenset({"base_url", "model", "max_tokens", "temperature",
                       "context_window", "max_rounds", "read_doc_max_chars",
-                      "confirm_timeout", "tools"})
+                      "confirm_timeout", "tools", *SAMPLING_KEYS})
 _BG_KEYS = frozenset({"alias", "name", "enabled", "cron", "target_dir",
                       "prompt", "report_dir", "max_rounds", "timeout_s",
                       "budget_runs_per_day", "budget_max_proposals",
                       "trigger", "tools", "verbs", "model"})
 _BG_MODEL_KEYS = frozenset({"provider", "model_id", "base_url", "api_key",
-                            "context_window", "max_tokens", "temperature"})
+                            "context_window", "max_tokens", "temperature",
+                            *SAMPLING_KEYS})
 _BG_TRIGGER_KEYS = frozenset({"source", "events", "metric", "arm_count",
                               "min_interval_h", "low_score"})
 _NOTIF_KEYS = frozenset({"daily_cap"})
@@ -151,7 +156,10 @@ def _model_matches_ai(ai_plain: dict | None, entry_plain: dict) -> bool:
         return False
     if n(str(m.get("model_id") or "")) != n(str(ai_plain.get("model") or "")):
         return False
-    for k in ("base_url", "api_key", "context_window", "max_tokens", "temperature"):
+    # 采样六键入比较集（2026-11-30）：条目任一键偏离主智能体即非复用态
+    # （n() 已把 ''/None/缺键归一 = 空值恒等价，与「不下发」语义一致）。
+    for k in ("base_url", "api_key", "context_window", "max_tokens", "temperature",
+              *SAMPLING_KEYS):
         if n(m.get(k)) != n(ai_plain.get(k)):
             return False
     return True
@@ -169,7 +177,8 @@ def _model_from_ai(ai_node: Any) -> dict:
         raise _Rejected("主智能体模型未配置，无法复用（请先填写主智能体的模型名称）",
                         "background_agents")
     m: dict = {"model_id": ai["model"]}
-    for k in ("base_url", "api_key", "context_window", "max_tokens", "temperature"):
+    for k in ("base_url", "api_key", "context_window", "max_tokens", "temperature",
+              *SAMPLING_KEYS):
         if ai.get(k) not in (None, ""):
             m[k] = ai[k]
     return m
@@ -391,6 +400,36 @@ def _endpoint_set(ai, bg_agents) -> set[tuple[str, str]]:
     return keys
 
 
+def _validate_sampling(body: dict) -> None:
+    """保存路径的采样参数预检（与加载器同一契约 config.ai.parse_sampling）。
+
+    页面对象面（数值键 / 枚举字符串）先炸先报：越界零落盘零备份 422，段名进
+    errors[].section 供前端高亮定位。加载器仍是权威真相——tmp 校验（步 ④）走
+    同一函数、同一消息，手改 yaml 的面也拦得住；本预检只是把页面误填的报错
+    提前到写回之前（免先改文档对象再弃）。
+    """
+    ai = body.get("ai")
+    if isinstance(ai, dict):
+        try:
+            parse_sampling(_plain(ai), "ai")
+        except ValueError as exc:
+            raise _Rejected(str(exc), "ai") from None
+
+    bgs = body.get("background_agents")
+    if isinstance(bgs, list):
+        for i, entry in enumerate(bgs):
+            if not isinstance(entry, dict) or not isinstance(entry.get("model"), dict):
+                continue
+            alias = str(entry.get("alias") or "")
+            prefix = (f"background_agents[{i}]"
+                      + (f" ({alias})" if alias else "")
+                      + ".model")
+            try:
+                parse_sampling(_plain(entry["model"]), prefix)
+            except ValueError as exc:
+                raise _Rejected(str(exc), "background_agents") from None
+
+
 async def _put(request: Request, ctx, lock: asyncio.Lock) -> JSONResponse:
     try:
         body = await request.json()
@@ -414,6 +453,7 @@ async def _put(request: Request, ctx, lock: asyncio.Lock) -> JSONResponse:
 
         # ② 密钥回填 + ③ 字段级写回（可见键 set/delete；api_key 例外语义在内）。
         try:
+            _validate_sampling(body)
             _write_ai(doc, body.get("ai"))
             _write_bg(doc, body.get("background_agents"))
             _write_simple(doc, "notifications", body.get("notifications"), _NOTIF_KEYS)

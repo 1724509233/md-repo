@@ -140,7 +140,11 @@ def _web_ctx(vault_dir: Path, privacy=None) -> SimpleNamespace:
         ai_config=SimpleNamespace(
             tools=None, model="m", base_url="http://x", api_key="k",
             context_window=16384, max_rounds=8, read_doc_max_chars=8000,
-            confirm_timeout=300.0),  # T2: _build_agent_spec 现读 ctx.ai_config.confirm_timeout（机械跟补）
+            confirm_timeout=300.0,  # T2: _build_agent_spec 现读 ctx.ai_config.confirm_timeout（机械跟补）
+            max_tokens=4096, temperature=0.7,  # 2026-11-30 交互通道接线：_build_agent_spec 现读（机械跟补）
+            top_p=None, top_k=None, frequency_penalty=None,
+            presence_penalty=None, reasoning_effort=None,
+            thinking_token_budget=None),
         vault_dir=vault_dir,
         privacy=privacy,
         db_conn=None, ledger_conn=None)

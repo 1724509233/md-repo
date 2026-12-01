@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-from .ai import AIConfig
+from .ai import AIConfig, parse_sampling
 from .log import LogConfig
 from ..core.privacy import parse_privacy_dirs
 
@@ -113,6 +113,10 @@ def load_server_config(config_path: str) -> ServerConfig:
             read_doc_max_chars=int(ai_raw.get("read_doc_max_chars", 4000)),
             confirm_timeout=float(ai_raw.get("confirm_timeout", 300.0)),
             tools=_parse_ai_tools(ai_raw.get("tools")),
+            # 采样六键（2026-11-30）：仅在存在且非 None 时 float()/int()/str 化，
+            # 缺省 None = 不下发该参数（跟随服务端缺省）。键名与 AIConfig 字段同名，
+            # 故直接 ** 展开；越界 fail-fast（消息 ai.<key> 前缀 = 设置页段名锚）。
+            **parse_sampling(ai_raw, "ai"),
         )
 
     # MCP write-channel auth (user decision 2026-11-17): top-level `mcp:`

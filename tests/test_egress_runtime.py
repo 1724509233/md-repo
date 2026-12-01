@@ -374,7 +374,11 @@ def _web_ctx(base_url: str, vault: Path) -> SimpleNamespace:
             tools=None, model="deepseek-chat", base_url=base_url,
             api_key="sk-k", context_window=16384, max_rounds=8,
             read_doc_max_chars=8000,
-            confirm_timeout=300.0),  # T2: _build_agent_spec 现读 ctx.ai_config.confirm_timeout（机械跟补）
+            confirm_timeout=300.0,  # T2: _build_agent_spec 现读 ctx.ai_config.confirm_timeout（机械跟补）
+            max_tokens=4096, temperature=0.7,  # 2026-11-30 交互通道接线：_build_agent_spec 现读（机械跟补）
+            top_p=None, top_k=None, frequency_penalty=None,
+            presence_penalty=None, reasoning_effort=None,
+            thinking_token_budget=None),
         vault_dir=vault,
         privacy=None,  # T9: _build_agent_spec 现读 ctx.privacy（机械跟补）
         db_conn=None, ledger_conn=None)

@@ -459,6 +459,152 @@ def test_settings_422_goes_inline_not_top_banner():
     assert "'至少选择一个工具'" in sp
 
 
+def test_settings_sampling_group_frontend_pins():
+    # 采样参数折叠组（2026-11-30 用户拍板 + 形态返工：六键统一收进一个默认折叠组，主模型区 + bg 条目
+    # 模型区各一处）。形态纪律：六键全走标准控件（number 框/枚举下拉），空输入框本身即「未设置」——
+    # 滑杆空态机制/清钮/伪空态读数/常驻解释小字全部废弃，语义只进组头钮 title tooltip。
+    # 钉面：组存在 + tooltip、默认折叠（两旗标 ref(false)，切条目复位；hydrate 不复位——反钉）、
+    # 六键全链齐备
+    #（hydrate 镜像 / payload 省略键 / 预检 / 422 定位表 / 枚举选项）、过度设计反钉、
+    # 折叠组错误可见性红线兜底（组头涉错红标 + 预检/422 两条自动展开路径）。
+    sp = _templates()["SettingsPage.js"]
+    # ① 组存在：组头折叠钮（st-pv-btn 先例 + aria-expanded），主区与条目各一处；
+    #    语义说明唯一落点 = 组头钮 title tooltip（主区/条目各挂一次，无常驻小字）
+    assert "展开采样参数" in sp and "收起采样参数" in sp
+    assert ':aria-expanded="aiSampOpen"' in sp and ':aria-expanded="bgSampOpen"' in sp
+    assert sp.count('title="核采样、惩罚与思考深度等生成参数，均可选；留空 = 不下发该参数，由服务端内置默认生效"') == 2, \
+        "语义 tooltip 应恰在主区/条目组头各一处"
+    # ② 默认折叠 + 复位纪律：两旗标初值 false（首载默认折叠）；复位只认「条目上下文变化」
+    #    （bgSelect/bgAdd）——hydrate 函数体内不得出现两旗标赋值（2026-11-30 用户反馈：
+    #    保存后自动收起 = 把视图开合误当编辑态归零）
+    assert "const aiSampOpen = ref(false)" in sp
+    assert "const bgSampOpen = ref(false)" in sp
+    mh = re.search(r"function hydrate\(d\) \{(.*?)\n    \}\n", sp, re.S)
+    assert mh and "SampOpen" not in mh.group(1), \
+        "hydrate 复位采样组开合（保存/回填不得打回折叠——开合是视图开关非编辑态）"
+    m2 = re.search(r"function bgSelect\(i\) \{(.*?)\n    \}", sp, re.S)
+    assert m2 and "bgSampOpen.value = false" in m2.group(1), "切条目未复位采样组"
+    m3 = re.search(r"function bgAdd\(\) \{(.*?)\n    \}", sp, re.S)
+    assert m3 and "bgSampOpen.value = false" in m3.group(1), "新开条目未复位采样组"
+    # ③ 六键齐备：hydrate 双镜像（ai 段 / bg 条目 model）、payload 双写、预检共用检查、422 双定位表
+    for k in ("top_p", "top_k", "frequency_penalty", "presence_penalty",
+              "reasoning_effort", "thinking_token_budget"):
+        assert re.search(r"['\[]?\s*%s\b" % re.escape(k), sp), k
+    assert "top_p: numOrEmpty(ai && ai.top_p)" in sp, "hydrate 缺 ai 采样镜像"
+    assert "top_p: numOrEmpty(m.top_p)" in sp, "hydrate 缺 bg 条目 model 采样镜像"
+    assert "if (v !== null) ai[k] = v" in sp and "if (v !== null) model[k] = v" in sp, \
+        "buildPayload 缺采样省略键写入（主区/条目各一）"
+    assert "checkSampling(a, 'ai.', 'ai', add)" in sp, "预检缺主区采样检查"
+    assert "checkSampling(e.model, pfx + 'model.', 'bg', add)" in sp, "预检缺条目采样检查"
+    assert "...SAMPLE_KEYS.map(k => [new RegExp(k), k])" in sp, "AI_FIELD_MAP 缺采样定位词"
+    for pair in ("[/frequency_penalty/, 'model.frequency_penalty']", "[/reasoning_effort/, 'model.reasoning_effort']",
+                 "[/top_p\\b/, 'model.top_p']", "[/top_k\\b/, 'model.top_k']"):
+        assert pair in sp, pair
+    # ④ 标准表单形态（2026-11-30 用户批评「把空态做成显式值是过度设计」后的返工钉）：
+    #    五数值键同走 SAMPLE_NUMS 描述循环的 number 框（min/max/step + placeholder 单页惯例），
+    #    滑杆空态机制整套与伪空态文案零残留（st-w* 家族只许留给检索段 tag_weight 滑杆本体）
+    assert 'type="number" :min="p.min" :max="p.max" :step="p.step" :placeholder="p.ph"' in sp
+    for ph in ("例如 0.9（0–1）", "例如 40", "例如 16384", "例如 0.3（-2 ~ 2）", "例如 0.5（-2 ~ 2）"):
+        assert ph in sp, ph
+    for banned in ("SAMPLE_PENS", "penNum", "penText", "penStyle", "setPen", "clearPen", "PEN_MIN",
+                   "st-pen", "用服务端默认", "跟随服务端缺省"):
+        assert banned not in sp, banned
+    # ④'' 逐键说明（2026-12-01 用户定稿文案逐字使用，字数限制已放开不钉长度）。形态 = label 兄弟位说明小图标钮
+    #     触发 → 悬浮气泡（2026-12-01 二轮：行内展开废止——行高抖动；单例 Teleport body，见 ④⁗），
+    #     原生 :title 已撤——文案常量（SAMPLE_NUMS.tip / REASONING_TIP）保留作单一数据源
+    for tip in (
+        "核采样：每步按概率降序取累计概率达 top_p 的最小候选集内采样。范围 0～1：调大更多样、调小更稳，0.9～1 平衡、0.1～0.5 偏确定。与温度作用重叠，通常二选一调。",
+        "每步只从概率前 k 名的候选里采样（vLLM/Splash 系扩展参数）。范围 ≥1：k 小更稳、k 大更多样，常用 20～100；k=1 等于贪心。通常与 top_p 二选一，勿同时收紧。",
+        "按 token 已出现次数成比例罚分，抑制复读与车轱辘话。范围 -2～2：复读多时调 0.1～1.0，负值鼓励复用已现词；留空不下发（=不罚）。",
+        "对已出现过的 token 一律施加固定罚分（不看次数），鼓励开新话题。范围 -2～2：话题展开、避免绕圈用 0.1～1.0；留空不下发（=不罚）。",
+        "思考深度：关闭=不思考，低/中/极高=开启并控篇幅（此深度档为 Splash 类端点特性，其他服务端可能不支持）。简单任务用关闭或低省开销更快；复杂推理用中/高。留空跟随推理端缺省。",
+        "思考 token 上限，防思考失控挤占输出预算。范围 ≥1，常用 8k～16k。仅在开启思考时有意义，且不应超过最大输出 tokens。",
+    ):
+        assert tip in sp, tip
+    assert ':title="p.tip"' not in sp and ':title="REASONING_TIP"' not in sp, \
+        "原生 title 应已撤（改图标钮点击展开，文案单一数据源不变）"
+    assert "const sampTipOpen = ref('')" in sp, "逐键说明单开态 ref 缺失"
+    assert ':aria-expanded="sampTipOpen === p.key"' in sp, "说明钮缺 aria-expanded"
+    assert ":aria-expanded=\"sampTipOpen === 'reasoning_effort'\"" in sp, "思考深度说明钮缺 aria-expanded"
+    assert 'v-if="sampTipOpen === p.key" class="st-hint"' not in sp, \
+        "数值键说明不得回退行内 st-hint 渲染（行高抖动返工定稿，气泡形态见 ④⁗）"
+    assert "v-if=\"sampTipOpen === 'reasoning_effort'\" class=\"st-hint\"" not in sp, \
+        "思考深度说明不得回退行内 st-hint 渲染"
+    # 红线钉（2026-11-22 label 事故族，tag_weight/隐私目录先例同款结构扫描）：内含说明钮的字段
+    #     容器必须是 div.st-field + label[for] 补语义——button 绝不得嵌进 label
+    assert '<div v-for="p in SAMPLE_NUMS" :key="p.key" class="st-field">' in sp, "采样循环容器须为 div"
+    assert '<label v-for="p in SAMPLE_NUMS" :key="p.key" class="st-field">' not in sp, \
+        "采样循环容器回退 label（内有说明钮 = label 转发激活雷）"
+    assert ":for=\"'st-samp-ai-' + p.key\"" in sp and ":for=\"'st-samp-bg-' + bgEditing + '-' + p.key\"" in sp
+    assert 'for="st-eff-ai"' in sp and ":for=\"'st-eff-bg-' + bgEditing\"" in sp
+    for blk in re.findall(r'<label[^>]*class="st-field"[^>]*>[\s\S]*?</label>', sp):
+        assert "<button" not in blk, "button 混入 label.st-field（AGENTS label 红线）"
+    # ④''' 说明标形态与混合触发（2026-12-01 用户定稿：行业口径说明标，非操作按钮）：
+    #      st-info-btn 16px 小圆标（--ink-soft 弱化色）+ ::after inset -5px 透明扩触区（命中 26px）；
+    #      贴 label 尾部行 .st-lblrow（基线对齐、5px 间隔）；hover/focus 预览 + 点击钉住（再点解钉收起）
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    assert sp.count('class="st-info-btn"') == 4, "说明标应四处循环/枚举行各一（渲染六钮）"
+    assert 'class="st-info-btn" data-samp-info :aria-expanded="sampTipOpen === p.key"' in sp
+    assert 'class="st-info-btn" data-samp-info :aria-expanded="sampTipOpen === \'reasoning_effort\'"' in sp
+    assert 'class="st-pv-btn" :aria-expanded="sampTipOpen' not in sp, "说明标不得回退 st-pv-btn 胶囊"
+    for sel in (".st-lblrow {", ".st-info-btn {", "align-items: baseline", "gap: 5px",
+                "width: 16px; height: 16px", "border-radius: 999px",
+                "color: var(--ink-soft)", "font-size: 10px"):
+        assert sel in css, sel
+    mcss = re.search(r"\.st-info-btn::after \{([^}]*)\}", css)
+    assert mcss and "inset: -5px" in mcss.group(1), "缺透明扩触区（视觉 16px 须命中 ≥24px）"
+    assert ".st-info-btn:hover" in css and "color-mix(in srgb, var(--brass) 10%, transparent)" in css
+    assert ".st-info-btn:focus-visible" in css
+    assert "const sampTipPinned = ref('')" in sp, "钉住标记缺失（点击=钉住，离开不清）"
+    assert "sampTipOpen.value = sampTipPinned.value" in sp, "mouseleave/focusout 未回落到钉住项"
+    assert "sampTipPinned.value = key; sampTipOpen.value = key" in sp, "点击钉住链缺失"
+    for ev in ('@mouseenter="sampTipEnter(', '@mouseleave="sampTipLeave()"',
+               '@focus="sampTipEnter(', '@blur="sampTipLeave()"', '@click="sampTipToggle('):
+        assert ev in sp, ev
+    # ④⁗ 悬浮气泡（2026-12-01 二轮定稿：行内展开致行高抖动 → 单例气泡，图标下 8px 锚定 fixed
+    #     视口坐标、下缘不足翻转上方）。Teleport body 承重：.st-modal.open 恒带 transform，
+    #     fixed 后代定位被祖先劫持（同 FileTree 右键菜单 body 顶层先例）。
+    #     外点守卫红线对号（AGENTS 2026-11-23）：本气泡旗标 sampTipOpen 唯一外点守卫 =
+    #     onSampTipDocClick，豁免链 data-samp-info 登记图标入口 + 气泡本体（防同点抵消）；
+    #     既有 7 处 document click 守卫（TopBar toc / ProposalsPage 来源列 / app.js 更多菜单+
+    #     通知+抽屉+关联+提案筛选帮助）各管自身旗标、无一读写 sampTipOpen——跨组件零抵消面。
+    assert '<Teleport to="body">' in sp, "气泡须 Teleport body（模态 transform 劫持 fixed 定位）"
+    assert 'id="st-samp-bubble" class="st-info-bubble"' in sp
+    assert 'data-samp-info role="tooltip"' in sp, "气泡缺外点豁免标记/tooltip 角色"
+    assert sp.count("data-samp-info") >= 6, "四钮 + 气泡本体 + 守卫选择器应各有 data-samp-info"
+    for a in (":aria-describedby=\"sampTipOpen === p.key ? 'st-samp-bubble' : null\"",
+              ":aria-describedby=\"sampTipOpen === 'reasoning_effort' ? 'st-samp-bubble' : null\""):
+        assert a in sp, a
+    assert "const sampTipPos = ref({ left: 0, top: 0, above: false })" in sp
+    assert "const sampTipText = computed(" in sp, "气泡文案须复用 tip 常量（单一数据源）"
+    assert "getBoundingClientRect" in sp, "气泡须按图标 rect 定位（fixed 视口坐标）"
+    assert "window.innerHeight - r.bottom < 120 && r.top > 140" in sp, "下缘空间不足翻转判定缺失"
+    assert "document.addEventListener('click', onSampTipDocClick)" in sp
+    assert "closest('[data-samp-info]')" in sp, "外点守卫缺 data-samp-info 豁免链（同点抵消红线）"
+    assert "window.addEventListener('keydown', onSampTipKeydown, true)" in sp, "Esc 须捕获段先于 app 分层链"
+    assert "if (e.key !== 'Escape' || !sampTipOpen.value || e.isComposing || confirmOpen.value) return" in sp, \
+        "Esc 缺 IME composing / confirm 在场让位守卫"
+    assert "window.addEventListener('scroll', onSampTipScroll, true)" in sp, "滚动即隐须 capture 连内滚捕获"
+    assert "removeEventListener('scroll', onSampTipScroll, true)" in sp, "监听未随组件卸载清理"
+    assert "hideSampTip()               // 说明气泡同收" in sp, "设置浮层关闭未同收气泡（常驻壳 Teleport 残留）"
+    for sel in (".st-info-bubble {", "z-index: 85", "max-width: 260px",
+                "background: var(--paper)", "color: var(--ink)",
+                ".st-info-bubble.above { transform: translateY(-100%); }"):
+        assert sel in css, sel
+    # ⑤ reasoning_effort：首项中性「未设置」（提交值仍空串），其余档不变；选项文案中文/提交值英文
+    assert "{ v: '', label: '未设置' }" in sp
+    for label in ("未设置", "关闭", "低", "中", "极高"):
+        assert f"label: '{label}'" in sp, label
+    for v in ("none", "low", "medium", "xhigh"):
+        assert f"{{ v: '{v}', label:" in sp, v
+    # ⑥ 折叠组错误可见红线：组头涉错红标（条目行红标同款）+ 预检/422 两条保存失败自动展开路径
+    assert "sampHasErr('ai.')" in sp and "sampHasErr('bg.' + bgEditing + '.model.')" in sp
+    ml = re.search(r"async function locateFirst\(list\) \{(.*?)\n    \}", sp, re.S)
+    assert ml and "isSampFk(first.key)" in ml.group(1), "预检定位未展开涉错采样组"
+    assert "aiSampOpen.value = true // 折叠组内错误 → 组即展开" in sp, "422 ai 段采样错误未开组"
+    assert "if (expand >= 0 && sampBg) bgSampOpen.value = true" in sp, "422 bg 采样错误未随条目开组"
+
+
 def test_p2_search_card_button():
     # S2 分组卡（spec 2026-11-23 §4/§8 取代 10-18「卡=原生 button」键盘可达规格）：
     # 键盘导航收拢输入框（↑↓ 移 active / Enter 落账打开，跨组连续），卡本体 = click 目标

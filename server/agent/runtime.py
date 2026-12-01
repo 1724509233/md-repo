@@ -278,6 +278,26 @@ class LoopRuntime(Runtime):
                     create_kwargs["max_tokens"] = model.max_tokens
                 if model.temperature is not None:
                     create_kwargs["temperature"] = model.temperature
+                # 采样参数（2026-11-30）：非 None 才下发（None = 跟随服务端缺省，
+                # 同 max_tokens 语义）。top_p / 两个 penalty / reasoning_effort 是
+                # openai SDK 具名 kwargs，直传；top_k 与 thinking_token_budget 非
+                # SDK 参数，必须收进 extra_body（否则 SDK 参数白名单拒），两者皆
+                # None 时不构造 extra_body。
+                if model.top_p is not None:
+                    create_kwargs["top_p"] = model.top_p
+                if model.frequency_penalty is not None:
+                    create_kwargs["frequency_penalty"] = model.frequency_penalty
+                if model.presence_penalty is not None:
+                    create_kwargs["presence_penalty"] = model.presence_penalty
+                if model.reasoning_effort is not None:
+                    create_kwargs["reasoning_effort"] = model.reasoning_effort
+                extra_body = {}
+                if model.top_k is not None:
+                    extra_body["top_k"] = model.top_k
+                if model.thinking_token_budget is not None:
+                    extra_body["thinking_token_budget"] = model.thinking_token_budget
+                if extra_body:
+                    create_kwargs["extra_body"] = extra_body
                 try:
                     stream = await client.chat.completions.create(**create_kwargs)
                 except APIError as e:

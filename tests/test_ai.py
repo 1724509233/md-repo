@@ -56,6 +56,89 @@ def test_ai_config_partial(tmp_path):
     assert cfg.ai.temperature == 0.7
 
 
+# ── 采样参数（2026-11-30）：六键可选，None/缺省 = 不下发（跟随服务端缺省）────
+
+SAMPLING_KEYS = ("top_p", "top_k", "frequency_penalty", "presence_penalty",
+                 "reasoning_effort", "thinking_token_budget")
+
+
+def _ai_yaml(body: str) -> str:
+    return ("server:\n  host: 0.0.0.0\n  port: 9888\n  vault_dir: ./vault\n"
+            "ai:\n  base_url: http://localhost:11434/v1\n" + body)
+
+
+def test_ai_config_sampling_fields_parsed(tmp_path):
+    """六键齐配：类型正确（float/int/str），值逐字落地。"""
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(_ai_yaml(
+        "  top_p: 0.9\n"
+        "  top_k: 40\n"
+        "  frequency_penalty: -0.5\n"
+        "  presence_penalty: 1\n"
+        "  reasoning_effort: medium\n"
+        "  thinking_token_budget: 2048\n",
+    ), encoding="utf-8")
+    ai = load_server_config(str(cfg_file)).ai
+    assert ai.top_p == 0.9 and isinstance(ai.top_p, float)
+    assert ai.top_k == 40 and isinstance(ai.top_k, int)
+    assert ai.frequency_penalty == -0.5 and isinstance(ai.frequency_penalty, float)
+    assert ai.presence_penalty == 1.0 and isinstance(ai.presence_penalty, float)
+    assert ai.reasoning_effort == "medium"
+    assert ai.thinking_token_budget == 2048 and isinstance(ai.thinking_token_budget, int)
+
+
+def test_ai_config_sampling_defaults_none(tmp_path):
+    """键缺省 / 显式 null / 空串 = None（不下发该参数），且不动现有字段默认值。"""
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(_ai_yaml("  top_p: null\n  reasoning_effort: ''\n"),
+                        encoding="utf-8")
+    ai = load_server_config(str(cfg_file)).ai
+    for k in SAMPLING_KEYS:
+        assert getattr(ai, k) is None, k
+    # 现有默认值不受扰动
+    assert ai.max_tokens == 4096
+    assert ai.temperature == 0.7
+    assert ai.context_window == 16384
+
+
+def test_ai_config_sampling_bounds_accepted(tmp_path):
+    """闭区间端点是合法值（不得用开区间误拒）。"""
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(_ai_yaml(
+        "  top_p: 1\n"
+        "  top_k: 1\n"
+        "  frequency_penalty: -2\n"
+        "  presence_penalty: 2\n"
+        "  thinking_token_budget: 1\n",
+    ), encoding="utf-8")
+    ai = load_server_config(str(cfg_file)).ai
+    assert ai.top_p == 1.0
+    assert ai.top_k == 1
+    assert ai.frequency_penalty == -2.0
+    assert ai.presence_penalty == 2.0
+    assert ai.thinking_token_budget == 1
+
+
+@pytest.mark.parametrize("key,value", [
+    ("top_p", "1.5"),
+    ("top_p", "-0.1"),
+    ("top_k", "0"),
+    ("top_k", "-3"),
+    ("frequency_penalty", "2.5"),
+    ("presence_penalty", "-2.5"),
+    ("reasoning_effort", "ultra"),
+    ("thinking_token_budget", "0"),
+    ("thinking_token_budget", "-1"),
+    ("top_p", "'abc'"),
+])
+def test_ai_config_sampling_out_of_range_rejected(tmp_path, key, value):
+    """越界/非法值 fail-fast（消息以 ai.<key> 开头 = 设置页段名定位锚）。"""
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(_ai_yaml(f"  {key}: {value}\n"), encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"ai\.{key}"):
+        load_server_config(str(cfg_file))
+
+
 from server.ai import rag_search
 
 
