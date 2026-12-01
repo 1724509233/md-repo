@@ -251,7 +251,8 @@ def main(argv: list[str] | None = None) -> None:
     app = create_app(vault_dir=vault_dir, db_conn=conn, ledger_conn=ledger_conn,
                      ai_config=config.ai, bg_targets=_agent_caps(bg_agents),
                      privacy=privacy, settings=settings_deps,
-                     search_cfg=search_cfg, tts_tee=tts_cfg)
+                     search_cfg=search_cfg, tts_tee=tts_cfg,
+                     archive_token=config.archive_token)
 
     config_obj = uvicorn.Config(
         app, host=config.host, port=config.port, log_level=config.log.level.lower()

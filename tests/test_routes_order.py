@@ -18,7 +18,7 @@ from server.api import create_app  # noqa: F401  (api 面 import 存活证明；
 
 # (methods, path) — in registration order (ROUTE_MODULES: console →
 # notifications → sync → recall → egress → memory → agent → trash → home →
-# settings). 53 routes.
+# settings → archive). 56 routes.
 EXPECTED = (
     # console (10): manage ⪯ upload, changes ⪯ get_doc (both order-sensitive).
     (("GET",), "/"),                                   # 1  index
@@ -86,6 +86,11 @@ EXPECTED = (
     (("GET",), "/api/settings"),                        # 51 masked echo + _meta
     (("PUT",), "/api/settings"),                        # 52 校验即启动/热生效
     (("GET",), "/api/settings/bgagent/{alias}/prompt"), # 53 提示词只读查看
+    # archive (3): 归档飞轮传送带（spec 2026-12-01 §3.3）——ROUTE_MODULES 末位
+    # 追加，token 空 = 三端点恒 404（面不存在，路由本身仍在表上）。
+    (("POST",), "/api/archive/plan"),                   # 54 权威分类（判定链 server 侧）
+    (("POST",), "/api/archive/apply"),                  # 55 单写者锁内逐项写
+    (("POST",), "/api/archive/heartbeat"),              # 56 新鲜度灯正源
 )
 
 

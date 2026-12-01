@@ -65,16 +65,20 @@ class WebContext:
     # routes/agent.py 装配点（RunHub 诞生处）读它决定是否 spawn。
     # None / enabled=false = 默认关（零任务零连接，与现状同形）。
     tts_tee: object | None = None
+    # 归档飞轮 API 门（spec 2026-12-01 §3.3.1）：server.archive.api_token 的
+    # 装载值；空 = /api/archive/* 三端点一律 404（面不存在）。常数时间比对在
+    # routes/archive.py；先例防火墙（r4-P2-7）：不得援引为其他面加鉴权先例。
+    archive_token: str = ""
 
 
-from . import agent, console, egress, home, memory, notifications, recall, settings, sync, trash
+from . import agent, archive, console, egress, home, memory, notifications, recall, settings, sync, trash
 
 # Fixed order. Cross-domain URL prefixes do not overlap today, so this
 # tuple is an explicit freeze, not a functional requirement; the
 # order-sensitive registrations are within each module (see module docs).
 # Pinned by tests/test_routes_order.py.
 ROUTE_MODULES = (console, notifications, sync, recall, egress, memory, agent,
-                 trash, home, settings)
+                 trash, home, settings, archive)
 
 
 def register_all(app, ctx: WebContext) -> None:

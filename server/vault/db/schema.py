@@ -474,6 +474,35 @@ def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
         "CREATE INDEX IF NOT EXISTS idx_notifications_ts ON notifications(ts)"
     )
 
+    # Archive flywheel (spec 2026-12-01 §3.3): per-target dst_roots pins
+    # (namespace invariants the server observes — first-seen pin, cross-
+    # target overlap refusal, drift flag) and the per-target heartbeat
+    # (the freshness light's positive source; last_ok advances only on
+    # ok=true). Observation state, rebuildable → index.db: a recovery
+    # drill that drops the index self-heals within one archive cycle
+    # (pins re-observe on the next /plan). Write face:
+    # server/vault/db/archive_state.py.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS archive_pins (
+            target TEXT PRIMARY KEY,
+            dst_roots TEXT NOT NULL,
+            pinned_at REAL NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS archive_heartbeat (
+            target TEXT PRIMARY KEY,
+            last_ok TEXT,
+            last_ok_ts REAL,
+            last_batch_id TEXT NOT NULL DEFAULT '',
+            last_seen_ts REAL
+        )
+        """
+    )
+
     # Ensure the segments search index exists.
     from .segments_sql import init_segments
 

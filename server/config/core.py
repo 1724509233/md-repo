@@ -22,6 +22,9 @@ class ServerConfig:
     mcp_write_token: str = ""
     lan_exposure: bool = False
     privacy_dirs: tuple[str, ...] = ()
+    # 归档飞轮 API 门（spec 2026-12-01 §3.3.1）：server.archive.api_token；
+    # 空 = /api/archive/* 三端点恒 404（默认保守，红线 6：写通道默认关）。
+    archive_token: str = ""
 
 
 def is_loopback(host: str) -> bool:
@@ -144,6 +147,13 @@ def load_server_config(config_path: str) -> ServerConfig:
             f"server.lan_exposure must be a bool (true/false), "
             f"got {lan_raw!r} ({type(lan_raw).__name__})")
 
+    # 归档飞轮 API 门（spec 2026-12-01 §3.3.1）：server 节下的 `archive:`
+    # 子段，同 `mcp:` 的宽容惯例——缺段/空值 = ""（三端点恒 404，默认关）。
+    archive_raw = server.get("archive")
+    archive_token = ""
+    if isinstance(archive_raw, dict):
+        archive_token = str(archive_raw.get("api_token", "") or "")
+
     return ServerConfig(
         host=server["host"],
         port=int(server["port"]),
@@ -153,4 +163,5 @@ def load_server_config(config_path: str) -> ServerConfig:
         mcp_write_token=mcp_write_token,
         lan_exposure=lan_raw,
         privacy_dirs=privacy_dirs,
+        archive_token=archive_token,
     )
