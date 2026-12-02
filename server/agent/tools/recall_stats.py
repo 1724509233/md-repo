@@ -1,12 +1,25 @@
 """recall_stats tool: the recall-QUALITY read face (spec 2026-11-13 §1.5,
-D1 revised 2026-11-14).
+D1 revised 2026-11-14; output restructured by SUBJECT on 2026-12-02 —
+contract-gap repair for vault issue sentinel-recall-telemetry-contract-gaps).
 
 Single responsibility: exposure → failure → consumption. The output is
-COMPUTED signals — ratios, trend deltas and threshold-exceeded anomalies
-are calculated here in code, plus a few evidence rows; the LLM only
-interprets, never computes. This is NOT a recall data browser: raw detail
-(the traffic table, all failed queries, all clicks) stays on the
-``/api/recall/stats`` endpoint (the UI deep-dive face).
+COMPUTED signals organized one section per SUBJECT (window aggregate /
+failed queries / documents / sessions); the LLM only interprets, never
+computes. Raw detail (the traffic table, all failed queries, all clicks)
+stays on the ``/api/recall/stats`` endpoint (the UI deep-dive face).
+
+Section contract (2026-12-02):
+- ``== Window Nd ==`` — traffic / quality / coverage readings plus a
+  defs line: denominators are part of the contract, the model must
+  never guess them (consumed is doc-level, CTR@5 click-level).
+- ``== Failed queries ==`` — top-N census by repeat count, present
+  whenever the window has ANY failed query. Query text used to be
+  gated behind the repeat-failure signal, stranding downstream
+  evidence discipline when no signal fired; the census un-gates it.
+  Evidence attributes (sources / terminal tier / newest ts) ride
+  inline on each row — the detached Evidence appendix is retired.
+- ``== Document signals ==`` / ``== Session signals ==`` — threshold-
+  exceeded anomalies only, subject-homogeneous. Empty sections omit.
 
 Answer quality (useful / grounded / cited-clicked) is the SEPARATE
 ``recall_feedback_stats`` tool (D23) — one output, one judgment.
@@ -34,7 +47,9 @@ REPEAT_FAILURE_THRESHOLD = 3      # same normalized query zero-hit > 3x
 EXPOSED_NOT_CONSUMED_HITS = 10    # doc hits > 10 with zero clicks
 DEMAND_HUMAN_W = 3.0              # demand-coverage: human_w >= 3 AND
 DEMAND_ON_DEMAND_W = 1.0          # ... on_demand_w < 1 (G2 tier contrast)
-LEAKAGE_CAP = 5                   # leaked paths listed per leakage signal
+LEAKAGE_CAP = 10                  # leaked paths listed per leakage signal
+CENSUS_TOP_N = 5                  # failed-query census rows (top by repeats)
+DOC_SIGNAL_CAP = 10               # paths listed per document signal line
 
 
 class RecallStatsTool(Tool):
@@ -46,10 +61,7 @@ class RecallStatsTool(Tool):
         return ("No recall data in window. Telemetry started recently, or no "
                 "searches have been made yet.")
 
-    # ── window metrics: the whole aggregate lives in the db layer (card 8);
-    #    this tool keeps rendering + signals + last_meta only ──────────────
-
-    # ── rendering ─────────────────────────────────────────────────────────
+    # ── rendering helpers ─────────────────────────────────────────────────
 
     @staticmethod
     def _pct(rate: float | None) -> str:
@@ -65,69 +77,10 @@ class RecallStatsTool(Tool):
             return " → flat"
         return f" {'↑' if d > 0 else '↓'}{abs(d):.0f}pt"
 
-    def _signals(self, m: dict) -> list[str]:
-        """Threshold-exceeded signals only (spec §1.5). Boundary: exactly at
-        the threshold the signal is silent (验收 1)."""
-        lines: list[str] = []
-        # repeat failures: same normalized query zero-hit > 3x in window.
-        repeats = sorted(
-            ((q, e) for q, e in m["fail_by_query"].items()
-             if e["count"] > REPEAT_FAILURE_THRESHOLD),
-            key=lambda ke: (-ke[1]["count"], ke[0]))
-        for q, e in repeats:
-            srcs = "/".join(f"{s}×{n}" for s, n in
-                            sorted(e["sources"].items(),
-                                   key=lambda kv: (-kv[1], kv[0])))
-            lines.append(
-                f'- repeat failures (>{REPEAT_FAILURE_THRESHOLD}x): '
-                f'"{q}" {srcs} → suspected content gap')
-        # exposed-not-consumed: hits > 10 with zero clicks.
-        for path, d in sorted(m["docs"].items(), key=lambda kv: -kv[1]["hits"]):
-            if d["hits"] > EXPOSED_NOT_CONSUMED_HITS \
-                    and m["click_counts"].get(path, 0) == 0:
-                lines.append(
-                    f"- exposed-not-consumed: {path} "
-                    f"({d['hits']} hits, 0 clicks)")
-        # demand-coverage (G2): human demand with no task consumption.
-        for path, d in sorted(m["docs"].items(),
-                              key=lambda kv: -kv[1]["human_w"]):
-            if d["human_w"] >= DEMAND_HUMAN_W \
-                    and d["on_demand_w"] < DEMAND_ON_DEMAND_W:
-                lines.append(
-                    f"- demand-coverage: {path} (human_w {d['human_w']:.1f}, "
-                    f"on_demand_w {d['on_demand_w']:.1f}) → task gap")
-        # leakage: ai clicks on docs the session's search never recalled.
-        if m["leaked"]:
-            n = len(m["leaked"])
-            paths = sorted(m["leaked"], key=lambda p: (-m["leaked"][p], p))
-            shown = ", ".join(paths[:LEAKAGE_CAP])
-            more = f" (+{n - LEAKAGE_CAP} more)" if n > LEAKAGE_CAP else ""
-            lines.append(
-                f"- leakage: {n} ai-cited docs not in session recall set "
-                f"({shown}{more}) → recall gap")
-        return lines
+    # ── section: window aggregate ─────────────────────────────────────────
 
-    def _execute(self, args, ctx: ToolContext) -> str:
-        from ...vault.db import recall as recall_db
-
-        conn = ctx.db_conn
-        if conn is None:
-            return "Error: database not available"
-        now = time.time()
-        window = args.days * 86400
-        cur = recall_db.window_metrics(conn, now - window, now,
-                                       args.half_life_days)
-        prev = recall_db.window_metrics(conn, now - 2 * window, now - window,
-                                        args.half_life_days)
-        if cur["n_queries"] == 0 and cur["n_log"] == 0 and not cur["docs"]:
-            return self.no_data()
-        ctx.last_meta = {"count": cur["exposed"]}
-
-        # ── summary lines (computed signals, not raw rows) ────────────────
-        # G4: the zero-hit rate is split by source (web/agent) — the
-        # sentinel must tell "the user can't find it" from "an external
-        # agent can't find it".
-        srcs = "/".join(
+    def _window_section(self, args, cur: dict, prev: dict) -> list[str]:
+        srcs = ", ".join(
             f"{s} {n['q']}" for s, n in sorted(cur["by_source"].items()))
         src_zero = "/".join(
             f"{s} {self._pct(n['f'] / n['q'] if n['q'] else None)}"
@@ -150,34 +103,106 @@ class RecallStatsTool(Tool):
             else "CTR@5 —"
         if cur["ctr5"] is not None and prev["ctr5"] is not None:
             ctr5 += f" (prev {prev['ctr5']:.2f})"
-        queries_line = f"queries {cur['n_queries']}"
-        if srcs:
-            queries_line += f" ({srcs})"
-        lines = [
-            f"Recall health ({args.days}d, vs prev {args.days}d)",
-            f"{queries_line} | {zero_hit} | {low_score}",
-            (f"consumed {self._pct(cur['consumed_rate'])} of exposed docs"
-             f" | {ctr5}"),
-        ]
 
-        # ── signals (threshold-exceeded only) + evidence ──────────────────
-        signals = self._signals(cur)
-        if signals:
-            lines.append("")
-            lines.append("Signals (threshold-exceeded only):")
-            lines.extend(signals)
-            # Evidence: the newest failed-query rows backing the repeat-
-            # failure signals (ts source tier query — the G3 tier contrast).
-            evidence = []
-            for q, e in cur["fail_by_query"].items():
-                if e["count"] > REPEAT_FAILURE_THRESHOLD:
-                    evidence.extend(e["evidence"])
-            if evidence:
-                evidence.sort(key=lambda r: r["ts"], reverse=True)
-                lines.append("Evidence (top rows backing each signal):")
-                for r in evidence[:10]:
-                    ts = time.strftime("%m-%d %H:%M", time.localtime(r["ts"]))
-                    lines.append(
-                        f"{ts} {r['source'] or ''} {r['recall'] or ''} "
-                        f"{r['query']}")
+        traffic = f"traffic:  queries {cur['n_queries']}"
+        if srcs:
+            traffic += f" — {srcs}"
+        quality = f"quality:  {zero_hit} | {low_score} | {ctr5}"
+        coverage = (f"coverage: exposed {cur['exposed']} docs, of which "
+                    f"clicked {cur['consumed']} "
+                    f"({self._pct(cur['consumed_rate'])})")
+        defs = ("defs:     zero-hit=零命中查询/总查询 · "
+                "CTR@5=落进top5的带名次点击/全部带名次点击 · "
+                "consumed=被点击文档/曝光文档")
+        return [f"== Window {args.days}d (vs prev {args.days}d) ==",
+                traffic, quality, coverage, defs]
+
+    # ── section: failed-query census (ungated by signals) ─────────────────
+
+    @staticmethod
+    def _census_section(m: dict) -> list[str]:
+        """Top-N failed queries by repeat count. Repeat-failure threshold
+        still gates the INTERPRETATION arrow (验收 1 boundary semantics
+        preserved); the census rows themselves are ungated — query text is
+        contract, not anomaly bonus."""
+        rows = sorted(m["fail_by_query"].items(),
+                      key=lambda kv: (-kv[1]["count"], kv[0]))[:CENSUS_TOP_N]
+        if not rows:
+            return []
+        lines = ["", f"== Failed queries (top {CENSUS_TOP_N} by repeats) =="]
+        for q, e in rows:
+            srcs = "/".join(f"{s}×{n}" for s, n in
+                            sorted(e["sources"].items(),
+                                   key=lambda kv: (-kv[1], kv[0])))
+            ev = e["evidence"][0] if e["evidence"] else None
+            tier = (ev["recall"] or "?") if ev else "?"
+            ts = (time.strftime("%m-%d %H:%M", time.localtime(ev["ts"]))
+                  if ev else "?")
+            line = f'{e["count"]}× "{q}"  {srcs}, 终档 {tier}, 最近 {ts}'
+            if e["count"] > REPEAT_FAILURE_THRESHOLD:
+                line += " → suspected content gap"
+            lines.append(line)
+        return lines
+
+    # ── sections: document / session signals (threshold-exceeded only) ────
+
+    @staticmethod
+    def _doc_section(m: dict) -> list[str]:
+        lines: list[str] = []
+        nc = [(p, d["hits"]) for p, d in
+              sorted(m["docs"].items(), key=lambda kv: -kv[1]["hits"])
+              if d["hits"] > EXPOSED_NOT_CONSUMED_HITS
+              and m["click_counts"].get(p, 0) == 0]
+        if nc:
+            shown = " · ".join(f"{p} {h} hits" for p, h in nc[:DOC_SIGNAL_CAP])
+            more = f" … (+{len(nc) - DOC_SIGNAL_CAP} more)" if len(nc) > DOC_SIGNAL_CAP else ""
+            lines.append(f"not-consumed (>{EXPOSED_NOT_CONSUMED_HITS} hits, "
+                         f"0 clicks): {shown}{more}")
+        tg = [(p, d) for p, d in
+              sorted(m["docs"].items(), key=lambda kv: -kv[1]["human_w"])
+              if d["human_w"] >= DEMAND_HUMAN_W
+              and d["on_demand_w"] < DEMAND_ON_DEMAND_W]
+        if tg:
+            shown = " · ".join(f"{p} w {d['human_w']:.1f}/{d['on_demand_w']:.1f}"
+                               for p, d in tg[:DOC_SIGNAL_CAP])
+            more = f" … (+{len(tg) - DOC_SIGNAL_CAP} more)" if len(tg) > DOC_SIGNAL_CAP else ""
+            lines.append(f"task-gap (human_w≥{DEMAND_HUMAN_W:.0f}, "
+                         f"on_demand_w<{DEMAND_ON_DEMAND_W:.0f}): {shown}{more}")
+        if not lines:
+            return []
+        return ["", "== Document signals =="] + lines
+
+    @staticmethod
+    def _session_section(m: dict) -> list[str]:
+        if not m["leaked"]:
+            return []
+        n = len(m["leaked"])
+        paths = sorted(m["leaked"], key=lambda p: (-m["leaked"][p], p))
+        shown = ", ".join(paths[:LEAKAGE_CAP])
+        more = f" (+{n - LEAKAGE_CAP} more)" if n > LEAKAGE_CAP else ""
+        return ["", "== Session signals ==",
+                f"leakage: {n} docs cited without recall — {shown}{more}"]
+
+    # ── assembly ──────────────────────────────────────────────────────────
+
+    def _execute(self, args, ctx: ToolContext) -> str:
+        from ...vault.db import recall as recall_db
+
+        conn = ctx.db_conn
+        if conn is None:
+            return "Error: database not available"
+        now = time.time()
+        window = args.days * 86400
+        cur = recall_db.window_metrics(conn, now - window, now,
+                                       args.half_life_days)
+        prev = recall_db.window_metrics(conn, now - 2 * window, now - window,
+                                        args.half_life_days)
+        if cur["n_queries"] == 0 and cur["n_log"] == 0 and not cur["docs"]:
+            return self.no_data()
+        ctx.last_meta = {"count": cur["exposed"]}
+
+        lines = self._window_section(args, cur, prev)
+        lines += self._census_section(cur)
+        lines += self._doc_section(cur)
+        lines += self._session_section(cur)
         return "\n".join(lines)

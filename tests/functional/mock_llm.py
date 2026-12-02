@@ -274,17 +274,24 @@ def _simulate(role: str) -> list[dict]:
             {"role": "user", "content": f"开始整理 suggestions/"}]
     tool_results = {
         "sentinel": {
-            # §1.5 改判版格式：计算信号（比率/趋势/异常）+ 证据行，非原始表。
-            # 与 scratch-vault seed 一致（seed.py recall：web 1 hit score 0.1
-            # + sentinel 1 zero-hit）：2 queries、50% zero-hit、100%
-            # low-score（0.1 < 0.2 非合成）、1 exposed doc 0 clicks、无点击
-            # → CTR@5 —；无超阈值信号（repeat 需 >3x、exposed-not-consumed
-            # 需 >10 hits）。
-            "recall_stats": ("Recall health (30d, vs prev 30d)\n"
-                             "queries 2 (sentinel 1/web 1) | "
-                             "zero-hit 50% (sentinel 100%/web 0%) | "
-                             "low-score 100%\n"
-                             "consumed 0% of exposed docs | CTR@5 —"),
+            # 2026-12-02 主体分节版式：Window 聚合（traffic/quality/coverage
+            # + defs）/ 失败查询普查 / 文档与会话信号节。与 scratch-vault
+            # seed 一致（seed.py recall：web 1 hit score 0.1 + sentinel 1
+            # zero-hit）：2 queries、50% zero-hit、100% low-score（0.1 < 0.2
+            # 非合成）、1 exposed doc 0 clicks、无点击 → CTR@5 —；
+            # 无文档/会话信号（repeat 需 >3x、not-consumed 需 >10 hits）。
+            "recall_stats": ("== Window 7d (vs prev 7d) ==\n"
+                             "traffic:  queries 2 — sentinel 1, web 1\n"
+                             "quality:  zero-hit 50% (sentinel 100%/web 0%) "
+                             "| low-score 100% | CTR@5 —\n"
+                             "coverage: exposed 1 docs, of which clicked 0 (0%)\n"
+                             "defs:     zero-hit=零命中查询/总查询 · "
+                             "CTR@5=落进top5的带名次点击/全部带名次点击 · "
+                             "consumed=被点击文档/曝光文档\n"
+                             "\n"
+                             "== Failed queries (top 5 by repeats) ==\n"
+                             "1× \"冷档归档\"  sentinel×1, 终档 relaxed, "
+                             "最近 12-02 09:00"),
             "recall_feedback_stats": ("No answer feedback in window. No "
                                       "answers have been rated (useful / "
                                       "not-useful) yet."),

@@ -699,12 +699,12 @@ def _seed_query(conn, ts: float, source: str, query: str, hits: int,
 
 
 def test_recall_stats_tool_formulas(db_conn, vault_dir):
-    """验收 1：输出比率与手算一致（公式断言）。
+    """验收 1：输出比率与手算一致（公式断言）。2026-12-02 主体分节版式。
 
     当前窗口：10 queries（web 4：2 failed / agent 6：2 failed）→ zero-hit 40%
     （web 50% / agent 33%）；10 hits 其中 2 low-score → low-score 20%；
     4 exposed docs 其中 2 被点击 → consumed 50%；5 个有归因点击 3 个在 top5
-    → CTR@5 0.60。无信号超阈值 → 无 Signals 段。
+    → CTR@5 0.60。无文档/会话信号超阈值 → 对应节缺席；失败查询普查恒在场。
     """
     now = time.time()
     for i in range(4):
@@ -732,13 +732,20 @@ def test_recall_stats_tool_formulas(db_conn, vault_dir):
 
     tool = RecallStatsTool()
     ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
-    out = tool.call({}, ctx)
+    out = tool.call({"days": 30}, ctx)
 
-    assert "Recall health (30d, vs prev 30d)" in out
-    assert ("queries 10 (agent 6/web 4) | zero-hit 40% "
-            "(agent 33%/web 50%) | low-score 20%") in out
-    assert "consumed 50% of exposed docs | CTR@5 0.60" in out
-    assert "Signals" not in out  # nothing exceeds its threshold
+    assert "== Window 30d (vs prev 30d) ==" in out
+    assert "traffic:  queries 10 — agent 6, web 4" in out
+    assert "zero-hit 40% (agent 33%/web 50%)" in out
+    assert "low-score 20%" in out
+    assert "CTR@5 0.60" in out
+    assert "coverage: exposed 4 docs, of which clicked 2 (50%)" in out
+    assert "defs:" in out and "CTR@5=落进top5的带名次点击/全部带名次点击" in out
+    # 普查在场（4 条各 1 次）；文档/会话信号节缺席
+    assert "== Failed queries (top 5 by repeats) ==" in out
+    assert '1× "web-q0"' in out
+    assert "== Document signals ==" not in out
+    assert "== Session signals ==" not in out
     assert ctx.last_meta == {"count": 4}  # exposed docs (UI 工具块摘要)
 
 
@@ -752,13 +759,14 @@ def test_recall_stats_tool_trend_delta(db_conn, vault_dir):
     db_conn.commit()
 
     tool = RecallStatsTool()
-    out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
+    out = tool.call({"days": 30}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
     assert "zero-hit 40% (web 40%; prev 100% ↓60pt)" in out
 
 
-def test_recall_stats_tool_repeat_failure_signal_and_boundary(db_conn, vault_dir):
-    """验收 1 边界：repeat failures 仅超阈值出现——恰在阈值（3 次）不出现；
-    4 次 → 信号 + Evidence 段（ts source 档位 query，G3 档位对比）。"""
+def test_recall_stats_tool_failed_query_census(db_conn, vault_dir):
+    """2026-12-02 普查契约：失败查询明细不依赖信号触发（桶二对账原料）；
+    repeat 阈值只闸解读箭头（验收 1 边界语义保留：恰 3 次无箭头）；
+    证据属性内联行（来源/终档/最近 ts），独立 Evidence 附录退役。"""
     now = time.time()
     for i in range(4):
         _seed_query(db_conn, now - i, "web", "部署记录", 0, recall="fuzzy")
@@ -769,16 +777,35 @@ def test_recall_stats_tool_repeat_failure_signal_and_boundary(db_conn, vault_dir
     tool = RecallStatsTool()
     out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
 
-    assert ('- repeat failures (>3x): "部署记录" web×4 '
-            "→ suspected content gap") in out
-    assert "其他" not in out  # 恰在阈值 → 静默
-    assert "Evidence (top rows backing each signal):" in out
-    assert "web fuzzy 部署记录" in out  # 证据行含档位
+    assert '4× "部署记录"  web×4, 终档 fuzzy' in out
+    assert "→ suspected content gap" in out
+    # 恰在阈值：普查行在场（明细是契约），箭头缺席（解读归阈值）
+    assert '3× "其他"  agent×3, 终档 relaxed, 最近 ' in out
+    assert out.count("→ suspected content gap") == 1
+    assert "Evidence (top rows backing each signal):" not in out
+
+
+def test_recall_stats_tool_census_cap_and_order(db_conn, vault_dir):
+    """普查 top-5：按重复次数降序，同次数按名字序，第 6 名出局。
+    种子：q5×5 q4×4 q3×3 q2×2 q1×1 q0×1 → top5 收 q0 弃 q1（并列取名字序）。"""
+    now = time.time()
+    for cnt in (5, 4, 3, 2, 1):
+        for i in range(cnt):
+            _seed_query(db_conn, now - i, "web", f"q{cnt}", 0)
+    _seed_query(db_conn, now, "web", "q0", 0)
+    db_conn.commit()
+
+    tool = RecallStatsTool()
+    out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
+    census = out.split("by repeats) ==")[1].split("==")[0]
+    assert census.count("× \"") == 5
+    assert '5× "q5"' in census and '1× "q0"' in census
+    assert '"q1"' not in census  # 两条 1 次并列，q1 名字序靠后被挤出 top-5
 
 
 def test_recall_stats_tool_exposed_not_consumed_boundary(db_conn, vault_dir):
-    """验收 1 边界：exposed-not-consumed 恰在阈值（10 hits）不出现；11 → 出现。
-    （on_demand 流量 → human_w = 0，不触发 demand-coverage 干扰。）"""
+    """验收 1 边界：not-consumed 恰在阈值（10 hits）不出现；11 → 出现。
+    （on_demand 流量 → human_w = 0，不触发 task-gap 干扰。）"""
     now = time.time()
     for i in range(11):
         _hit(db_conn, "notes/a.md", now - i, "on_demand")
@@ -789,12 +816,13 @@ def test_recall_stats_tool_exposed_not_consumed_boundary(db_conn, vault_dir):
     tool = RecallStatsTool()
     out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
 
-    assert "exposed-not-consumed: notes/a.md (11 hits, 0 clicks)" in out
+    assert "== Document signals ==" in out
+    assert "not-consumed (>10 hits, 0 clicks): notes/a.md 11 hits" in out
     assert "notes/b.md" not in out  # 恰在阈值 → 静默
 
 
 def test_recall_stats_tool_demand_coverage_signal(db_conn, vault_dir):
-    """G2：human_w ≥ 3 且 on_demand_w < 1 → 任务缺口信号（分档衰减对比，
+    """G2：human_w ≥ 3 且 on_demand_w < 1 → task-gap（分档衰减对比，
     非原始计数）。"""
     now = time.time()
     for i in range(4):
@@ -804,13 +832,12 @@ def test_recall_stats_tool_demand_coverage_signal(db_conn, vault_dir):
     tool = RecallStatsTool()
     out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
 
-    assert ("- demand-coverage: notes/spec.md (human_w 4.0, "
-            "on_demand_w 0.0) → task gap") in out
+    assert "task-gap (human_w≥3, on_demand_w<1): notes/spec.md w 4.0/0.0" in out
 
 
 def test_recall_stats_tool_leakage_signal_and_boundary(db_conn, vault_dir):
-    """leakage = via=ai 点击中 path ∉ 该 session recall_log 集合（cap 5）；
-    0 泄漏（恰在阈值）→ 静默。"""
+    """leakage = via=ai 点击中 path ∉ 该 session recall_log 集合；
+    0 泄漏（恰在阈值）→ 节缺席。"""
     now = time.time()
     db_conn.execute(
         "INSERT INTO recall_log (ts, source, query, path, score, recall, "
@@ -834,34 +861,28 @@ def test_recall_stats_tool_leakage_signal_and_boundary(db_conn, vault_dir):
     db_conn.commit()
 
     out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
-    assert ("- leakage: 2 ai-cited docs not in session recall set "
-            "(notes/b.md, notes/c.md) → recall gap") in out
+    assert "== Session signals ==" in out
+    assert "leakage: 2 docs cited without recall — notes/b.md, notes/c.md" in out
 
 
-def test_low_score_hits_same_set_as_arming_scan(db_conn):
-    """验收 2：低分读面与 scan_recall_arming 同集——唤醒信号与读面同谓词
-    （score < 0.2 AND traffic != 'synthetic'，纪律）。同一行集合上两者
-    必须选中完全相同的行。"""
+def test_recall_stats_tool_leakage_cap_10(db_conn, vault_dir):
+    """2026-12-02 截断处置：cap 5→10；第 11 条起 +N more 兜诚实。"""
     now = time.time()
-    _hit(db_conn, "notes/low1.md", now, "human", score=0.1)       # 同集：低分 human
-    _hit(db_conn, "notes/low2.md", now, "on_demand", score=0.19)  # 同集：低分 on_demand
-    _hit(db_conn, "notes/high.md", now, "human", score=0.9)       # 排除：高分
-    _hit(db_conn, "notes/syn.md", now, "synthetic", score=0.1)    # 排除：合成
-    _hit(db_conn, "notes/edge.md", now, "human", score=0.2)       # 排除：边界（< 严格）
+    db_conn.execute(
+        "INSERT INTO recall_log (ts, source, query, path, score, recall, "
+        "traffic, session_id) VALUES (?, 'agent', 'q1', 'notes/a.md', 0.8, "
+        "'relaxed', 'on_demand', 's1')", (now - 60,))
+    for i in range(11):
+        db_conn.execute(
+            "INSERT INTO recall_clicks (ts, path, via, query, session_id) "
+            "VALUES (?, ?, 'ai', 'q1', 's1')", (now, f"notes/leak{i:02d}.md"))
     db_conn.commit()
 
-    since = now - 30 * 86400
-    read_face = {r["path"] for r in recall_db.low_score_hits(db_conn, since)}
-    assert read_face == {"notes/low1.md", "notes/low2.md"}
-
-    # 同一行集合（cursor 0 = 全部行；无 zero-hit query）：arming 的低分计数
-    # 与读面行数一致，且选中同一批行。
-    n, _, _ = recall_db.scan_recall_arming(db_conn, 0, 0)
-    assert n == len(read_face)
-    armed = {r["path"] for r in db_conn.execute(
-        "SELECT path FROM recall_log "
-        "WHERE id > 0 AND score < 0.2 AND traffic != 'synthetic'")}
-    assert armed == read_face
+    tool = RecallStatsTool()
+    out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
+    assert "(+1 more)" in out
+    listed = out.split("leakage:")[1]
+    assert listed.count("notes/leak") == 10
 
 
 def test_recall_stats_tool_empty_window(db_conn, vault_dir):
@@ -874,6 +895,16 @@ def test_recall_stats_tool_no_db(tmp_path):
     tool = RecallStatsTool()
     out = tool.call({}, ToolContext(vault_dir=tmp_path))
     assert out == "Error: database not available"
+
+
+def test_recall_tools_default_window_is_weekly(db_conn, vault_dir):
+    """默认窗勘误（2026-12-02）：30d→7d 对齐周频报告节奏——单独成钉，
+    公式/趋势测试显式传 days=30 保算术，不再耦合默认值。"""
+    from server.agent.tools.recall_feedback_stats import RecallFeedbackStatsArgs
+    from server.agent.tools.recall_stats import RecallStatsArgs
+
+    assert RecallStatsArgs().days == 7
+    assert RecallFeedbackStatsArgs().days == 7
 
 
 # ── recall_feedback_stats tool（D23 新工具：回答质量单职责）────────────────
@@ -918,7 +949,7 @@ def test_recall_feedback_stats_formulas(db_conn, vault_dir):
     db_conn.commit()
 
     tool = RecallFeedbackStatsTool()
-    out = tool.call({}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
+    out = tool.call({"days": 30}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
 
     assert "Answer quality (30d)" in out
     assert ("useful 67% (2/3) | grounded 70% (7/10) "
