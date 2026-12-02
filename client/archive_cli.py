@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -24,6 +25,7 @@ import yaml
 
 from .archive import (
     APPLY_TIMEOUT,
+    DEFAULT_INTERVAL_MINUTES,
     HEARTBEAT_TIMEOUT,
     PLAN_TIMEOUT,
     ArchiveError,
@@ -33,6 +35,7 @@ from .archive import (
     _batch_id,
     archive_sha,
     archive_settings,
+    load_manifest,
     collect_items,
     dst_roots,
     git_dirty,
@@ -218,6 +221,36 @@ def _print_table(plan: dict) -> int:
     return pending
 
 
+def _show_config(config) -> int:
+    """`--show`：本地配置一览（零网络零写入）。token 只显有无，不落明文。"""
+    section = getattr(config, "archive", None)
+    print(f"server_url: {getattr(config, 'server_url', '?')}")
+    if not isinstance(section, dict) or not section:
+        print("client.archive: <未配置>（归档关闭）")
+        return 0
+    print(f"enabled: {bool(section.get('enabled'))}（自动壳门控；手动 CLI 不受限）")
+    print(f"interval_minutes: {section.get('interval_minutes', DEFAULT_INTERVAL_MINUTES)}")
+    print(f"api_token: {'已配置' if section.get('api_token') else '<空——API 面不存在>'}")
+    repos = section.get("repos") or []
+    if not repos:
+        print("repos: <空>")
+        return 0
+    for raw in repos:
+        repo = Path(os.path.expanduser(str(raw)))
+        print(f"\nrepo: {repo}{'  [不存在]' if not repo.is_dir() else ''}")
+        manifest = load_manifest(repo)
+        if manifest is None:
+            print("  manifest: <缺失或畸形——该 repo 跳过>")
+            continue
+        print(f"  name: {manifest['name']}")
+        for m in manifest["mappings"]:
+            flat = " flatten" if m.flatten else ""
+            print(f"  {m.src}  →  {m.dst}{flat}")
+        if manifest["exclude"]:
+            print(f"  exclude: {', '.join(manifest['exclude'])}")
+    return 0
+
+
 def cli_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="md-archive",
@@ -235,6 +268,8 @@ def cli_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--all", action="store_true",
                         help="plan → 确认 → apply（--yes 跳确认）")
     parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--show", action="store_true",
+                        help="打印归档配置（repos/manifest 映射/门控状态），零网络零写入")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.WARNING,
@@ -245,6 +280,9 @@ def cli_main(argv: list[str] | None = None) -> int:
     except Exception as e:
         print(f"md-archive: config error: {e}", file=sys.stderr)
         return EXIT_ERROR
+
+    if args.show:
+        return _show_config(config)
 
     # 门控独立（r4-P1-3）：enabled 只关自动壳；手动 CLI 绕过。
     settings = archive_settings(config, honor_enabled=False)

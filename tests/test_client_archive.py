@@ -495,6 +495,25 @@ def test_cli_stale_is_plan_projection(tmp_path, monkeypatch, capsys):
     assert [p for p, _ in store] == ["/api/archive/plan"]
 
 
+def test_cli_show_config_lists_repos_and_mappings(tmp_path, monkeypatch, capsys):
+    """--show：本地配置一览，零网络（httpx.Client 一旦被调用即炸）零写入。"""
+    repo = make_repo(tmp_path / "repo")
+    def _boom(*a, **k):
+        raise AssertionError("--show must not touch the network")
+    monkeypatch.setattr(ca.httpx, "Client", _boom)
+    files = sorted(p.relative_to(repo) for p in repo.rglob("*"))
+    contents = {p: (repo / p).read_bytes() for p in files if (repo / p).is_file()}
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--show"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "md-repo" in out
+    assert "docs" in out and "1-项目/md-repo/docs" in out
+    assert "api_token" in out
+    # 零写入：文件集与内容一字不变
+    assert sorted(p.relative_to(repo) for p in repo.rglob("*")) == files
+    assert {p: (repo / p).read_bytes() for p in files if (repo / p).is_file()} == contents
+
+
 def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path / "repo")
 
