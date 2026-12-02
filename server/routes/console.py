@@ -18,7 +18,8 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from ..services import ledger
 from ..core.privacy import detect_privacy_refs, is_privacy
 from ..vault.db.file_index import get_all_files
-from ..vault.fs.vault_ops import EXCLUDED_INDEX_DIRS, safe_rel_path as _safe_rel_path
+from ..vault.fs.vault_ops import (EXCLUDED_INDEX_DIRS, is_hidden_content,
+                                  safe_rel_path as _safe_rel_path)
 
 
 def _hash_bytes(content: bytes) -> str:
@@ -217,11 +218,14 @@ def register(app, ctx) -> None:
     async def list_docs(request: Request):
         # memory-runtime v1: suggestions/index are system dirs — neither the
         # document tree nor its file list may surface them (top-level match
-        # only; deeper same-named dirs are user content).
+        # only; deeper same-named dirs are user content). .reports machine
+        # zones are hidden at any depth (HIDDEN_CONTENT_DIRS) — the backend
+        # filter is authoritative, the frontend vaultLinks hiding is cosmetic.
         files = [
             f for f in get_all_files(ctx.db_conn)
-            if len(f["path"].split("/")) <= 1
-            or f["path"].split("/")[0].lower() not in EXCLUDED_INDEX_DIRS
+            if not is_hidden_content(f["path"].split("/"))
+            and (len(f["path"].split("/")) <= 1
+                 or f["path"].split("/")[0].lower() not in EXCLUDED_INDEX_DIRS)
         ]
         dirs = []
         for root, dirnames, _ in os.walk(ctx.vault_dir):

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePath
 
 from ...core.constants import PROPOSALS_DIR
@@ -15,6 +15,20 @@ from ...core.constants import PROPOSALS_DIR
 # "index" stays a literal on card 15: it has no constant source anywhere
 # (the machine zone name is not carried in a constant by any consumer).
 EXCLUDED_INDEX_DIRS = frozenset({PROPOSALS_DIR, "index"})
+
+# Machine-zone report areas (.reports/ — bgagent framework run reports, the
+# body carries full tidy-report text). Hidden from the index / listing / API
+# surfaces at ANY depth (report_dir defaults to <target_dir>/.reports/<alias>
+# and may sit under any target_dir), unlike EXCLUDED_INDEX_DIRS which is a
+# top-level-only match. Segment match is case-sensitive — the same convention
+# as `".trash" in parts` (dot-dirs are created by our own code, fixed-case).
+HIDDEN_CONTENT_DIRS = frozenset({".reports"})
+
+
+def is_hidden_content(rel_parts: Iterable[str]) -> bool:
+    """True if any segment of a vault-relative path is a hidden machine-zone
+    content dir (.reports). Callers pass ``Path(...).parts`` or a split path."""
+    return any(p in HIDDEN_CONTENT_DIRS for p in rel_parts)
 
 
 def safe_rel_path(raw: str) -> Path | None:
@@ -136,7 +150,8 @@ def _iter_vault_md(vault_dir: Path) -> Iterator[Path]:
     """Yield all .md files in vault, skipping .sync/, .obsidian/ and .trash/.
 
     Also skips the top-level suggestions/ and index/ directories
-    (memory-runtime v1 index exclusion — see EXCLUDED_INDEX_DIRS).
+    (memory-runtime v1 index exclusion — see EXCLUDED_INDEX_DIRS) and
+    .reports/ machine-zone report dirs at any depth (see HIDDEN_CONTENT_DIRS).
     ``.trash/`` holds trashed (restorable) copies — they never enter the
     index (P4-4).
     """
@@ -149,7 +164,9 @@ def _iter_vault_md(vault_dir: Path) -> Iterator[Path]:
             rel = f.relative_to(vault_dir)
         except ValueError:
             continue
-        if len(rel.parts) > 1 and rel.parts[0] in EXCLUDED_INDEX_DIRS:
+        if is_hidden_content(rel.parts):
+            continue
+        if len(rel.parts) > 1 and rel.parts[0].lower() in EXCLUDED_INDEX_DIRS:
             continue
         yield f
 

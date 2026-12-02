@@ -20,7 +20,7 @@ from ..db.relatedness import rewrite_paths
 from ..db.schema import ACTION_TO_OP, index_write
 from ...core.types import FileEntry
 from ..fs.link_parser import invalidate_wikilink_filename
-from ..fs.vault_ops import EXCLUDED_INDEX_DIRS
+from ..fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
 from ...core.move_pairing import pair_moves
 from .indexer import (
     delete_segments,
@@ -33,12 +33,15 @@ from ...core import events
 
 
 def _is_index_excluded(path: str) -> bool:
-    """True for vault top-level dirs excluded from the index (suggestions/index).
+    """True for vault top-level dirs excluded from the index (suggestions/index)
+    and for .reports/ machine-zone report dirs at any depth (HIDDEN_CONTENT_DIRS).
 
     File metadata (files table) and the change_log are still maintained;
     only segmentation/graph work is skipped.
     """
     parts = Path(path).parts
+    if is_hidden_content(parts):
+        return True
     return len(parts) > 1 and parts[0].lower() in EXCLUDED_INDEX_DIRS
 
 

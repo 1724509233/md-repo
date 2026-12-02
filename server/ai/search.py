@@ -10,6 +10,7 @@ from pathlib import Path
 from ..core.privacy import is_privacy
 from .rerank import ScoredItem, fuse, validate_weights
 from ..vault.fs.tags import normalize_tag
+from ..vault.fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
 
 
 def _tokenize(text: str) -> list[str]:
@@ -114,7 +115,14 @@ def _legacy_rag_search(vault_dir: str, query: str, top_k: int = 5,
     for md_file in vault.rglob("*.md"):
         if ".sync" in md_file.parts or ".obsidian" in md_file.parts or ".trash" in md_file.parts:
             continue
-        rel_path = md_file.relative_to(vault).as_posix()
+        rel = md_file.relative_to(vault)
+        # 降级态与 FTS 态口径对齐：机器区（顶层 suggestions/index + 任意深度
+        # .reports）不进索引，也绝不得从兜底扫描泄漏进搜索结果。
+        if is_hidden_content(rel.parts):
+            continue
+        if len(rel.parts) > 1 and rel.parts[0].lower() in EXCLUDED_INDEX_DIRS:
+            continue
+        rel_path = rel.as_posix()
         if is_privacy(privacy_dirs, rel_path):
             continue
         try:
