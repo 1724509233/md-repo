@@ -300,8 +300,10 @@ def ensure_pin(index_conn, target: str, dst_roots: list[str]) -> bool:
         return False
     if set(roots) != set(mine):
         logger.warning(
-            "archive pin drift for target %s: pinned=%s declared=%s "
-            "(classified as declared; investigate manifest mapping changes)",
+            "归档命名空间漂移（target '%s'）：server 已记录的 dst 子树集 %s "
+            "与本次申报 %s 不一致。后果：本次照常分类、不拒写，pin_drift 旗标已置"
+            "（新鲜度灯可见）。出路：若这是有意的映射变更，请按 reseed runbook "
+            "重新钉 pin；若非有意，请检查仓库 archive.manifest.yaml 的 dst 改动",
             target, mine, roots)
         return True
     return False
@@ -352,24 +354,26 @@ def _plan_sync(index_conn, vault_dir: Path, target: str,
         verdicts.append({
             "dst": dst,
             "verdict": api_v,
-            "reason": _verdict_reason(verdict, repo_sha, vault_sha),
+            "reason": _verdict_reason(verdict),
             "vault_sha": vault_sha,
         })
     return {"target": target, "verdicts": verdicts, "counts": counts,
             "pin_drift": pin_drift}
 
 
-def _verdict_reason(internal: str, repo_sha: str, vault_sha: str | None) -> str:
+def _verdict_reason(internal: str) -> str:
+    """人话 reason（评审抛光轮：零内部字段名；哈希对走结构化字段 + CLI
+    ``--verbose``，不进 reason 字符串）。client 离线链逐字同措辞（对钉）。"""
     if internal == VERDICT_MISSING:
         return "vault 无此文件"
     if internal == VERDICT_FRONTMATTER_FILL:
-        return "内容一致，缺 archive frontmatter"
+        return "内容一致，仅缺归档标记"
     if internal == VERDICT_DRIFTED:
-        return "无归档基线且 vault 正文 ≠ 仓库正文"
+        return "无归档基线且 vault 内容与仓库不一致"
     if internal == VERDICT_TAMPERED:
-        return "vault 正文 ≠ archive_sha"
+        return "vault 正文与上次归档基线不符（疑似手改）"
     if internal == VERDICT_OUTDATED:
-        return f"vault 与基线一致但仓库已变（{vault_sha} ≠ {repo_sha}）"
+        return "仓库已更新"
     return "三方一致"
 
 

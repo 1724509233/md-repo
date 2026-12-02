@@ -103,10 +103,10 @@ CLI（手动壳，永远 API 客户端；--offline 灾备）┴→ HTTP /api/arc
 ### 3.2 CLI（手动壳，永远 API 客户端）
 
 ```
-md-archive [--target NAME] [--server URL] [--offline] [--dry-run] [--stale|--status] [--all] [--yes] [--show]
+md-archive [--target NAME] [--server URL] [--offline] [--dry-run] [--verbose] [--status] [--all] [--yes] [--show]
 ```
 - planner 本地跑；写全 POST `--server`（默认 config 端口 localhost）；token 从 config 读。
-- `--stale`/`--status` = 打印 `/plan` 分类表（人机同源的观测投影）；`--all` = `/plan` → **分级确认**（新建 / 仓库更新覆盖 / **覆盖 vault 侧编辑**，离线追加「无快照备份！」）→ `/apply`。**[v15] 无 `--force`、无 `--retire`**——分歧态自动覆盖，没有需要人强推的状态。
+- 观测入口收敛为两个：**裸跑** 与 `--status`（= `/plan` 分类表，人机同源的观测投影）；`--stale`/`--dry-run` 保留功能但退出帮助面（SUPPRESS 隐藏）。`--verbose` = reason 列追加哈希对（默认人话 reason 不带内部字段名/裸哈希）。`--all` = `/plan` → **分级确认**（新建 / 仓库更新覆盖 / **覆盖 vault 侧编辑**，离线追加「无快照备份！」）→ `/apply`。**[v15] 无 `--force`、无 `--retire`**——分歧态自动覆盖，没有需要人强推的状态。
 - **[v15] 离线销毁闸门（用户拍板方案 A）**：`--offline` 遇 tampered/drifted 项，**即使带 `--yes` 也逐项目视确认**（y 才写，否则该项跳过批次继续）——离线无快照，销毁必须过目；在线有快照兜底，`--yes` 照常全豁免。
 - 服务器不可达 = 硬失败 3（报错带尝试 URL + 提示 `--offline` 灾备）。
 - **`--offline` 灾备（r4-P0-1，[v14] 同步化）**：**完整判定链照跑，守卫与在线等同（分歧态同样自动覆盖，但过上述逐项目视闸门）**；豁免仅限记账/快照/归因（产 watchdog、无 pre-image、不计新鲜度）。兼作全新 vault 无 server 灾备（正常引导 server-first：`main.py` 自举 DB → applier 就位 → CLI 可用；CLI 对 index.db 无依赖）。

@@ -786,7 +786,124 @@ def test_cli_help_epilog_examples_and_exit_codes(tmp_path, capsys):
         cli_main(["--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "--status" in out          # --stale 别名可见
-    assert "--dry-run" in out and "--yes" in out
+    assert "--status" in out          # 观测入口之一（另一个是裸跑）
+    assert "--yes" in out
+    # 观察态收敛：--stale/--dry-run 保留功能但不再宣传
+    assert "--stale" not in out
+    assert "--dry-run" not in out
     assert "示例" in out and "灾备" in out
     assert "10=有待归档未执行" in out  # 退出码表
+    assert "config.yaml" in out        # -c 措辞在帮助里
+
+
+def test_cli_hidden_flags_still_work(tmp_path, monkeypatch, capsys):
+    """--stale/--dry-run 从帮助里隐藏（SUPPRESS）但功能不变。"""
+    repo = make_repo(tmp_path / "repo")
+    for flag, expect in (("--stale", 10), ("--dry-run", 10)):
+        monkeypatch.setattr(ca.httpx, "Client", fake_http(
+            _cli_handler([], lambda dst: "apply")))
+        assert cli_main(["-c", _write_cli_config(tmp_path, repo),
+                         "--target", "md-repo", flag]) == expect
+        assert "待归档" in capsys.readouterr().out
+
+
+def test_cli_bare_word_did_you_mean(tmp_path, capsys):
+    """裸词误用不再只吐 usage：按词给建议，退出码仍 2。"""
+    cases = [("status", "--status"), ("stale", "--status"), ("show", "--show"),
+             ("plan", "--status"), ("archive", "--all"), ("sync", "--all"),
+             ("run", "--all"), ("apply", "--all"), ("all", "--all")]
+    for word, hint in cases:
+        assert cli_main([word]) == 2
+        err = capsys.readouterr().err
+        assert f"是不是想用 {hint}？" in err, (word, err)
+    # 未知词：指向 --help
+    assert cli_main(["frobnicate"]) == 2
+    assert "命令都用 --旗标形式，见 --help" in capsys.readouterr().err
+
+
+def test_cli_verbose_hash_pairs(tmp_path, monkeypatch, capsys):
+    """默认 reason 不甩哈希对；--verbose 在 outdated 行追加（值取结构化字段）。"""
+    repo = make_repo(tmp_path / "repo")
+    agents_sha = ca.archive_sha(b"agents\n")
+
+    def verdict_fn(dst: str) -> str:
+        return "apply" if dst.endswith("AGENTS-snapshot.md") else "uptodate"
+
+    def vault_sha_fn(dst: str):
+        return "9b21f0a3c8d4" if dst.endswith("AGENTS-snapshot.md") else None
+
+    pair = f"（vault 9b21f0a3c8d4 ≠ 仓库 {agents_sha}）"
+    # 默认：outdated 行 reason 无哈希对
+    monkeypatch.setattr(ca.httpx, "Client", fake_http(
+        _cli_handler([], verdict_fn, vault_sha_fn)))
+    assert cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
+                     "--status"]) == 10
+    out = capsys.readouterr().out
+    assert "outdated" in out
+    assert pair not in out and "9b21f0a3c8d4" not in out
+    # --verbose：哈希对出现
+    monkeypatch.setattr(ca.httpx, "Client", fake_http(
+        _cli_handler([], verdict_fn, vault_sha_fn)))
+    assert cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
+                     "--status", "--verbose"]) == 10
+    assert pair in capsys.readouterr().out
+
+
+def test_cli_offline_verbose_hash_pairs(tmp_path, monkeypatch, capsys):
+    """离线 outdated 行同样：默认无哈希对，--verbose 出。"""
+    repo = make_repo(tmp_path / "repo")
+    vault = tmp_path / "vault"
+    dst = vault / "1-项目" / "md-repo" / "docs" / "a.md"
+    dst.parent.mkdir(parents=True)
+    old_sha = ca.archive_sha(b"old body\n")
+    # vault 有归档戳且正文与基线一致，仓库已变 → outdated
+    dst.write_text(
+        f"---\narchive_sha: {old_sha}\narchive_repo: md-repo\n---\nold body\n",
+        encoding="utf-8")
+    monkeypatch.setattr(ca.httpx, "Client", lambda *a, **k: pytest.fail("no network"))
+    assert cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--status", "--offline"]) == 10
+    out = capsys.readouterr().out
+    assert "outdated" in out and "仓库已更新" in out and "≠" not in out
+    assert cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--status", "--offline",
+                     "--verbose"]) == 10
+    out = capsys.readouterr().out
+    repo_sha = ca.archive_sha((repo / "docs" / "a.md").read_bytes())
+    assert f"（vault {old_sha} ≠ 仓库 {repo_sha}）" in out
+
+
+def test_reason_wording_identical_both_ends():
+    """reason 双端逐字一致（server /plan ↔ CLI 离线链），且零内部字段名。"""
+    from server.services.archive import _verdict_reason
+    from client.archive_cli import _offline_reason
+    for v in ("missing", "frontmatter_fill", "drifted", "tampered",
+              "outdated", "uptodate"):
+        assert _verdict_reason(v) == _offline_reason(v), v
+        reason = _verdict_reason(v)
+        assert "archive_sha" not in reason and "frontmatter" not in reason
+        assert "≠" not in reason  # 哈希对不进 reason 字符串
+
+
+def test_show_human_readable_wording(tmp_path, monkeypatch, capsys):
+    """--show：flatten 括注 + token 空态人话。"""
+    repo = tmp_path / "flatrepo"
+    (repo / "reuse").mkdir(parents=True)
+    (repo / "reuse" / "r.md").write_bytes(b"r\n")
+    (repo / "archive.manifest.yaml").write_text(
+        "name: flatrepo\nmappings:\n"
+        "  - {src: reuse, dst: 1-项目/flatrepo/reference, flatten: true}\n",
+        encoding="utf-8")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        "client:\n  server_url: http://srv.test\n  vault_dir: ./v\n"
+        "  device_name: d\n  archive:\n    enabled: false\n"
+        f"    repos: ['{repo}']\n",
+        encoding="utf-8")  # 无 token → 空态措辞
+    monkeypatch.setattr(ca.httpx, "Client",
+                        lambda *a, **k: pytest.fail("--show must not touch network"))
+    assert cli_main(["-c", str(cfg), "--show"]) == 0
+    out = capsys.readouterr().out
+    assert "flatten（子目录摊平进目标目录）" in out
+    assert "<空——写入 API 未启用；配置 server.archive.api_token 后开启>" in out
+    assert "API 面不存在" not in out

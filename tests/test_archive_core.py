@@ -261,6 +261,21 @@ def test_pin_first_seen_and_drift_flag(db_conn):
     assert ac.ensure_pin(db_conn, "t1", ["1-项目/t1/b"]) is True
 
 
+def test_pin_drift_warning_is_human_readable(db_conn, caplog):
+    """③：漂移告警人话化——target、旧集/新集、后果（旗标+不拒写）、出路。"""
+    import logging
+    ac.ensure_pin(db_conn, "t1", ["1-项目/t1/old"])
+    with caplog.at_level(logging.WARNING, logger="server.services.archive"):
+        assert ac.ensure_pin(db_conn, "t1", ["1-项目/t1/new"]) is True
+    msgs = [r.getMessage() for r in caplog.records if "漂移" in r.getMessage()]
+    assert len(msgs) == 1
+    msg = msgs[0]
+    assert "t1" in msg
+    assert "1-项目/t1/old" in msg and "1-项目/t1/new" in msg  # 旧集/新集各是什么
+    assert "不拒写" in msg and "旗标" in msg                    # 后果
+    assert "reseed runbook" in msg                             # 出路
+
+
 def test_pin_cross_target_overlap_refused(db_conn):
     ac.ensure_pin(db_conn, "t1", ["1-项目/t1"])
     with pytest.raises(ac.PinConflict):

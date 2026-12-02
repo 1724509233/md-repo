@@ -48,7 +48,7 @@ from .config import load_client_config
 LOG = logging.getLogger("md-archive")
 
 # 退出码：2 恒归 argparse usage error——pending 用 10，脚本消费者可区分。
-EXIT_OK, EXIT_ERROR, EXIT_PENDING = 0, 3, 10
+EXIT_OK, EXIT_ERROR, EXIT_PENDING, EXIT_USAGE = 0, 3, 10, 2
 
 #: 销毁性覆盖（vault 侧编辑蒸发）——离线模式即使 --yes 也逐项确认。
 DESTRUCTIVE_VERDICTS = ("tampered", "drifted")
@@ -72,6 +72,15 @@ _EPILOG = """\
 
 退出码：0=无事/成功 · 3=错误 · 10=有待归档未执行（参数用法错误恒为 2）
 """
+
+
+#: 裸词误用（md-archive status 之类不带横杠的词）→ 建议旗标；退出码恒 2。
+_BARE_WORD_HINTS = {
+    "status": "--status", "stale": "--status", "plan": "--status",
+    "show": "--show",
+    "all": "--all", "archive": "--all", "sync": "--all", "run": "--all",
+    "apply": "--all",
+}
 
 
 # ── 判定链（§3.5 三哈希三角；--offline 灾备本地执行） ────────────────────
@@ -137,7 +146,7 @@ def offline_plan(target: Target, items: list[Item], vault_dir: Path) -> list[dic
     for i in items:
         vp = vault_dir / i.dst
         if not vp.is_file():
-            verdict, vault_sha, reason = "missing", None, "vault 无此文件"
+            verdict, vault_sha, reason = "missing", None, _offline_reason("missing")
         else:
             try:
                 text = normalize_text(vp.read_bytes())
@@ -147,23 +156,27 @@ def offline_plan(target: Target, items: list[Item], vault_dir: Path) -> list[dic
                 fm, body = split_frontmatter(text)
                 vault_sha = archive_sha(body.encode("utf-8"))
                 verdict = classify(i.sha, fm, vault_sha)
-                reason = _offline_reason(verdict, i.sha, vault_sha)
+                reason = _offline_reason(verdict)
         rows.append({"dst": i.dst,
                      "verdict": "apply" if verdict == "missing" else verdict,
-                     "reason": reason, "sha": i.sha, "vault_sha": vault_sha})
+                     "reason": reason, "sha": i.sha, "repo_sha": i.sha,
+                     "vault_sha": vault_sha})
     return rows
 
 
-def _offline_reason(internal: str, repo_sha: str, vault_sha: str | None) -> str:
-    """与 server /plan reason 同词汇（人机同源）。"""
+def _offline_reason(internal: str) -> str:
+    """与 server ``_verdict_reason`` 逐字同措辞（人机同源；对钉在测试里）。
+    哈希对不进 reason——走结构化字段 + ``--verbose`` 投影。"""
+    if internal == "missing":
+        return "vault 无此文件"
     if internal == "frontmatter_fill":
-        return "内容一致，缺 archive frontmatter"
+        return "内容一致，仅缺归档标记"
     if internal == "drifted":
-        return "无归档基线且 vault 正文 ≠ 仓库正文"
+        return "无归档基线且 vault 内容与仓库不一致"
     if internal == "tampered":
-        return "vault 正文 ≠ archive_sha"
+        return "vault 正文与上次归档基线不符（疑似手改）"
     if internal == "outdated":
-        return f"vault 与基线一致但仓库已变（{vault_sha} ≠ {repo_sha}）"
+        return "仓库已更新"
     return "三方一致"
 
 
@@ -247,9 +260,10 @@ def online_apply(http: httpx.Client, settings: ArchiveSettings, target: Target,
 # ── 展示层（在线/离线同一套词汇与格式） ──────────────────────────────────
 
 
-def _online_rows(plan: dict) -> tuple[list[dict], int]:
+def _online_rows(plan: dict, sha_map: dict[str, str]) -> tuple[list[dict], int]:
     """/plan 响应 → 显示行（apply 按 vault_sha 有无细化为 outdated，与离线
-    同一词汇）。返回 (非 uptodate 行, uptodate 数)。"""
+    同一词汇）。repo_sha 取 client 侧申报值（哈希对的结构化来源，不解析
+    reason 字符串）。返回 (非 uptodate 行, uptodate 数)。"""
     rows, up = [], 0
     for v in plan.get("verdicts", []):
         verdict = v.get("verdict")
@@ -257,11 +271,13 @@ def _online_rows(plan: dict) -> tuple[list[dict], int]:
             up += 1
             continue
         vault_sha = v.get("vault_sha")
+        dst = v.get("dst")
         rows.append({
-            "dst": v.get("dst"),
+            "dst": dst,
             "verdict": "outdated" if verdict == "apply" and vault_sha else verdict,
             "reason": v.get("reason", ""),
             "vault_sha": vault_sha,
+            "repo_sha": sha_map.get(dst, ""),
         })
     return rows, up
 
@@ -289,10 +305,15 @@ def _counts_line(b: dict) -> str:
             f"新建 {b['create']} / 覆盖 {b['repo']} / 销毁性覆盖 {b['destroy']}")
 
 
-def _render_plan(rows: list[dict], up: int, *, pin_drift: bool = False) -> dict:
-    """分类表 + counts 人话行 + 图例行（只列出现的 verdict 词）。"""
+def _render_plan(rows: list[dict], up: int, *, verbose: bool = False,
+                 pin_drift: bool = False) -> dict:
+    """分类表 + counts 人话行 + 图例行（只列出现的 verdict 词）。
+    ``--verbose``：outdated 行的 reason 追加哈希对（值取结构化字段）。"""
     for r in rows:
-        print(f"  {r['verdict']:16s} {r['dst']}  {r.get('reason', '')}")
+        reason = r.get("reason", "")
+        if verbose and r["verdict"] == "outdated" and r.get("vault_sha") and r.get("repo_sha"):
+            reason += f"（vault {r['vault_sha']} ≠ 仓库 {r['repo_sha']}）"
+        print(f"  {r['verdict']:16s} {r['dst']}  {reason}")
     b = _count_buckets(rows, up)
     print(_counts_line(b))
     seen = {r["verdict"] for r in rows}
@@ -300,7 +321,7 @@ def _render_plan(rows: list[dict], up: int, *, pin_drift: bool = False) -> dict:
     if legend:
         print(f"图例：{legend}")
     if pin_drift:
-        LOG.warning("server 报告 dst_roots pin 漂移（dst 集与首见 pin 不符）")
+        LOG.warning("server 报告 dst 命名空间漂移（旧集/新集与处置详见 server 日志）")
     return b
 
 
@@ -317,10 +338,11 @@ def _ask(prompt: str) -> bool:
         return False
 
 
-def _print_table(plan: dict) -> dict:
+def _print_table(plan: dict, sha_map: dict[str, str], verbose: bool = False) -> dict:
     """--status 的观测投影 = /plan 同源数据。返回 buckets。"""
-    rows, up = _online_rows(plan)
-    return _render_plan(rows, up, pin_drift=bool(plan.get("pin_drift")))
+    rows, up = _online_rows(plan, sha_map)
+    return _render_plan(rows, up, verbose=verbose,
+                        pin_drift=bool(plan.get("pin_drift")))
 
 
 def _show_config(config) -> int:
@@ -332,7 +354,7 @@ def _show_config(config) -> int:
         return 0
     print(f"enabled: {bool(section.get('enabled'))}（仅控制自动定时归档；手动命令不受影响）")
     print(f"interval_minutes: {section.get('interval_minutes', DEFAULT_INTERVAL_MINUTES)}")
-    print(f"api_token: {'已配置' if section.get('api_token') else '<空——API 面不存在>'}")
+    print(f"api_token: {'已配置' if section.get('api_token') else '<空——写入 API 未启用；配置 server.archive.api_token 后开启>'}")
     repos = section.get("repos") or []
     if not repos:
         print("repos: <空>")
@@ -346,7 +368,7 @@ def _show_config(config) -> int:
             continue
         print(f"  name: {manifest['name']}")
         for m in manifest["mappings"]:
-            flat = " flatten" if m.flatten else ""
+            flat = " flatten（子目录摊平进目标目录）" if m.flatten else ""
             print(f"  {m.src}  →  {m.dst}{flat}")
         if manifest["exclude"]:
             print(f"  exclude: {', '.join(manifest['exclude'])}")
@@ -364,7 +386,7 @@ def cli_main(argv: list[str] | None = None) -> int:
                     "写入需 --all 确认；--offline 为服务器不可达时的灾备直写。",
         epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-c", "--config", default="config.yaml",
-                        help="配置文件路径（缺省 config.yaml）")
+                        help="配置文件路径（全局入口默认仓库根 config.yaml；显式指定则覆盖）")
     parser.add_argument("--target", metavar="NAME",
                         help="只处理指定仓库（名字见 --show；缺省自动选定）")
     parser.add_argument("--server", metavar="URL",
@@ -373,17 +395,31 @@ def cli_main(argv: list[str] | None = None) -> int:
                         help="灾备：服务器不参与，本地检查并直接写入 vault"
                              "（无快照备份；覆盖 vault 侧手改必须逐项确认）")
     parser.add_argument("--dry-run", action="store_true",
-                        help="只打印分类表预览，不写入任何文件"
-                             "（有待归档项时退出码 10）")
-    parser.add_argument("--status", "--stale", dest="stale", action="store_true",
-                        help="打印归档状态分类表（只读，零写入）")
+                        help=argparse.SUPPRESS)  # 保留功能；观测入口收敛到裸跑/--status
+    parser.add_argument("--status", dest="stale", action="store_true",
+                        help="打印归档状态分类表（只读，零写入；裸跑亦为此）")
+    parser.add_argument("--stale", dest="stale", action="store_true",
+                        help=argparse.SUPPRESS)  # 旧名兼容别名，不再宣传
     parser.add_argument("--all", action="store_true",
                         help="执行归档：检查 → 按风险分级确认 → 写入")
     parser.add_argument("--yes", action="store_true",
                         help="跳过批次确认；灾备模式下覆盖 vault 手改仍需逐项确认")
+    parser.add_argument("--verbose", action="store_true",
+                        help="表格 reason 列追加哈希对（outdated 行，排查用）")
     parser.add_argument("--show", action="store_true",
                         help="打印归档配置（仓库清单/归档映射/开关状态），零网络零写入")
-    args = parser.parse_args(argv)
+    # 裸词误用不再只吐 usage：按词给建议（Did-you-mean），退出码仍 2。
+    args, extras = parser.parse_known_args(argv)
+    if extras:
+        for word in extras:
+            hint = _BARE_WORD_HINTS.get(word.lower().lstrip("-"))
+            if hint:
+                print(f"md-archive: 不认识参数 '{word}'；是不是想用 {hint}？",
+                      file=sys.stderr)
+            else:
+                print(f"md-archive: 未识别的参数 '{word}'；命令都用 --旗标形式，见 --help",
+                      file=sys.stderr)
+        return EXIT_USAGE
 
     logging.basicConfig(level=logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
@@ -455,7 +491,7 @@ def cli_main(argv: list[str] | None = None) -> int:
         rows = offline_plan(target, items, vault_dir)
         pending_rows = [r for r in rows if r["verdict"] != "uptodate"]
         up = len(rows) - len(pending_rows)
-        b = _render_plan(pending_rows, up)
+        b = _render_plan(pending_rows, up, verbose=args.verbose)
         if b["pending"] == 0:
             return EXIT_OK
         if observe_only:
@@ -484,7 +520,8 @@ def cli_main(argv: list[str] | None = None) -> int:
         with httpx.Client(timeout=PLAN_TIMEOUT,
                           headers={"X-Archive-Token": settings.api_token}) as http:
             plan = online_plan(http, settings, target, items)
-            b = _print_table(plan)
+            b = _print_table(plan, {i.dst: i.sha for i in items},
+                             verbose=args.verbose)
             if b["pending"] == 0:
                 return EXIT_OK
             if observe_only:
