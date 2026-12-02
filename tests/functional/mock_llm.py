@@ -280,7 +280,7 @@ def _simulate(role: str) -> list[dict]:
             # zero-hit）：2 queries、50% zero-hit、100% low-score（0.1 < 0.2
             # 非合成）、1 exposed doc 0 clicks、无点击 → CTR@5 —；
             # 无文档/会话信号（repeat 需 >3x、not-consumed 需 >10 hits）。
-            "recall_stats": ("== Window 7d (vs prev 7d) ==\n"
+            "recall_stats": ("== Window 30d (vs prev 30d) ==\n"
                              "traffic:  queries 2 — sentinel 1, web 1\n"
                              "quality:  zero-hit 50% (sentinel 100%/web 0%) "
                              "| low-score 100% | CTR@5 —\n"

@@ -897,14 +897,15 @@ def test_recall_stats_tool_no_db(tmp_path):
     assert out == "Error: database not available"
 
 
-def test_recall_tools_default_window_is_weekly(db_conn, vault_dir):
-    """默认窗勘误（2026-12-02）：30d→7d 对齐周频报告节奏——单独成钉，
-    公式/趋势测试显式传 days=30 保算术，不再耦合默认值。"""
+def test_recall_tools_default_window_is_monthly(db_conn, vault_dir):
+    """默认窗定案（2026-12-02 用户裁决）：30d——短暂试 7d 后恢复；30d 同时
+    充任冷候选判定的零曝光视界（刀3 地基）。公式/趋势测试显式传 days，
+    不耦合默认值。"""
     from server.agent.tools.recall_feedback_stats import RecallFeedbackStatsArgs
     from server.agent.tools.recall_stats import RecallStatsArgs
 
-    assert RecallStatsArgs().days == 7
-    assert RecallFeedbackStatsArgs().days == 7
+    assert RecallStatsArgs().days == 30
+    assert RecallFeedbackStatsArgs().days == 30
 
 
 # ── recall_feedback_stats tool（D23 新工具：回答质量单职责）────────────────
