@@ -1109,14 +1109,17 @@ def test_abort_analyzer_verb_gate(vault_dir, ledger_conn):
 
 
 def test_abort_analyzer_prompt_static_audit():
-    """卡 B 静态审计钉（仿 test_web_ui_audit 家族关键词断言，挑三条最承重
-    义务，r1.8 措辞适配）：个人记忆锚定义务（read_doc 对齐 个人记忆.md +
-    条目规范即写入纪律）/ source_refs 定序铁律（refs[0] 恒归因证据所在存活
-    用户笔记路径、abort_log 章非首位）/ 单次 run 提案 ≤5 条（budget 义务值）。"""
+    """卡 B 静态审计钉（2026-12-02 瘦身后仅剩无机制+半静默项）：
+    - 个人记忆.md 库名：语料边界的目标文件名只存在于 prompt（schema 不
+      携带），缺席=模型对空气提案，人审时才发现——无机制可校验。
+    - source_refs 定序（refs[0]=归因证据存活用户笔记、abort_log 章非首位）：
+      validator 只校验 refs[0] 存活，不校验「是不是归因证据」——provenance
+      错位半静默，无机制。
+    - 单次 run 提案 ≤5 条：budget_max_proposals 只记账不拦截（机制转换候选，
+      接成 runner 硬顶后本钉与 prompt 句子一并退役）。"""
     src = (Path(__file__).resolve().parents[1] / "server" / "prompts"
            / "abort-analyzer.md").read_text(encoding="utf-8")
-    assert "个人记忆.md" in src                     # r1.8：锚定库勘误（手编元文件）
-    assert "条目规范" in src                         # 条目规范即写入纪律（拿来就能贴）
+    assert "个人记忆.md" in src                     # 锚定库名（语料边界唯一来源）
     assert "存活用户笔记路径" in src                 # refs[0] 承重位（落地存活校验）
     assert "非首位" in src                          # abort_log 章定序
-    assert "≤5" in src                              # 预算义务值（无机制）
+    assert "最多 5 条" in src                        # 预算义务值（无机制拦截）

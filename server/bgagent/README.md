@@ -84,7 +84,7 @@ bgagent 承载 memory-runtime 的功能角色；角色 prompt 在 `server/prompt
 | `sentinel` | 召回诊断 | recall-source |
 | `narrator` | 历史回顾 | 纯 cron（生产默认禁用） |
 
-`notes-organizer.md` 是 legacy prompt 文件。角色由 config.yaml 的 `background_agents:` 项声明，至多一个 `is_executor`。
+角色由 config.yaml 的 `background_agents:` 项声明，至多一个 `is_executor`。
 
 ### 报告
 
