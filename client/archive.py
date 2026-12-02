@@ -79,6 +79,10 @@ class ArchiveError(Exception):
     """Hard planning error (flatten collision 等)——上报，不静默。"""
 
 
+#: OS 垃圾文件硬编码跳过（不进 manifest exclude、不打 warning、不入库）。
+_IGNORED_FILENAMES = {".ds_store", "thumbs.db", "desktop.ini"}
+
+
 @dataclass
 class Mapping:
     src: str
@@ -192,6 +196,8 @@ def collect_items(repo_path: Path, manifest: dict) -> list["Item"]:
                         m.src, repo_path)
             continue
         for f, rel in files:
+            if f.name.lower() in _IGNORED_FILENAMES:
+                continue
             repo_rel = f.relative_to(repo_path).as_posix()
             if exclude and _excluded(repo_rel, exclude):
                 continue

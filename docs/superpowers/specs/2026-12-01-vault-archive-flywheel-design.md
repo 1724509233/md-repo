@@ -103,13 +103,14 @@ CLI（手动壳，永远 API 客户端；--offline 灾备）┴→ HTTP /api/arc
 ### 3.2 CLI（手动壳，永远 API 客户端）
 
 ```
-md-archive [--target NAME] [--server URL] [--offline] [--dry-run] [--stale] [--all] [--yes]
+md-archive [--target NAME] [--server URL] [--offline] [--dry-run] [--stale|--status] [--all] [--yes] [--show]
 ```
 - planner 本地跑；写全 POST `--server`（默认 config 端口 localhost）；token 从 config 读。
-- `--stale` = 打印 `/plan` 分类表（人机同源的观测投影）；`--all` = `/plan` → 确认 → `/apply`。**[v14] 无 `--force`、无 `--retire`**——分歧态自动覆盖，没有需要人强推的状态。
-- 服务器不可达 = 硬失败。
-- **`--offline` 灾备（r4-P0-1，[v14] 同步化）**：**完整判定链照跑，守卫与在线等同（分歧态同样自动覆盖）**；豁免仅限记账/快照/归因（产 watchdog、无 pre-image、不计新鲜度）。兼作全新 vault 无 server 灾备（正常引导 server-first：`main.py` 自举 DB → applier 就位 → CLI 可用；CLI 对 index.db 无依赖）。
-- 退出码 0/2/3；脏树 warn；sha 滞后打印；`--target` cwd 归属自动选定。（[v15] `--laws`/`--probe` 随体检层废除）
+- `--stale`/`--status` = 打印 `/plan` 分类表（人机同源的观测投影）；`--all` = `/plan` → **分级确认**（新建 / 仓库更新覆盖 / **覆盖 vault 侧编辑**，离线追加「无快照备份！」）→ `/apply`。**[v15] 无 `--force`、无 `--retire`**——分歧态自动覆盖，没有需要人强推的状态。
+- **[v15] 离线销毁闸门（用户拍板方案 A）**：`--offline` 遇 tampered/drifted 项，**即使带 `--yes` 也逐项目视确认**（y 才写，否则该项跳过批次继续）——离线无快照，销毁必须过目；在线有快照兜底，`--yes` 照常全豁免。
+- 服务器不可达 = 硬失败 3（报错带尝试 URL + 提示 `--offline` 灾备）。
+- **`--offline` 灾备（r4-P0-1，[v14] 同步化）**：**完整判定链照跑，守卫与在线等同（分歧态同样自动覆盖，但过上述逐项目视闸门）**；豁免仅限记账/快照/归因（产 watchdog、无 pre-image、不计新鲜度）。兼作全新 vault 无 server 灾备（正常引导 server-first：`main.py` 自举 DB → applier 就位 → CLI 可用；CLI 对 index.db 无依赖）。
+- 退出码 **[v15] 0=无事/成功 / 3=错误 / 10=有待处理未执行**（2 恒归 argparse usage error，脚本消费者可区分）；脏树 warn；sha 滞后打印；`--target` cwd 归属自动选定（0 匹配/多匹配分开措辞并给 `--target` 指引）；`.DS_Store`/`Thumbs.db`/`desktop.ini` 硬编码静默排除。（[v15] `--laws`/`--probe` 随体检层废除）
 
 ### 3.3 API 面（挂 `server/routes/`，ROUTE_MODULES 末位 + EXPECTED 快照同 commit）
 

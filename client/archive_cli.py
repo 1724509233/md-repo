@@ -1,15 +1,15 @@
 """md-archive CLI（手动壳，永远 API 客户端；``--offline`` 灾备直写例外）。
 
-法源: spec §3.2。planner 本地跑；写全 POST ``--server``（默认 config 的
+法源: spec §3.2 + 零上下文易用性评审修复轮（确认分级/离线销毁闸门/退出码 10/
+人话化输出/连接提示）。planner 本地跑；写全 POST ``--server``（默认 config 的
 client.server_url）；token 从 config 的 client.archive.api_token 读。
 
-- ``--stale`` = 打印 ``/plan`` 分类表（人机同源的观测投影，无独立端点）。
-- ``--all``   = ``/plan`` → 确认 → ``/apply`` → ``/heartbeat``（``--yes`` 跳确认）。
-- ``--offline`` = 灾备：完整判定链（六态含 tampered）本地照跑，守卫与在线
-  等同（分歧态同样自动覆盖）；**豁免仅限记账/快照/归因**——直写 vault 产
-  watchdog 行、无 pre-image、不计新鲜度。
-- 退出码：0=无变化或成功 / 2=有待处理未执行 / 3=错误。脏树 warn。
-- 服务器不可达 = 硬失败（退出 3）。
+- ``--status``（别名 ``--stale``）= 打印 /plan 分类表（人机同源的观测投影）。
+- ``--all``   = /plan → 分级确认 → /apply → /heartbeat（``--yes`` 跳批次确认）。
+- ``--offline`` = 灾备：完整判定链本地照跑；**销毁性覆盖（tampered/drifted）
+  即使 --yes 也逐项确认**（离线无快照兜底）；豁免仅限记账/快照/归因。
+- 退出码：0=无事/成功 / 3=错误 / 10=有待处理未执行（argparse usage error 恒占 2）。
+- 服务器不可达 = 硬失败（退出 3，带 URL 与 --offline 提示）。
 """
 from __future__ import annotations
 
@@ -35,11 +35,11 @@ from .archive import (
     _batch_id,
     archive_sha,
     archive_settings,
-    load_manifest,
     collect_items,
     dst_roots,
     git_dirty,
     git_rev,
+    load_manifest,
     normalize_text,
     validate_targets,
 )
@@ -47,7 +47,30 @@ from .config import load_client_config
 
 LOG = logging.getLogger("md-archive")
 
-EXIT_OK, EXIT_PENDING, EXIT_ERROR = 0, 2, 3
+# 退出码：2 恒归 argparse usage error——pending 用 10，脚本消费者可区分。
+EXIT_OK, EXIT_ERROR, EXIT_PENDING = 0, 3, 10
+
+#: 销毁性覆盖（vault 侧编辑蒸发）——离线模式即使 --yes 也逐项确认。
+DESTRUCTIVE_VERDICTS = ("tampered", "drifted")
+
+#: 表尾图例（每个出现的 verdict 词一句话；在线/离线同一套词汇）。
+_LEGEND_ORDER = ("apply", "outdated", "frontmatter_fill", "drifted", "tampered")
+_LEGEND = {
+    "apply": "新文件将入库",
+    "outdated": "仓库已更新将覆盖",
+    "frontmatter_fill": "内容相同仅补归档戳",
+    "drifted": "来源不明的差异将覆盖",
+    "tampered": "vault 手改将被仓库内容覆盖",
+}
+
+_EPILOG = """\
+示例：
+  md-archive --status          看状态（/plan 分类表，零写入）
+  md-archive --all             归档（分级确认后执行；--yes 跳批次确认）
+  md-archive --offline --all   灾备：服务器不可达时本地判定 + 直写 vault
+
+退出码：0=无事/成功 · 3=错误 · 10=有待处理未执行（usage error 恒为 2）
+"""
 
 
 # ── 判定链（§3.5 三哈希三角；--offline 灾备本地执行） ────────────────────
@@ -104,36 +127,53 @@ def build_frontmatter(sha: str, repo: str, rev: str, date: str) -> str:
 
 
 def offline_plan(target: Target, items: list[Item], vault_dir: Path) -> list[dict]:
-    """--offline 灾备判定链：读本地 vault 副本现状，与仓库申报哈希跑六态。"""
+    """--offline 灾备判定链：读本地 vault 副本现状，与仓库申报哈希跑六态。
+
+    显示词汇与在线 /plan 同一套（API 五态名：missing 折进 apply，outdated
+    保留——由 vault_sha 有无区分新建与更新，与 server 投影一致）。
+    """
     rows: list[dict] = []
     for i in items:
         vp = vault_dir / i.dst
         if not vp.is_file():
-            verdict, vault_sha = "missing", None
+            verdict, vault_sha, reason = "missing", None, "vault 无此文件"
         else:
             try:
                 text = normalize_text(vp.read_bytes())
             except (OSError, UnicodeDecodeError):
-                verdict, vault_sha = "drifted", None
+                verdict, vault_sha, reason = "drifted", None, "vault 文件不可读"
             else:
                 fm, body = split_frontmatter(text)
                 vault_sha = archive_sha(body.encode("utf-8"))
                 verdict = classify(i.sha, fm, vault_sha)
-        rows.append({"dst": i.dst, "verdict": verdict, "sha": i.sha,
-                     "vault_sha": vault_sha})
+                reason = _offline_reason(verdict, i.sha, vault_sha)
+        rows.append({"dst": i.dst,
+                     "verdict": "apply" if verdict == "missing" else verdict,
+                     "reason": reason, "sha": i.sha, "vault_sha": vault_sha})
     return rows
 
 
+def _offline_reason(internal: str, repo_sha: str, vault_sha: str | None) -> str:
+    """与 server /plan reason 同词汇（人机同源）。"""
+    if internal == "frontmatter_fill":
+        return "内容一致，缺 archive frontmatter"
+    if internal == "drifted":
+        return "无归档基线且 vault 正文 ≠ 仓库正文"
+    if internal == "tampered":
+        return "vault 正文 ≠ archive_sha"
+    if internal == "outdated":
+        return f"vault 与基线一致但仓库已变（{vault_sha} ≠ {repo_sha}）"
+    return "三方一致"
+
+
 def offline_apply(target: Target, items: list[Item], vault_dir: Path,
-                  rows: list[dict], rev: str) -> int:
-    """--offline 直写：豁免仅限记账/快照/归因（watchdog 兜底记账、无
-    pre-image、不计新鲜度）；守卫与在线等同（分歧态自动覆盖）。"""
+                  approved: list[dict], rev: str) -> int:
+    """--offline 直写已批准的行：豁免仅限记账/快照/归因（watchdog 兜底记账、
+    无 pre-image、不计新鲜度）；守卫与在线等同（分歧态自动覆盖）。"""
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     by_dst = {i.dst: i for i in items}
     failures = 0
-    for r in rows:
-        if r["verdict"] == "uptodate":
-            continue
+    for r in approved:
         item = by_dst[r["dst"]]
         vp = vault_dir / item.dst
         try:
@@ -142,10 +182,9 @@ def offline_apply(target: Target, items: list[Item], vault_dir: Path,
             vp.write_text(build_frontmatter(item.sha, target.name, rev, today) + body,
                           encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
-            print(f"  WRITE-ERROR {item.dst}: {e}", file=sys.stderr)
+            LOG.warning("离线写入失败 %s：%s", item.dst, e)
             failures += 1
-    print(f"offline apply: {len(rows) - sum(1 for r in rows if r['verdict'] == 'uptodate')} "
-          f"written (watchdog-booked, no snapshot/attribution)")
+    print(f"离线执行：写入 {len(approved) - failures} 项（watchdog 记账，无快照/归因）")
     return failures
 
 
@@ -164,16 +203,16 @@ def online_plan(http: httpx.Client, settings: ArchiveSettings, target: Target,
 
 
 def online_apply(http: httpx.Client, settings: ArchiveSettings, target: Target,
-                 items: list[Item], verdicts: dict) -> tuple[int, int]:
+                 items: list[Item], verdicts: dict) -> int:
     """仅 /plan 中 verdict≠uptodate 的项进 /apply；分批 ≤200（APPLY_BATCH_MAX
-    在 core 钉）。返回 (失败项数, 批次数)。"""
+    在 core 钉）。返回失败项数。"""
     from .archive import APPLY_BATCH_MAX
 
     base = settings.server_url
     rev = git_rev(target.repo_path)
     batch_id = _batch_id()
     pending = [i for i in items if verdicts.get(i.dst) not in (None, "uptodate")]
-    failures = batches = 0
+    failures = 0
     for start in range(0, len(pending), APPLY_BATCH_MAX):
         batch = pending[start:start + APPLY_BATCH_MAX]
         payload = []
@@ -181,13 +220,12 @@ def online_apply(http: httpx.Client, settings: ArchiveSettings, target: Target,
             try:
                 content = i.src.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as e:
-                print(f"  READ-ERROR {i.dst}: {e}", file=sys.stderr)
+                LOG.warning("读取失败 %s：%s", i.dst, e)
                 failures += 1
                 continue
             payload.append({"dst": i.dst, "content": content, "sha": i.sha})
         if not payload:
             continue
-        batches += 1
         resp = http.post(
             f"{base}/api/archive/apply", timeout=APPLY_TIMEOUT,
             json={"target": target.name, "git_rev": rev,
@@ -196,29 +234,91 @@ def online_apply(http: httpx.Client, settings: ArchiveSettings, target: Target,
         for r in resp.json().get("results", []):
             if r.get("status") not in ("written", "skipped_uptodate"):
                 failures += 1
-                print(f"  {r.get('status').upper()} {r.get('dst')}: {r.get('detail', '')}",
-                      file=sys.stderr)
+                LOG.warning("server 拒项 %s：%s %s",
+                            r.get("dst"), r.get("status"), r.get("detail", ""))
     http.post(f"{base}/api/archive/heartbeat", timeout=HEARTBEAT_TIMEOUT,
               json={"target": target.name, "batch_id": batch_id,
                     "ok": failures == 0})
-    return failures, batches
+    return failures
 
 
-# ── CLI ──────────────────────────────────────────────────────────────────
+# ── 展示层（在线/离线同一套词汇与格式） ──────────────────────────────────
 
 
-def _print_table(plan: dict) -> int:
-    """打印 /plan 分类表（--stale 的观测投影 = /plan 同源数据）。返回非 uptodate 数。"""
-    pending = 0
+def _online_rows(plan: dict) -> tuple[list[dict], int]:
+    """/plan 响应 → 显示行（apply 按 vault_sha 有无细化为 outdated，与离线
+    同一词汇）。返回 (非 uptodate 行, uptodate 数)。"""
+    rows, up = [], 0
     for v in plan.get("verdicts", []):
-        if v.get("verdict") != "uptodate":
-            pending += 1
-            print(f"  {v.get('verdict'):16s} {v.get('dst')}  {v.get('reason', '')}")
-    counts = plan.get("counts") or {}
-    print(f"counts: {counts or '—'}")
-    if plan.get("pin_drift"):
-        print("WARNING: server reports dst_roots pin drift")
-    return pending
+        verdict = v.get("verdict")
+        if verdict == "uptodate":
+            up += 1
+            continue
+        vault_sha = v.get("vault_sha")
+        rows.append({
+            "dst": v.get("dst"),
+            "verdict": "outdated" if verdict == "apply" and vault_sha else verdict,
+            "reason": v.get("reason", ""),
+            "vault_sha": vault_sha,
+        })
+    return rows, up
+
+
+def _count_buckets(rows: list[dict], up: int) -> dict:
+    """风险分级：新建 / 仓库更新覆盖（含补戳，vault 侧编辑零蒸发）/
+    覆盖 vault 侧编辑（销毁性：tampered+drifted）。"""
+    b = {"up": up, "create": 0, "repo": 0, "destroy": 0}
+    for r in rows:
+        v, has_vault = r["verdict"], r.get("vault_sha") is not None
+        if v == "apply":
+            b["create" if not has_vault else "repo"] += 1
+        elif v in ("outdated", "frontmatter_fill"):
+            b["repo"] += 1
+        elif v in DESTRUCTIVE_VERDICTS:
+            b["destroy"] += 1
+    b["pending"] = b["create"] + b["repo"] + b["destroy"]
+    return b
+
+
+def _counts_line(b: dict) -> str:
+    if b["pending"] == 0:
+        return f"✓ {b['up']} 已是最新 · 待归档 0"
+    return (f"✓ {b['up']} 已是最新 · 待归档 {b['pending']}："
+            f"新建 {b['create']} / 覆盖 {b['repo']} / 销毁性覆盖 {b['destroy']}")
+
+
+def _render_plan(rows: list[dict], up: int, *, pin_drift: bool = False) -> dict:
+    """分类表 + counts 人话行 + 图例行（只列出现的 verdict 词）。"""
+    for r in rows:
+        print(f"  {r['verdict']:16s} {r['dst']}  {r.get('reason', '')}")
+    b = _count_buckets(rows, up)
+    print(_counts_line(b))
+    seen = {r["verdict"] for r in rows}
+    legend = " · ".join(f"{v}={_LEGEND[v]}" for v in _LEGEND_ORDER if v in seen)
+    if legend:
+        print(f"图例：{legend}")
+    if pin_drift:
+        LOG.warning("server 报告 dst_roots pin 漂移（dst 集与首见 pin 不符）")
+    return b
+
+
+def _confirm_summary(b: dict, offline: bool) -> str:
+    tail = "（离线：无快照备份！）" if offline else ""
+    return (f"待应用 {b['pending']} 项：新建 {b['create']} / "
+            f"仓库更新覆盖 {b['repo']} / 覆盖 vault 侧编辑 {b['destroy']}{tail}")
+
+
+def _ask(prompt: str) -> bool:
+    try:
+        return input(prompt).strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def _print_table(plan: dict) -> dict:
+    """--status 的观测投影 = /plan 同源数据。返回 buckets。"""
+    rows, up = _online_rows(plan)
+    return _render_plan(rows, up, pin_drift=bool(plan.get("pin_drift")))
 
 
 def _show_config(config) -> int:
@@ -251,29 +351,40 @@ def _show_config(config) -> int:
     return 0
 
 
+# ── CLI ──────────────────────────────────────────────────────────────────
+
+
 def cli_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="md-archive",
-        description="vault 归档飞轮手动壳（永远 API 客户端；--offline 灾备）")
+        description="vault 归档飞轮手动壳（永远 API 客户端；--offline 灾备）",
+        epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-c", "--config", default="config.yaml")
     parser.add_argument("--target", metavar="NAME",
                         help="manifest.name；缺省 = cwd 归属自动选定")
     parser.add_argument("--server", metavar="URL",
                         help="缺省 = config 的 client.server_url")
     parser.add_argument("--offline", action="store_true",
-                        help="灾备：本地完整判定链 + 直写 vault（豁免仅记账/快照/归因）")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--stale", action="store_true",
-                        help="打印 /plan 分类表（人机同源）")
+                        help="灾备：本地完整判定链 + 直写 vault（豁免仅记账/快照/归因；"
+                             "销毁性覆盖即使 --yes 也逐项确认）")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="只跑 /plan 打印分类表，不执行任何写入（有待归档时退出码 10）")
+    parser.add_argument("--stale", "--status", dest="stale", action="store_true",
+                        help="打印 /plan 分类表（人机同源；--status 为别名）")
     parser.add_argument("--all", action="store_true",
-                        help="plan → 确认 → apply（--yes 跳确认）")
-    parser.add_argument("--yes", action="store_true")
+                        help="plan → 分级确认 → apply（--yes 跳批次确认）")
+    parser.add_argument("--yes", action="store_true",
+                        help="跳过批次确认；--offline 的销毁性覆盖（tampered/drifted）"
+                             "仍需逐项确认")
     parser.add_argument("--show", action="store_true",
                         help="打印归档配置（repos/manifest 映射/门控状态），零网络零写入")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
+
+    if args.yes and not args.all:
+        LOG.warning("--yes 仅在 --all/--offline 写批次时生效，本次无作用")
 
     try:
         config = load_client_config(args.config)
@@ -287,26 +398,39 @@ def cli_main(argv: list[str] | None = None) -> int:
     # 门控独立（r4-P1-3）：enabled 只关自动壳；手动 CLI 绕过。
     settings = archive_settings(config, honor_enabled=False)
     if settings is None or not settings.repos:
-        print("md-archive: no client.archive.repos configured", file=sys.stderr)
+        print("md-archive: 未配置 client.archive.repos", file=sys.stderr)
         return EXIT_ERROR
     if args.server:
         settings.server_url = args.server.rstrip("/")
 
     targets = validate_targets(settings)
     if not targets:
-        print("md-archive: no valid archive targets on this machine", file=sys.stderr)
+        print("md-archive: 本机没有任何可归档仓库（manifest 缺失/畸形/重名）",
+              file=sys.stderr)
         return EXIT_ERROR
 
+    names = "、".join(t.name for t in targets)
     if args.target:
         matches = [t for t in targets if t.name == args.target]
+        if not matches:
+            print(f"md-archive: 未找到名为 '{args.target}' 的仓库；"
+                  f"用 --target NAME 指定（可用：{names}）", file=sys.stderr)
+            return EXIT_ERROR
     else:
         cwd = Path.cwd().resolve()
         matches = [t for t in targets
                    if cwd == t.repo_path.resolve() or t.repo_path.resolve() in cwd.parents]
-    if len(matches) != 1:
-        print(f"md-archive: target not uniquely selectable "
-              f"(have {[t.name for t in targets]})", file=sys.stderr)
-        return EXIT_ERROR
+        if not matches and len(targets) == 1:
+            matches = list(targets)  # 唯一候选无歧义：不要求 cwd 归属（单仓库零摩擦）
+        if not matches:
+            print(f"md-archive: 当前目录不属于任何已配置仓库；"
+                  f"用 --target NAME 指定（可用：{names}）", file=sys.stderr)
+            return EXIT_ERROR
+        if len(matches) > 1:
+            cand = "、".join(t.name for t in matches)
+            print(f"md-archive: 当前目录命中多个仓库（{cand}）；"
+                  f"用 --target NAME 指定其一", file=sys.stderr)
+            return EXIT_ERROR
     target = matches[0]
 
     try:
@@ -316,7 +440,7 @@ def cli_main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
 
     if git_dirty(target.repo_path):
-        print(f"warning: working tree of {target.repo_path} is dirty", file=sys.stderr)
+        LOG.warning("工作区有未提交改动：%s", target.repo_path)
 
     observe_only = args.stale or args.dry_run or not args.all
 
@@ -324,50 +448,59 @@ def cli_main(argv: list[str] | None = None) -> int:
     if args.offline:
         vault_dir = config.vault_dir
         rows = offline_plan(target, items, vault_dir)
-        pending = 0
-        for r in rows:
-            if r["verdict"] != "uptodate":
-                pending += 1
-                print(f"  {r['verdict']:16s} {r['dst']}")
-        print(f"counts: offline, {pending} pending of {len(rows)}")
-        if pending == 0:
+        pending_rows = [r for r in rows if r["verdict"] != "uptodate"]
+        up = len(rows) - len(pending_rows)
+        b = _render_plan(pending_rows, up)
+        if b["pending"] == 0:
             return EXIT_OK
         if observe_only:
             return EXIT_PENDING
-        if not args.yes:
-            try:
-                answer = input(f"apply {pending} items to vault (offline)? [y/N] ")
-            except EOFError:
-                answer = ""
-            if answer.strip().lower() not in ("y", "yes"):
-                print("declined — pending items not executed")
-                return EXIT_PENDING
-        failures = offline_apply(target, items, vault_dir, rows,
+        if not args.yes and not _ask(_confirm_summary(b, offline=True) + "\n确认？[y/N] "):
+            print("已取消——待处理项未执行")
+            return EXIT_PENDING
+        # 离线销毁闸门：tampered/drifted 即使 --yes 也逐项目视确认。
+        approved: list[dict] = []
+        skipped = 0
+        for r in pending_rows:
+            if r["verdict"] in DESTRUCTIVE_VERDICTS:
+                print(f"  ⚠ 销毁性覆盖 {r['dst']} — {r['reason']}")
+                if not _ask("    写入？[y/N] "):
+                    skipped += 1
+                    continue
+            approved.append(r)
+        failures = offline_apply(target, items, vault_dir, approved,
                                  git_rev(target.repo_path))
-        return EXIT_OK if failures == 0 else EXIT_ERROR
+        if failures:
+            return EXIT_ERROR
+        return EXIT_PENDING if skipped else EXIT_OK
 
     # ── 在线：永远 API 客户端；服务器不可达 = 硬失败 ──────────────────────
     try:
         with httpx.Client(timeout=PLAN_TIMEOUT,
                           headers={"X-Archive-Token": settings.api_token}) as http:
             plan = online_plan(http, settings, target, items)
-            pending = _print_table(plan)
-            if pending == 0:
+            b = _print_table(plan)
+            if b["pending"] == 0:
                 return EXIT_OK
             if observe_only:
                 return EXIT_PENDING
-            if not args.yes:
-                try:
-                    answer = input(f"apply {pending} items? [y/N] ")
-                except EOFError:
-                    answer = ""
-                if answer.strip().lower() not in ("y", "yes"):
-                    print("declined — pending items not executed")
-                    return EXIT_PENDING
+            if not args.yes and not _ask(_confirm_summary(b, offline=False) + "\n确认？[y/N] "):
+                print("已取消——待处理项未执行")
+                return EXIT_PENDING
             verdicts = {v.get("dst"): v.get("verdict") for v in plan.get("verdicts", [])}
-            failures, _ = online_apply(http, settings, target, items, verdicts)
-    except (httpx.HTTPError, OSError) as e:
-        print(f"md-archive: server error: {e}", file=sys.stderr)
+            failures = online_apply(http, settings, target, items, verdicts)
+    except httpx.ConnectError:
+        print(f"md-archive: 无法连接服务器 {settings.server_url}", file=sys.stderr)
+        print("服务器没起？可试 --offline 灾备", file=sys.stderr)
+        return EXIT_ERROR
+    except httpx.HTTPStatusError as e:
+        print(f"md-archive: 服务器返回 HTTP {e.response.status_code}"
+              f"（{e.request.url.path}）", file=sys.stderr)
+        return EXIT_ERROR
+    except (httpx.TransportError, OSError) as e:
+        print(f"md-archive: 与服务器通信失败（{settings.server_url}）：{e}",
+              file=sys.stderr)
+        print("服务器没起？可试 --offline 灾备", file=sys.stderr)
         return EXIT_ERROR
     return EXIT_OK if failures == 0 else EXIT_ERROR
 

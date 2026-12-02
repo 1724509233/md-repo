@@ -8,9 +8,9 @@ Pins (spec §5 [v9] client-archiver 钉 + task card ② acceptance):
   skipped, no crash; local duplicate manifest names → both rejected.
 - independent interval cadence (decoupled from poll_interval).
 - uptodate items never upload content (/apply request body pin).
-- ``--stale`` table is the /plan projection (same source).
+- ``--stale``/``--status`` table is the /plan projection (same source).
 - normalization/hash expectations pinned per D3′ (NFC/NFD equal, CRLF equal).
-- CLI exit codes 0/2/3.
+- CLI exit codes 0/3/10 (2 reserved for argparse usage errors).
 """
 from __future__ import annotations
 
@@ -84,11 +84,14 @@ def fake_http(handler):
     return factory
 
 
-def plan_response(hashes, verdict_fn=None):
+def plan_response(hashes, verdict_fn=None, vault_sha_fn=None):
     verdicts = []
     for h in hashes:
         verdict = (verdict_fn or (lambda _: "apply"))(h["dst"])
-        verdicts.append({"dst": h["dst"], "verdict": verdict, "reason": "test"})
+        v = {"dst": h["dst"], "verdict": verdict, "reason": "test"}
+        if vault_sha_fn is not None:
+            v["vault_sha"] = vault_sha_fn(h["dst"])
+        verdicts.append(v)
     counts = {}
     for v in verdicts:
         counts[v["verdict"]] = counts.get(v["verdict"], 0) + 1
@@ -464,12 +467,13 @@ def _write_cli_config(tmp_path: Path, repo: Path, vault: Path | None = None) -> 
     return str(cfg)
 
 
-def _cli_handler(store, verdicts_fn=lambda dst: "apply"):
+def _cli_handler(store, verdicts_fn=lambda dst: "apply", vault_sha_fn=None):
     def handler(req: httpx.Request) -> httpx.Response:
         body = json.loads(req.content)
         store.append((req.url.path, body))
         if req.url.path == "/api/archive/plan":
-            return httpx.Response(200, json=plan_response(body["hashes"], verdicts_fn))
+            return httpx.Response(200, json=plan_response(
+                body["hashes"], verdicts_fn, vault_sha_fn))
         if req.url.path == "/api/archive/apply":
             return httpx.Response(200, json={
                 "batch_id": body["batch_id"],
@@ -487,12 +491,24 @@ def test_cli_stale_is_plan_projection(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ca.httpx, "Client", fake_http(
         _cli_handler(store, lambda dst: "uptodate" if dst.endswith("a.md") else "tampered")))
     code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo", "--stale"])
-    assert code == 2  # 有待处理未执行
+    assert code == 10  # 有待处理未执行（2 恒归 argparse usage error）
     out = capsys.readouterr().out
     assert "tampered" in out and "1-项目/md-repo/AGENTS-snapshot.md" in out
-    assert "counts:" in out
+    assert "✓ 1 已是最新 · 待归档 1：新建 0 / 覆盖 0 / 销毁性覆盖 1" in out
+    assert "图例：tampered=vault 手改将被仓库内容覆盖" in out
     # --stale 与 /plan 同源：只打了 /plan，没有 /apply
     assert [p for p, _ in store] == ["/api/archive/plan"]
+
+
+def test_cli_status_alias_equivalent(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path / "repo")
+    handler = _cli_handler([], lambda dst: "uptodate" if dst.endswith("a.md") else "tampered")
+    outs = []
+    for flag in ("--stale", "--status"):
+        monkeypatch.setattr(ca.httpx, "Client", fake_http(handler))
+        code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo", flag])
+        outs.append((code, capsys.readouterr().out))
+    assert outs[0] == outs[1] and outs[0][0] == 10
 
 
 def test_cli_show_config_lists_repos_and_mappings(tmp_path, monkeypatch, capsys):
@@ -523,10 +539,10 @@ def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     assert cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
                      "--stale"]) == 0
 
-    # 2 — 有待处理未执行（--dry-run）
+    # 10 — 有待处理未执行（--dry-run）
     monkeypatch.setattr(ca.httpx, "Client", fake_http(_cli_handler([])))
     assert cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
-                     "--dry-run"]) == 2
+                     "--dry-run"]) == 10
 
     # 0 — --all --yes 成功
     store = []
@@ -536,13 +552,16 @@ def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     assert [p for p, _ in store] == ["/api/archive/plan", "/api/archive/apply",
                                      "/api/archive/heartbeat"]
 
-    # 3 — 服务器不可达 = 硬失败
+    # 3 — 服务器不可达 = 硬失败（带尝试的 URL + --offline 灾备提示）
     def dead(req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down")
 
     monkeypatch.setattr(ca.httpx, "Client", fake_http(dead))
     assert cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
                      "--stale"]) == 3
+    err = capsys.readouterr().err
+    assert "http://srv.test" in err
+    assert "--offline 灾备" in err
 
 
 def test_cli_target_auto_selected_by_cwd(tmp_path, monkeypatch, capsys):
@@ -567,15 +586,189 @@ def test_cli_offline_full_chain_writes_locally(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(ca.httpx, "Client", lambda *a, **k: pytest.fail(
         "offline must not touch the network"))
+    # 离线销毁闸门：两个销毁项（drifted+tampered）即使 --yes 也逐项确认——全 y
+    prompts: list[str] = []
+    monkeypatch.setattr("builtins.input",
+                        lambda p="": (prompts.append(p), "y")[1])
     code = cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
                      "--target", "md-repo", "--offline", "--all", "--yes"])
     assert code == 0
     out = capsys.readouterr().out
     assert "drifted" in out and "tampered" in out
+    assert sum("写入？[y/N]" in p for p in prompts) == 2  # 逐项目视确认各一次
     # 灾备直写：frontmatter 注入 + 仓库正文；豁免仅记账/快照/归因
     assert dst.read_text(encoding="utf-8").startswith("---\narchive_sha: 5891b5b522d5\n")
     assert "hello\n" in dst.read_text(encoding="utf-8")
-    assert "user edit" not in tampered.read_text(encoding="utf-8")  # 分歧态自动覆盖
+    assert "user edit" not in tampered.read_text(encoding="utf-8")  # 分歧态覆盖
+
+
+def test_cli_offline_yes_still_gates_destructive(tmp_path, monkeypatch, capsys):
+    """离线销毁闸门（方案 A）：--yes 只豁免非销毁类；tampered/drifted 逐项
+    确认，输入 n 该项跳过、批次继续、退出码按 pending（10）算。"""
+    repo = make_repo(tmp_path / "repo")
+    vault = tmp_path / "vault"
+    dst = vault / "1-项目" / "md-repo" / "docs" / "a.md"
+    dst.parent.mkdir(parents=True)
+    dst.write_text("stale copy\n", encoding="utf-8")  # drifted（第一项）
+    tampered = vault / "1-项目" / "md-repo" / "AGENTS-snapshot.md"
+    tampered.write_text(
+        "---\narchive_sha: 000000000000\narchive_repo: md-repo\n---\nuser edit\n",
+        encoding="utf-8")  # tampered（第二项）
+
+    monkeypatch.setattr(ca.httpx, "Client", lambda *a, **k: pytest.fail(
+        "offline must not touch the network"))
+    prompts: list[str] = []
+    answers = iter(["y", "n"])  # 第一项批准，第二项拒绝
+    monkeypatch.setattr("builtins.input",
+                        lambda p="": (prompts.append(p), next(answers))[1])
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--offline", "--all", "--yes"])
+    assert code == 10  # 有项被跳过 → pending
+    assert len(prompts) == 2  # --yes 没能豁免逐项确认
+    out = capsys.readouterr().out
+    assert "销毁性覆盖" in out
+    assert dst.read_text(encoding="utf-8").startswith("---\narchive_sha:")  # 批准的写了
+    assert "user edit" in tampered.read_text(encoding="utf-8")  # 拒绝的跳过未动
+
+
+def test_cli_confirm_prompt_risk_tiers(tmp_path, monkeypatch, capsys):
+    """确认分级：N 新建 / M 仓库更新覆盖 / K 覆盖 vault 侧编辑（离线追加警示）。"""
+    repo = make_repo(tmp_path / "repo")
+
+    def verdict_fn(dst: str) -> str:
+        return "apply" if dst.endswith("a.md") else "tampered"
+
+    def vault_sha_fn(dst: str):
+        return None if dst.endswith("a.md") else "9b21f0a3c8d4"
+
+    monkeypatch.setattr(ca.httpx, "Client", fake_http(
+        _cli_handler([], verdict_fn, vault_sha_fn)))
+    prompts: list[str] = []
+    monkeypatch.setattr("builtins.input",
+                        lambda p="": (prompts.append(p), "n")[1])
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
+                     "--all"])
+    assert code == 10  # 拒绝 → pending
+    assert len(prompts) == 1  # 在线路径有快照兜底：只批次确认一次
+    prompt = prompts[0]
+    assert "新建 1" in prompt and "仓库更新覆盖 0" in prompt
+    assert "覆盖 vault 侧编辑 1" in prompt
+    assert "（离线：无快照备份！）" not in prompt  # 在线无离线警示后缀
+
+
+def test_cli_offline_confirm_prompt_snapshot_warning(tmp_path, monkeypatch, capsys):
+    """离线批次确认文案在 K 项后追加「（离线：无快照备份！）」。"""
+    repo = make_repo(tmp_path / "repo")
+    vault = tmp_path / "vault"
+    (vault / "1-项目" / "md-repo").mkdir(parents=True)  # 全部 missing → 非销毁类
+    monkeypatch.setattr(ca.httpx, "Client", lambda *a, **k: pytest.fail("no network"))
+    prompts: list[str] = []
+    monkeypatch.setattr("builtins.input",
+                        lambda p="": (prompts.append(p), "n")[1])
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--offline", "--all"])
+    assert code == 10
+    assert "覆盖 vault 侧编辑 0（离线：无快照备份！）" in prompts[0]
+
+
+def test_cli_target_zero_match_honest_message(tmp_path, monkeypatch, capsys):
+    """多仓库且 cwd 不在任何仓库内 → 不自动选，报错措辞诚实并给指引。"""
+    outside = tmp_path / "somewhere-else"
+    outside.mkdir()
+    repo1 = make_repo(tmp_path / "r1")
+    other_manifest = MANIFEST.replace("md-repo", "other-repo").format()
+    repo2 = make_repo(tmp_path, name="repo2", manifest=other_manifest)
+    monkeypatch.setattr(ca.httpx, "Client", lambda *a, **k: pytest.fail("no network"))
+    cfg = _write_cli_config(tmp_path, repo1)
+    src = open(cfg, encoding="utf-8").read().replace(
+        f"repos: ['{repo1}']", f"repos: ['{repo1}', '{repo2}']")
+    open(cfg, "w", encoding="utf-8").write(src)
+    monkeypatch.chdir(outside)
+    code = cli_main(["-c", cfg, "--stale"])
+    assert code == 3
+    err = capsys.readouterr().err
+    assert "当前目录不属于任何已配置仓库" in err
+    assert "用 --target NAME 指定（可用：" in err
+
+
+def test_cli_single_repo_auto_selected_outside_cwd(tmp_path, monkeypatch, capsys):
+    """唯一候选无歧义：cwd 不在仓库内也直接选中（单仓库零摩擦）。"""
+    outside = tmp_path / "somewhere-else"
+    outside.mkdir()
+    repo = make_repo(tmp_path / "repo")
+    store = []
+    monkeypatch.setattr(ca.httpx, "Client", fake_http(
+        _cli_handler(store, lambda dst: "uptodate")))
+    monkeypatch.chdir(outside)
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--stale"])
+    assert code == 0
+    assert [p for p, _ in store] == ["/api/archive/plan"]
+
+
+def test_cli_yes_without_all_warns(tmp_path, monkeypatch, capsys, caplog):
+    repo = make_repo(tmp_path / "repo")
+    monkeypatch.setattr(ca.httpx, "Client", fake_http(
+        _cli_handler([], lambda dst: "uptodate")))
+    import logging
+    with caplog.at_level(logging.WARNING, logger="md-archive"):
+        code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo",
+                         "--yes", "--stale"])
+    assert code == 0
+    assert any("--yes 仅在 --all/--offline 写批次时生效" in r.message
+               for r in caplog.records)
+
+
+def test_online_offline_counts_same_format(tmp_path, monkeypatch, capsys):
+    """在线/离线同一套词汇与格式：counts 行逐字一致。"""
+    repo = make_repo(tmp_path / "repo")
+    vault = tmp_path / "vault"
+    dst = vault / "1-项目" / "md-repo" / "docs" / "a.md"
+    dst.parent.mkdir(parents=True)
+    dst.write_text("stale copy\n", encoding="utf-8")  # drifted
+    tampered = vault / "1-项目" / "md-repo" / "AGENTS-snapshot.md"
+    tampered.write_text(
+        "---\narchive_sha: 000000000000\narchive_repo: md-repo\n---\nuser edit\n",
+        encoding="utf-8")  # tampered
+
+    def verdict_fn(dst: str) -> str:
+        return "drifted" if dst.endswith("a.md") else "tampered"
+
+    def vault_sha_fn(dst: str) -> str:
+        return "aaaaaaaaaaaa" if dst.endswith("a.md") else "bbbbbbbbbbbb"
+
+    # 在线
+    monkeypatch.setattr(ca.httpx, "Client", fake_http(
+        _cli_handler([], verdict_fn, vault_sha_fn)))
+    assert cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--status"]) == 10
+    online = capsys.readouterr().out
+    # 离线
+    monkeypatch.setattr(ca.httpx, "Client", lambda *a, **k: pytest.fail("no network"))
+    assert cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--status", "--offline"]) == 10
+    offline = capsys.readouterr().out
+
+    def counts_line(text: str) -> str:
+        return next(ln for ln in text.splitlines() if "待归档" in ln)
+
+    assert counts_line(online) == counts_line(offline)
+    assert "✓ 0 已是最新 · 待归档 2：新建 0 / 覆盖 0 / 销毁性覆盖 2" in counts_line(online)
+    # 离线表不用 missing，统一 API verdict 名（missing 折进 apply）
+    assert "missing" not in offline
+
+
+def test_ds_store_junk_files_skipped_silently(tmp_path, caplog):
+    import logging
+    repo = make_repo(tmp_path / "junk")
+    (repo / "docs" / ".DS_Store").write_bytes(b"junk")
+    (repo / "docs" / "Thumbs.db").write_bytes(b"junk")
+    (repo / "docs" / "desktop.ini").write_bytes(b"junk")
+    with caplog.at_level(logging.DEBUG):
+        items = collect_items(repo, load_manifest(repo))
+    names = {i.src.name for i in items}
+    assert names == {"a.md", "AGENTS.md"}  # 垃圾文件不入库
+    assert not any("DS_Store" in r.message or "Thumbs" in r.message
+                   or "desktop.ini" in r.message for r in caplog.records)  # 也不告警
 
 
 def test_cli_declined_confirmation_is_pending(tmp_path, monkeypatch, capsys):
@@ -584,5 +777,16 @@ def test_cli_declined_confirmation_is_pending(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ca.httpx, "Client", fake_http(_cli_handler(store)))
     monkeypatch.setattr("builtins.input", lambda *a: "n")
     code = cli_main(["-c", _write_cli_config(tmp_path, repo), "--target", "md-repo", "--all"])
-    assert code == 2
+    assert code == 10
     assert [p for p, _ in store] == ["/api/archive/plan"]  # 未执行 apply
+
+
+def test_cli_help_epilog_examples_and_exit_codes(tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli_main(["--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "--status" in out          # --stale 别名可见
+    assert "--dry-run" in out and "--yes" in out
+    assert "示例" in out and "灾备" in out
+    assert "10=有待处理未执行" in out  # 退出码表
