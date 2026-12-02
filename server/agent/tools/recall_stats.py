@@ -23,7 +23,7 @@ from .tool import Tool, ToolContext
 class RecallStatsArgs(BaseModel):
     """Recall quality over a window: zero-hit / low-score / click signals,
     with the previous window as trend baseline."""
-    days: int = Field(default=30, description="Lookback window in days (the previous window of the same length is the trend baseline)")
+    days: int = Field(default=7, description="Lookback window in days (the previous window of the same length is the trend baseline)")
     half_life_days: float = Field(default=30.0, description="Time-decay half-life in days (demand-coverage weights)")
 
 

@@ -21,7 +21,7 @@ from .tool import Tool, ToolContext
 class RecallFeedbackStatsArgs(BaseModel):
     """Answer quality over a window: useful rate, citation grounding,
     cited-clicked share, ungrounded-citation signal."""
-    days: int = Field(default=30, description="Lookback window in days")
+    days: int = Field(default=7, description="Lookback window in days")
 
 
 UNGROUNDED_CAP = 5  # ungrounded docs listed per signal (spec §1.5)

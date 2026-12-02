@@ -61,31 +61,6 @@ ai:
 # v2 法律层（LLM 角色）：tools 必须显式声明（无 fail-open 默认）；tools 含提案工具族
 # （别名 propose 或任一 propose_*）必须配 verbs；提案族与 write_doc 不得同持（ADR-0004 分界线）。executor 角色豁免。
 background_agents:
-  # 角色 = 索引维护 + 冗余观察（bgagent 通道无删除权、白名单无移动权，v2 法律层；
-  # 合并/搬动 = 人的动作，角色只产「建议合并/移动」清单）
-  - name: "笔记整理"
-    alias: notes-organizer
-    enabled: true
-    cron: "0 3 * * *"                # 5 段标准 cron，server 时区
-    target_dir: notes                 # 写操作 scope（vault 相对路径）
-    prompt: server/prompts/notes-organizer.md   # 相对 config.yaml 所在目录
-    report_dir: ""                    # 空 = <target_dir>/.reports/<alias>/
-    max_rounds: 30
-    timeout_s: 1800
-    tools: [read_doc, search_docs, list_files, recent_changes,
-            get_related_docs, recall_stats, write_doc]   # v2 法律层：必须显式声明
-    model:                            # 独立 provider 配置（必填，不复用 ai 段）
-      provider: openai
-      model_id: qwen2.5:14b
-      base_url: "http://localhost:11434/v1"
-      api_key: ""
-      context_window: 16384
-      max_tokens: 4096
-      temperature: 0.7
-      # 采样参数（top_p / top_k / frequency_penalty / presence_penalty /
-      # reasoning_effort / thinking_token_budget）同 ai: 段语义：缺省 = 不下发；
-      # 注释示例见下方 abort-analyzer 条目的 model 段
-
   # ── 记忆运行时：碎片整理（consolidator，示例，取消注释启用）─────────────
   # 夜巡消化近期人类通道的碎片；唯一写动作 = propose 工具（零文件落：
   # suggestions/ 无投影文件、无账本行，v2a D25）。分界线：提案角色不持直写（ADR-0004）。
@@ -151,7 +126,7 @@ background_agents:
   #   enabled: true
   #   cron: "*/30 * * * *"
   #   target_dir: .
-  #   prompt: server/prompts/consolidator.md   # 不加载，仅满足格式校验
+  #   prompt: server/prompts/executor.md   # 不加载，仅满足格式校验
   #   report_dir: .reports/executor
   #   is_executor: true
   #   model:
@@ -163,8 +138,8 @@ background_agents:
 # ── 记忆运行时：召回诊断（sentinel，示例，取消注释启用）──────────────────
 # 召回治理：旁路读取 recall 遥测（不经检索接口）、分桶判断，产**只读报告**
 # （「N 篇 90 天未动，建议归档」——v2：archive 动词退役，自动化不搬用户区文件，
-# 搬动 = 人在 Obsidian 拖）。报告通道（ADR-0004）：write_doc 写机器区
-# index/reports/sentinel/YYYY-MM-DD.md；不产提案、不持提案工具族（分界线）。
+# 搬动 = 人在 Obsidian 拖）。报告通道（ADR-0004，2026-12-02 纯输出修订）：角色
+# 纯只读、零写动词，末轮输出由框架机械捕获进 report_dir（.reports/sentinel/）。
 # trigger.source: recall = 从召回账本武装（metric: failed_or_low = 失败查询
 # + 低分命中计数，合成流量不计入）；cron 保留为每周心跳（复盘不靠自觉）。
 # tools 白名单 = 行为维度授权（v2 法律层：必须显式声明，无 fail-open 默认）。
@@ -172,7 +147,7 @@ background_agents:
 #   alias: sentinel
 #   enabled: true
 #   cron: "0 9 * * 1"                 # 周一 09:00 每周心跳
-#   target_dir: index                 # 报告通道写边界 = 机器区（ADR-0004）
+#   target_dir: index                 # 名义 scope（纯只读角色，无写工具）
 #   prompt: server/prompts/sentinel.md
 #   report_dir: .reports/sentinel
 #   max_rounds: 30
@@ -185,7 +160,7 @@ background_agents:
 #     arm_count: 10
 #     min_interval_h: 24
 #   tools: [read_doc, search_docs, list_files, recent_changes,
-#           get_related_docs, recall_stats, recall_feedback_stats, write_doc]   # 报告通道：write_doc 仅写 index/ 只读报告；不持任何 propose_*（recall_stats = 召回质量 / recall_feedback_stats = 回答质量，D23）
+#           get_related_docs, recall_stats, recall_feedback_stats]   # 纯只读七件套（2026-12-02 报告通道纯输出修订）：零写动词、零提案动词（recall_stats = 召回质量 / recall_feedback_stats = 回答质量，D23）
 #   model:
 #     provider: openai
 #     model_id: qwen2.5:14b
@@ -193,14 +168,14 @@ background_agents:
 #     api_key: ""
 #
 # ── 记忆运行时：历史回顾（narrator，示例，取消注释启用）──────────────────
-# 周频纯 cron 心跳（无 trigger）：读 changelog + 近期情景，write_doc 产只读周报
-# index/reports/narrator/YYYY-MM-DD.md（daily slot 幂等覆盖）。报告通道（ADR-0004）：
-# 不产提案、不持提案工具族（ADR-0004 分界线；周期性问题 = 进周报待人处理）。
+# 纯 cron 心跳（无 trigger）：读 changelog + 近期情景，产出回顾报告正文。
+# 报告通道（ADR-0004，2026-12-02 纯输出修订）：角色纯只读、零写动词，末轮输出由
+# 框架机械捕获进 report_dir（.reports/narrator/）成只读报告；周期性问题 = 进报告待人处理。
 # - name: "历史回顾"
 #   alias: narrator
 #   enabled: true
 #   cron: "0 10 * * 0"                # 周日 10:00 周报
-#   target_dir: index                 # 报告通道写边界 = 机器区（ADR-0004）
+#   target_dir: index                 # 名义 scope（纯只读角色，无写工具）
 #   prompt: server/prompts/narrator.md
 #   report_dir: .reports/narrator
 #   max_rounds: 30
@@ -208,7 +183,7 @@ background_agents:
 #   budget_runs_per_day: 1
 #   budget_max_proposals: 0
 #   tools: [read_doc, search_docs, list_files, recent_changes,
-#           get_related_docs, recall_stats, list_proposals, write_doc]   # 读×7 + write_doc（报告通道）；不持任何 propose_*；list_proposals = 积压/失败计数单源
+#           get_related_docs, recall_stats, list_proposals]   # 纯只读（2026-12-02 报告通道纯输出修订）；list_proposals = 积压/失败计数单源
 #   model:
 #     provider: openai
 #     model_id: qwen2.5:14b
