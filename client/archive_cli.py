@@ -65,11 +65,12 @@ _LEGEND = {
 
 _EPILOG = """\
 示例：
-  md-archive --status          看状态（/plan 分类表，零写入）
-  md-archive --all             归档（分级确认后执行；--yes 跳批次确认）
-  md-archive --offline --all   灾备：服务器不可达时本地判定 + 直写 vault
+  md-archive                     看状态（分类表，零写入；任意目录可敲）
+  md-archive --all               归档（按风险分级确认后执行；--yes 跳批次确认）
+  md-archive --offline --all     灾备：服务器不可达时本地检查 + 直写 vault
+  md-archive --show              看配置（哪些仓库、各自归档到哪里）
 
-退出码：0=无事/成功 · 3=错误 · 10=有待处理未执行（usage error 恒为 2）
+退出码：0=无事/成功 · 3=错误 · 10=有待归档未执行（参数用法错误恒为 2）
 """
 
 
@@ -184,7 +185,8 @@ def offline_apply(target: Target, items: list[Item], vault_dir: Path,
         except (OSError, UnicodeDecodeError) as e:
             LOG.warning("离线写入失败 %s：%s", item.dst, e)
             failures += 1
-    print(f"离线执行：写入 {len(approved) - failures} 项（watchdog 记账，无快照/归因）")
+    print(f"离线执行：已写入 {len(approved) - failures} 项"
+          "（未经服务器：无快照备份，变更将由服务器自动补记）")
     return failures
 
 
@@ -328,7 +330,7 @@ def _show_config(config) -> int:
     if not isinstance(section, dict) or not section:
         print("client.archive: <未配置>（归档关闭）")
         return 0
-    print(f"enabled: {bool(section.get('enabled'))}（自动壳门控；手动 CLI 不受限）")
+    print(f"enabled: {bool(section.get('enabled'))}（仅控制自动定时归档；手动命令不受影响）")
     print(f"interval_minutes: {section.get('interval_minutes', DEFAULT_INTERVAL_MINUTES)}")
     print(f"api_token: {'已配置' if section.get('api_token') else '<空——API 面不存在>'}")
     repos = section.get("repos") or []
@@ -357,27 +359,30 @@ def _show_config(config) -> int:
 def cli_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="md-archive",
-        description="vault 归档飞轮手动壳（永远 API 客户端；--offline 灾备）",
+        description="把 git 仓库里的 markdown 文档单向归档进知识库（vault）："
+                    "仓库是唯一权威，知识库只是归档副本。默认只读检查，"
+                    "写入需 --all 确认；--offline 为服务器不可达时的灾备直写。",
         epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-c", "--config", default="config.yaml")
+    parser.add_argument("-c", "--config", default="config.yaml",
+                        help="配置文件路径（缺省 config.yaml）")
     parser.add_argument("--target", metavar="NAME",
-                        help="manifest.name；缺省 = cwd 归属自动选定")
+                        help="只处理指定仓库（名字见 --show；缺省自动选定）")
     parser.add_argument("--server", metavar="URL",
-                        help="缺省 = config 的 client.server_url")
+                        help="服务器地址（缺省取配置里的 client.server_url）")
     parser.add_argument("--offline", action="store_true",
-                        help="灾备：本地完整判定链 + 直写 vault（豁免仅记账/快照/归因；"
-                             "销毁性覆盖即使 --yes 也逐项确认）")
+                        help="灾备：服务器不参与，本地检查并直接写入 vault"
+                             "（无快照备份；覆盖 vault 侧手改必须逐项确认）")
     parser.add_argument("--dry-run", action="store_true",
-                        help="只跑 /plan 打印分类表，不执行任何写入（有待归档时退出码 10）")
-    parser.add_argument("--stale", "--status", dest="stale", action="store_true",
-                        help="打印 /plan 分类表（人机同源；--status 为别名）")
+                        help="只打印分类表预览，不写入任何文件"
+                             "（有待归档项时退出码 10）")
+    parser.add_argument("--status", "--stale", dest="stale", action="store_true",
+                        help="打印归档状态分类表（只读，零写入）")
     parser.add_argument("--all", action="store_true",
-                        help="plan → 分级确认 → apply（--yes 跳批次确认）")
+                        help="执行归档：检查 → 按风险分级确认 → 写入")
     parser.add_argument("--yes", action="store_true",
-                        help="跳过批次确认；--offline 的销毁性覆盖（tampered/drifted）"
-                             "仍需逐项确认")
+                        help="跳过批次确认；灾备模式下覆盖 vault 手改仍需逐项确认")
     parser.add_argument("--show", action="store_true",
-                        help="打印归档配置（repos/manifest 映射/门控状态），零网络零写入")
+                        help="打印归档配置（仓库清单/归档映射/开关状态），零网络零写入")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.WARNING,

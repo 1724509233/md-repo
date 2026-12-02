@@ -789,4 +789,4 @@ def test_cli_help_epilog_examples_and_exit_codes(tmp_path, capsys):
     assert "--status" in out          # --stale 别名可见
     assert "--dry-run" in out and "--yes" in out
     assert "示例" in out and "灾备" in out
-    assert "10=有待处理未执行" in out  # 退出码表
+    assert "10=有待归档未执行" in out  # 退出码表
