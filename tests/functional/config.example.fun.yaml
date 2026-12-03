@@ -58,7 +58,7 @@ background_agents:
       arm_count: 1
       min_interval_h: 0.001           # 解析器无下限；3.6s 冷却足够连续重复
     tools: [read_doc, search_docs, list_files, recent_changes,
-            get_related_docs, recall_stats, recall_feedback_stats]   # 只读：无 propose_*、无写工具（白名单 = config.example.yaml sentinel 段；D23 两工具）
+            get_related_docs, recall_stats]   # 纯只读六件套（镜像 config.example.yaml sentinel 段；v3 评级缓上，回答质量统计工具下架——recall_stats = 召回质量原始统计）：零写动词、零提案动词
     model:
       provider: openai
       model_id: mock

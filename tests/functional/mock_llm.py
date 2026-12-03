@@ -6,8 +6,10 @@ Scripted playbooks, selected by the request's system prompt:
   - turn 0: tool_call ``recall_stats`` {"days": 30}   (recall telemetry v3
     raw read face: window counts / failed-query ledger / full-history
     exposure ledger — raw numbers by dimension, zero judgment)
-  - turn 1: tool_call ``recall_feedback_stats`` {"days": 30}   (answer
-    quality: useful / grounded / cited-clicked, D23 split)
+  - turn 1: tool_call ``recall_stats`` {"days": 90}   (longer window over the
+    SAME raw face — days only governs the Window/Failed blocks; the exposure
+    ledger is full-history regardless; recall_feedback_stats is off the
+    sentinel whitelist — v3 spec §6, rating face deferred)
   - turn 2: text — read-only governance report per server/prompts/sentinel.md
     (v2: the archive verb is retired, the sentinel files no proposals; the
     report names the cold docs and says the move is a human drag in Obsidian)
@@ -98,15 +100,15 @@ def consolidator_propose_args() -> dict:
 
 def _script(role: str, turn: int) -> tuple[str, str, dict] | str:
     """Return ("tool", name, args) for tool turns, or summary text once the
-    script's tool turns are exhausted (v2: the sentinel reads BOTH quality
-    faces — recall_stats = recall quality, recall_feedback_stats = answer
-    quality (D23) — then stops with a read-only report; it files no
-    proposals)."""
+    script's tool turns are exhausted (v3: the sentinel reads the ONE raw
+    telemetry face — recall_stats, twice at different windows; the answer-
+    quality face recall_feedback_stats is off its whitelist, v3 spec §6 —
+    then stops with a read-only report; it files no proposals)."""
     if role == "sentinel":
         if turn == 0:
             return ("tool", "recall_stats", {"days": 30})
         if turn == 1:
-            return ("tool", "recall_feedback_stats", {"days": 30})
+            return ("tool", "recall_stats", {"days": 90})
         return sentinel_report_text()
     if turn == 0:
         return ("tool", "recent_changes", {"source": "web", "since": "24h", "limit": 50})
@@ -271,45 +273,71 @@ def _simulate(role: str) -> list[dict]:
               else "你是 consolidator（记忆固化者）。")
     msgs = [{"role": "system", "content": system},
             {"role": "user", "content": f"开始整理 suggestions/"}]
+    # Canned tool results, one (tool_name, content) entry PER SCRIPT TURN
+    # (lockstep with _script: the canned table must render faithfully for the
+    # args that turn sends — e.g. the days=90 call gets 90d window headers).
     tool_results = {
-        "sentinel": {
-            # v3 表形（spec 2026-12-03 §4：原始统计、按维度、零判断）。与
-            # scratch-vault seed 一致（seed.py recall 两行）：web 1 命中
-            # （notes/cold-doc.md score 0.1, strict）+ sentinel 1 零命中
-            # （"不存在的查询", strict）→ 窗口 web 1 / sentinel 1 查询、
-            # zero-hit 只在 sentinel；失败查询 1 组（轨迹仅终档 strict，
-            # count=1 省 ×1）；曝光账反映那条命中（h1、last=命中 ts、never 0）。
-            # 真实 run 里曝光账以 files 表为准，块内容随 scratch vault 的索引
-            # 状态而变；此处 ts 为示意占位。
-            "recall_stats": ("== Window 30d (vs prev 30d) ==\n"
-                             "queries:  web 1, sentinel 1          | prev: web 0, sentinel 0\n"
-                             "zero-hit: web 0, sentinel 1          | prev: web 0, sentinel 0\n"
-                             "\n"
-                             "== Failed queries (共 1 个，列 top 1 by repeats) ==\n"
-                             "1× \"不存在的查询\"  sentinel×1, 轨迹 strict, 最近 12-03 09:00\n"
-                             "\n"
-                             "== Exposure ledger (全史口径; oldest non-synthetic exposure "
-                             "first; never 共 0 篇，列 1 篇) ==\n"
-                             "notes/cold-doc.md  h1 od0 syn0  clicks 0  last 12-02 12:00\n"
-                             "\n"
-                             "== Dir rollup (共 1 个目录; 30d 内零曝光 / 全史从未曝光) ==\n"
-                             "notes: 0 / 0\n"
-                             "\n"
-                             "defs:     h=human(web检索) od=on_demand(agent任务检索) "
-                             "syn=synthetic(后台角色)\n"
-                             "          clicks 仅含 web 端；机器读与 Obsidian 阅读不记账\n"
-                             "          轨迹=同查询全部执行行的终档序列（含成功行，成功标\"(中)\"；"
-                             "连续同档折叠）\n"
-                             "          曝光账为全史口径（计数与 last 均不限窗），Window 头仅辖上两块"),
-            "recall_feedback_stats": ("No answer feedback in window. No "
-                                      "answers have been rated (useful / "
-                                      "not-useful) yet."),
-        },
-        "consolidator": {
-            "recent_changes": "14:05 web       create   notes/cold-doc.md",
-            "propose_summary": "proposal #1 created → "
-                       f"{_CONSOL_PROPOSAL_PATH} (status: awaiting_review)",
-        },
+        "sentinel": [
+            # turn 0: recall_stats {"days": 30}. v3 表形（spec 2026-12-03
+            # §4：原始统计、按维度、零判断）。与 scratch-vault seed 一致
+            # （seed.py recall 两行）：web 1 命中（notes/cold-doc.md score
+            # 0.1, strict）+ sentinel 1 零命中（"不存在的查询", strict）→
+            # 窗口 web 1 / sentinel 1 查询、zero-hit 只在 sentinel；失败查询
+            # 1 组（轨迹仅终档 strict，count=1 省 ×1）；曝光账反映那条命中
+            # （h1、last=命中 ts、never 0）。真实 run 里曝光账以 files 表为
+            # 准，块内容随 scratch vault 的索引状态而变；此处 ts 为示意占位。
+            ("recall_stats",
+             "== Window 30d (vs prev 30d) ==\n"
+             "queries:  web 1, sentinel 1          | prev: web 0, sentinel 0\n"
+             "zero-hit: web 0, sentinel 1          | prev: web 0, sentinel 0\n"
+             "\n"
+             "== Failed queries (共 1 个，列 top 1 by repeats) ==\n"
+             "1× \"不存在的查询\"  sentinel×1, 轨迹 strict, 最近 12-03 09:00\n"
+             "\n"
+             "== Exposure ledger (全史口径; oldest non-synthetic exposure "
+             "first; never 共 0 篇，列 1 篇) ==\n"
+             "notes/cold-doc.md  h1 od0 syn0  clicks 0  last 12-02 12:00\n"
+             "\n"
+             "== Dir rollup (共 1 个目录; 30d 内零曝光 / 全史从未曝光) ==\n"
+             "notes: 0 / 0\n"
+             "\n"
+             "defs:     h=human(web检索) od=on_demand(agent任务检索) "
+             "syn=synthetic(后台角色)\n"
+             "          clicks 仅含 web 端；机器读与 Obsidian 阅读不记账\n"
+             "          轨迹=同查询全部执行行的终档序列（含成功行，成功标\"(中)\"；"
+             "连续同档折叠）\n"
+             "          曝光账为全史口径（计数与 last 均不限窗），Window 头仅辖上两块"),
+            # turn 1: recall_stats {"days": 90}. 同一 seed 两行在 90d 窗下的
+            # 忠实渲染：seed 行都在窗内 → 计数同 30d 版；曝光账全史口径、
+            # 与窗无关 → 块同文。差异只在两处窗头——正是 v3 的窗语义
+            # （days 仅辖 Window/Failed 两块）。
+            ("recall_stats",
+             "== Window 90d (vs prev 90d) ==\n"
+             "queries:  web 1, sentinel 1          | prev: web 0, sentinel 0\n"
+             "zero-hit: web 0, sentinel 1          | prev: web 0, sentinel 0\n"
+             "\n"
+             "== Failed queries (共 1 个，列 top 1 by repeats) ==\n"
+             "1× \"不存在的查询\"  sentinel×1, 轨迹 strict, 最近 12-03 09:00\n"
+             "\n"
+             "== Exposure ledger (全史口径; oldest non-synthetic exposure "
+             "first; never 共 0 篇，列 1 篇) ==\n"
+             "notes/cold-doc.md  h1 od0 syn0  clicks 0  last 12-02 12:00\n"
+             "\n"
+             "== Dir rollup (共 1 个目录; 90d 内零曝光 / 全史从未曝光) ==\n"
+             "notes: 0 / 0\n"
+             "\n"
+             "defs:     h=human(web检索) od=on_demand(agent任务检索) "
+             "syn=synthetic(后台角色)\n"
+             "          clicks 仅含 web 端；机器读与 Obsidian 阅读不记账\n"
+             "          轨迹=同查询全部执行行的终档序列（含成功行，成功标\"(中)\"；"
+             "连续同档折叠）\n"
+             "          曝光账为全史口径（计数与 last 均不限窗），Window 头仅辖上两块"),
+        ],
+        "consolidator": [
+            ("recent_changes", "14:05 web       create   notes/cold-doc.md"),
+            ("propose_summary", "proposal #1 created → "
+                                f"{_CONSOL_PROPOSAL_PATH} (status: awaiting_review)"),
+        ],
     }[role]
     turn = 0
     while True:
@@ -317,13 +345,18 @@ def _simulate(role: str) -> list[dict]:
         if isinstance(spec, str):
             break
         _kind, name, args = spec
+        canned_name, canned = tool_results[turn]
+        if canned_name != name:
+            raise AssertionError(
+                f"script/canned lockstep broken: turn {turn} calls {name!r} "
+                f"but canned entry is {canned_name!r}")
         tc_id = f"call_mock_{turn + 1}"
         msgs.append({"role": "assistant", "content": None, "tool_calls": [
             {"id": tc_id, "type": "function",
              "function": {"name": name,
                           "arguments": json.dumps(args, ensure_ascii=False)}}]})
         msgs.append({"role": "tool", "tool_call_id": tc_id,
-                     "content": tool_results[name]})
+                     "content": canned})
         turn += 1
     return msgs
 
