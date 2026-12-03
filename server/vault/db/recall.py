@@ -534,148 +534,12 @@ def recall_log_rows_since(conn: sqlite3.Connection, since: float,
     ).fetchall()]
 
 
-# ── Card 8 sink: the recall_stats window aggregate ────────────────────────
-
-
-def window_metrics(conn: sqlite3.Connection, since: float, until: float,
-                   half_life_days: float) -> dict:
-    """All recall-QUALITY §1.5 formulas over (since, until] (spec
-    2026-11-13 §1.5; card 8 sink of the recall_stats tool's whole
-    ``_window_metrics`` — SQL AND the Python-side decay-weight aggregation /
-    leak judgment move together, the same SQL+Python aggregate shape as
-    ``click_stats`` / ``doc_traffic`` above; the tool keeps rendering and
-    signals only). Query counts by source, zero-hit rate (overall + per
-    source), low-score rate, exposed docs, consumed share, CTR@5, and the
-    per-doc aggregates the signals need."""
-    q_rows = conn.execute(
-        "SELECT source, hits FROM recall_queries WHERE ts > ? AND ts <= ?",
-        (since, until),
-    ).fetchall()
-    n_queries = len(q_rows)
-    n_failed = sum(1 for r in q_rows if r["hits"] == 0)
-    by_source: dict[str, dict] = {}
-    for r in q_rows:
-        s = by_source.setdefault(r["source"] or "", {"q": 0, "f": 0})
-        s["q"] += 1
-        if r["hits"] == 0:
-            s["f"] += 1
-
-    n_log = conn.execute(
-        "SELECT count(*) FROM recall_log WHERE ts > ? AND ts <= ?",
-        (since, until),
-    ).fetchone()[0]
-    # Same predicate as scan_recall_arming (score < 0.2, non-synthetic)
-    # — the wakeup signal and its read face share one predicate.
-    n_low = conn.execute(
-        "SELECT count(*) FROM recall_log "
-        "WHERE ts > ? AND ts <= ? AND score < 0.2 AND traffic != 'synthetic'",
-        (since, until),
-    ).fetchone()[0]
-
-    # Exposed docs (≥1 hit) and consumed docs (≥1 click), per window.
-    hit_paths = {r["path"] for r in conn.execute(
-        "SELECT DISTINCT path FROM recall_log WHERE ts > ? AND ts <= ?",
-        (since, until),
-    ).fetchall()}
-    click_paths = {r["path"] for r in conn.execute(
-        "SELECT DISTINCT path FROM recall_clicks WHERE ts > ? AND ts <= ?",
-        (since, until),
-    ).fetchall()}
-    exposed = len(hit_paths)
-    consumed = len(hit_paths & click_paths)
-
-    # CTR@5 (§4.5): clicks landing in the source search's top-5 /
-    # all attributed (ranked) clicks.
-    ranked = conn.execute(
-        "SELECT count(*) FROM recall_clicks "
-        "WHERE ts > ? AND ts <= ? AND rank IS NOT NULL",
-        (since, until),
-    ).fetchone()[0]
-    top5 = conn.execute(
-        "SELECT count(*) FROM recall_clicks "
-        "WHERE ts > ? AND ts <= ? AND rank IS NOT NULL AND rank <= 5",
-        (since, until),
-    ).fetchone()[0]
-
-    # Per-doc hits + decayed tier weights (demand-coverage signal).
-    now = time.time()
-    doc_rows = conn.execute(
-        "SELECT path, traffic, ts FROM recall_log "
-        "WHERE ts > ? AND ts <= ? ORDER BY ts DESC",
-        (since, until),
-    ).fetchall()
-    docs: dict[str, dict] = {}
-    for r in doc_rows:
-        d = docs.get(r["path"])
-        if d is None:
-            d = docs[r["path"]] = {"hits": 0, "human_w": 0.0,
-                                   "on_demand_w": 0.0}
-        d["hits"] += 1
-        decay = 0.5 ** (((now - r["ts"]) / 86400) / half_life_days)
-        if r["traffic"] == "human":
-            d["human_w"] += decay
-        elif r["traffic"] == "on_demand":
-            d["on_demand_w"] += decay
-    click_counts = {r["path"]: r["c"] for r in conn.execute(
-        "SELECT path, count(*) AS c FROM recall_clicks "
-        "WHERE ts > ? AND ts <= ? GROUP BY path",
-        (since, until),
-    ).fetchall()}
-
-    # Failed queries: per normalized query, per source (repeat failures)
-    # + evidence rows (newest first).
-    failed_rows = conn.execute(
-        "SELECT ts, source, query, recall FROM recall_queries "
-        "WHERE hits = 0 AND ts > ? AND ts <= ? ORDER BY ts DESC",
-        (since, until),
-    ).fetchall()
-    fail_by_query: dict[str, dict] = {}
-    for r in failed_rows:
-        q = (r["query"] or "").strip().lower()
-        entry = fail_by_query.setdefault(
-            q, {"count": 0, "sources": {}, "evidence": []})
-        entry["count"] += 1
-        src = r["source"] or ""
-        entry["sources"][src] = entry["sources"].get(src, 0) + 1
-        if len(entry["evidence"]) < 5:
-            entry["evidence"].append(r)
-
-    # Leakage (§4.5): via=ai clicks whose path is NOT in that session's
-    # recall_log path set — the agent cited a doc the search never
-    # recalled (recall-gap signal).
-    ai_clicks = conn.execute(
-        "SELECT path, session_id, query FROM recall_clicks "
-        "WHERE ts > ? AND ts <= ? AND via = 'ai' AND session_id IS NOT NULL",
-        (since, until),
-    ).fetchall()
-    leaked: dict[str, int] = {}
-    for r in ai_clicks:
-        recalled = _session_recall_paths(conn, r["session_id"], r["query"])
-        if r["path"] not in recalled:
-            leaked[r["path"]] = leaked.get(r["path"], 0) + 1
-
-    return {
-        "n_queries": n_queries, "n_failed": n_failed,
-        "by_source": by_source,
-        "zero_hit_rate": (n_failed / n_queries) if n_queries else None,
-        "n_log": n_log,
-        "low_score_rate": (n_low / n_log) if n_log else None,
-        "exposed": exposed,
-        "consumed": consumed,
-        "consumed_rate": (consumed / exposed) if exposed else None,
-        "ctr5": (top5 / ranked) if ranked else None,
-        "docs": docs,
-        "click_counts": click_counts,
-        "fail_by_query": fail_by_query,
-        "leaked": leaked,
-    }
-
-
 # ── v3 read-face sinks ─────────────────────────────────────────────────────
-# Recall telemetry v3: the LLM read face consumes raw aggregates instead of
-# computed signals. These two sinks are the tool-facing primitives (task 4
-# rewires the tools onto them); ``window_metrics`` above stays untouched
-# until task 4 rules on its fate. Window convention matches the module:
+# Recall telemetry v3 (spec 2026-12-03): the LLM read face consumes raw
+# aggregates instead of computed signals. These sinks are the tool-facing
+# primitives (recall_stats v3 renders them; the old ``window_metrics``
+# signal aggregate was deleted with the tool rewrite — zero consumers
+# remained). Window convention matches the module:
 # (since, until] — ``ts > since AND ts <= until``.
 
 def v3_window_counts(conn: sqlite3.Connection, since: float,
@@ -683,7 +547,7 @@ def v3_window_counts(conn: sqlite3.Connection, since: float,
     """Query counts per source over ``(since, until]``.
 
     ``{source: {"q": 查询数, "f": 零命中数}}``. NULL source folds to ""
-    (same convention as ``window_metrics``' ``by_source``)."""
+    (the module's standing source-fold convention)."""
     out: dict[str, dict[str, int]] = {}
     for r in conn.execute(
         "SELECT source, hits FROM recall_queries WHERE ts > ? AND ts <= ?",
@@ -701,8 +565,8 @@ def v3_failed_groups(conn: sqlite3.Connection, since: float, until: float,
     """Failed-query groups over ``(since, until]`` (telemetry v3 read face).
 
     Grouping: zero-hit rows keyed by the normalized query —
-    ``(query or "").strip().lower()``, the same normalization as
-    ``window_metrics``' ``fail_by_query``. Each group carries ``fails``
+    ``(query or "").strip().lower()`` (internal fold key only). Each group
+    carries ``fails``
     (zero-hit row count only), ``sources`` (per-source zero-hit counts),
     ``last_fail_ts`` (newest zero-hit row's ts), and ``trajectory``: ALL
     execution rows in the window sharing the normalized query — success
@@ -713,38 +577,43 @@ def v3_failed_groups(conn: sqlite3.Connection, since: float, until: float,
 
     Groups sort by ``fails`` desc, ties by ``last_fail_ts`` desc; the top
     ``limit`` are returned. ``total`` is the full group count regardless
-    of the cap. ``query`` is the normalized key (deterministic across
-    casing/whitespace variants of the same query)."""
+    of the cap. ``query`` is the RAW text of the group's newest zero-hit
+    row (controller ruling 2026-12-03: the LLM read face gets the query
+    as typed, not the fold key — the normalized key stays internal to
+    grouping only; ts ties resolve to the later-inserted row)."""
     groups: dict[str, dict] = {}
     for r in conn.execute(
         "SELECT ts, source, query FROM recall_queries "
-        "WHERE hits = 0 AND ts > ? AND ts <= ?",
+        "WHERE hits = 0 AND ts > ? AND ts <= ? ORDER BY ts ASC, id ASC",
         (since, until),
     ):
-        q = (r["query"] or "").strip().lower()
+        norm = (r["query"] or "").strip().lower()
         g = groups.setdefault(
-            q, {"query": q, "fails": 0, "sources": {}, "last_fail_ts": 0.0})
+            norm, {"query": r["query"] or "", "fails": 0, "sources": {},
+                   "last_fail_ts": 0.0})
         g["fails"] += 1
         src = r["source"] or ""
         g["sources"][src] = g["sources"].get(src, 0) + 1
-        if r["ts"] > g["last_fail_ts"]:
+        if r["ts"] >= g["last_fail_ts"]:  # tie → later row wins (scan is ts,id asc)
             g["last_fail_ts"] = r["ts"]
+            g["query"] = r["query"] or ""
 
-    top = sorted(groups.values(),
-                 key=lambda g: (-g["fails"], -g["last_fail_ts"]))[:limit]
+    top = sorted(groups.items(),
+                 key=lambda kv: (-kv[1]["fails"], -kv[1]["last_fail_ts"]))[:limit]
 
     # Trajectories for the selected groups only: one window-wide fetch,
     # normalized in Python (SQL trim/lower would diverge from the Python
-    # normalization on non-space whitespace).
-    by_query = {g["query"]: [] for g in top}
+    # normalization on non-space whitespace). Keyed by the INTERNAL
+    # normalized key — the group's ``query`` field is raw text now.
+    by_query = {norm: [] for norm, _ in top}
     if by_query:
         for r in conn.execute(
             "SELECT ts, query, recall, hits FROM recall_queries "
             "WHERE ts > ? AND ts <= ? ORDER BY ts ASC, id ASC",
             (since, until),
         ):
-            q = (r["query"] or "").strip().lower()
-            seg = by_query.get(q)
+            norm = (r["query"] or "").strip().lower()
+            seg = by_query.get(norm)
             if seg is None:
                 continue
             tier = r["recall"] or ""
@@ -753,9 +622,9 @@ def v3_failed_groups(conn: sqlite3.Connection, since: float, until: float,
                 seg[-1] = (tier, seg[-1][1] + 1, hit)
             else:
                 seg.append((tier, 1, hit))
-    for g in top:
-        g["trajectory"] = by_query[g["query"]]
-    return {"total": len(groups), "groups": top}
+    for norm, g in top:
+        g["trajectory"] = by_query[norm]
+    return {"total": len(groups), "groups": [g for _, g in top]}
 
 
 def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,

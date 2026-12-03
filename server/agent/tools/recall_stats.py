@@ -1,28 +1,36 @@
-"""recall_stats tool: the recall-QUALITY read face (spec 2026-11-13 §1.5,
-D1 revised 2026-11-14; output restructured by SUBJECT on 2026-12-02 —
-contract-gap repair for vault issue sentinel-recall-telemetry-contract-gaps).
+"""recall_stats tool: the recall telemetry RAW read face (v3, spec
+2026-12-03 — supersedes the 2026-12-02 computed-signal layout; the
+framework inherited from 2026-11-13 §1.5 stands).
 
-Single responsibility: exposure → failure → consumption. The output is
-COMPUTED signals organized one section per SUBJECT (window aggregate /
-failed queries / documents / sessions); the LLM only interprets, never
-computes. Raw detail (the traffic table, all failed queries, all clicks)
-stays on the ``/api/recall/stats`` endpoint (the UI deep-dive face).
+Design law (spec §3): 计算留任，判断出域 — the code aggregates (grouping,
+counting, tier-ladder trajectories, sorting, set differences) and renders
+RAW numbers by dimension; no rates, no thresholds, no interpretation
+arrows, no decay weights. Judgment leaves the tool: the human — and the
+sentinel, per pattern — reads the tables. Definitions travel beside the
+numbers (defs lines, §3-6) and scale facts travel in every list header
+(共 N，列 M / (+K more), §3-7) so the model cannot mistake a capped head
+for the whole.
 
-Section contract (2026-12-02):
-- ``== Window Nd ==`` — traffic / quality / coverage readings plus a
-  defs line: denominators are part of the contract, the model must
-  never guess them (consumed is doc-level, CTR@5 click-level).
-- ``== Failed queries ==`` — top-N census by repeat count, present
-  whenever the window has ANY failed query. Query text used to be
-  gated behind the repeat-failure signal, stranding downstream
-  evidence discipline when no signal fired; the census un-gates it.
-  Evidence attributes (sources / terminal tier / newest ts) ride
-  inline on each row — the detached Evidence appendix is retired.
-- ``== Document signals ==`` / ``== Session signals ==`` — threshold-
-  exceeded anomalies only, subject-homogeneous. Empty sections omit.
+Blocks (spec §4):
+- ``== Window Nd (vs prev Nd) ==`` — per-source query / zero-hit raw
+  counts, current and previous equal-length window side by side (raw
+  numbers only: no delta, no arrow, no rate).
+- ``== Failed queries ==`` — zero-hit groups (ungated: one failure
+  enters), per-group source spread, terminal-tier ladder trajectory over
+  ALL executions of the same normalized query (success rows included,
+  marked ``(中)``; consecutive equal runs collapsed), newest failure ts.
+- ``== Exposure ledger ==`` — per-document FULL-HISTORY exposure counts
+  (h/od/syn), raw click count, last non-synthetic exposure (never first,
+  oldest mtime first among nevers). Doubles as the cold-candidate view
+  (the standalone cold_candidates tool debate dies here).
+- ``== Dir rollup ==`` — per top-level dir zero-in-window / never counts
+  (``rollup=false`` drops the block).
+- ``defs:`` — dimension abbreviations + measurement-basis notes.
 
-Answer quality (useful / grounded / cited-clicked) is the SEPARATE
-``recall_feedback_stats`` tool (D23) — one output, one judgment.
+The deep-dive face (raw rows, half-life weighting, the full ledgers)
+stays on the ``/api/recall/stats`` endpoint — the human UI may wear
+weighted glasses (spec §4.3); this LLM-facing surface wears none.
+Answer quality is the separate ``recall_feedback_stats`` tool (D23).
 """
 from __future__ import annotations
 
@@ -34,27 +42,31 @@ from .tool import Tool, ToolContext
 
 
 class RecallStatsArgs(BaseModel):
-    """Recall quality over a window: zero-hit / low-score / click signals,
-    with the previous window as trend baseline."""
-    days: int = Field(default=30, description="Lookback window in days (the previous window of the same length is the trend baseline)")
-    half_life_days: float = Field(default=30.0, description="Time-decay half-life in days (demand-coverage weights)")
+    """召回遥测原始统计（v3 表形）：窗口按源计数 / 失败查询聚组（含档位轨迹）/
+    全史曝光账 + 目录 rollup。全部为原始计数——比率与判断不在本面。"""
 
-
-# Signal thresholds (spec §1.5: "Signals (threshold-exceeded only)").
-# Boundary semantics (验收 1: 恰在阈值不出现): the signal appears only when
-# the value EXCEEDS the threshold — exactly at the threshold it is silent.
-REPEAT_FAILURE_THRESHOLD = 3      # same normalized query zero-hit > 3x
-EXPOSED_NOT_CONSUMED_HITS = 10    # doc hits > 10 with zero clicks
-DEMAND_HUMAN_W = 3.0              # demand-coverage: human_w >= 3 AND
-DEMAND_ON_DEMAND_W = 1.0          # ... on_demand_w < 1 (G2 tier contrast)
-LEAKAGE_CAP = 10                  # leaked paths listed per leakage signal
-CENSUS_TOP_N = 5                  # failed-query census rows (top by repeats)
-DOC_SIGNAL_CAP = 10               # paths listed per document signal line
+    days: int = Field(
+        default=30, ge=1, le=3650,
+        description="窗口天数：仅管辖 Window 与 Failed queries 两块（并排上一等长窗的原始数）；曝光账为全史口径")
+    failed_limit: int = Field(
+        default=10, ge=1, le=100,
+        description="失败查询最多列出的组数（按零命中次数降序，并列按最近失败时间降序）")
+    docs_limit: int = Field(
+        default=20, ge=1, le=500,
+        description="曝光账最多列出的文档行数（宇宙总数与 never 总数恒在段头）")
+    rollup: bool = Field(
+        default=True,
+        description="false 关闭目录 rollup 块（默认开）")
 
 
 class RecallStatsTool(Tool):
     name = "recall_stats"
     args_model = RecallStatsArgs
+
+    # Channel display order: human-facing channels first (spec §4 example
+    # order web/agent/mcp), unknown sources (bgagent aliases) after,
+    # alphabetical. Display convention only — never a semantic ranking.
+    _CHANNEL_ORDER = ("web", "agent", "mcp")
 
     @staticmethod
     def no_data() -> str:
@@ -63,125 +75,128 @@ class RecallStatsTool(Tool):
 
     # ── rendering helpers ─────────────────────────────────────────────────
 
-    @staticmethod
-    def _pct(rate: float | None) -> str:
-        return "—" if rate is None else f"{rate * 100:.0f}%"
+    @classmethod
+    def _src_key(cls, source: str) -> tuple:
+        try:
+            return (cls._CHANNEL_ORDER.index(source), "")
+        except ValueError:
+            return (len(cls._CHANNEL_ORDER), source)
 
     @staticmethod
-    def _pt_delta(cur: float | None, prev: float | None) -> str:
-        """Trend delta in percentage points (None on either side → no note)."""
-        if cur is None or prev is None:
-            return ""
-        d = (cur - prev) * 100
-        if abs(d) < 0.5:
-            return " → flat"
-        return f" {'↑' if d > 0 else '↓'}{abs(d):.0f}pt"
+    def _src_label(source: str) -> str:
+        return source or "(空)"
 
-    # ── section: window aggregate ─────────────────────────────────────────
+    @staticmethod
+    def _fmt_ts(ts: float) -> str:
+        return time.strftime("%m-%d %H:%M", time.localtime(ts))
 
-    def _window_section(self, args, cur: dict, prev: dict) -> list[str]:
-        srcs = ", ".join(
-            f"{s} {n['q']}" for s, n in sorted(cur["by_source"].items()))
-        src_zero = "/".join(
-            f"{s} {self._pct(n['f'] / n['q'] if n['q'] else None)}"
-            for s, n in sorted(cur["by_source"].items()))
-        zero_hit = f"zero-hit {self._pct(cur['zero_hit_rate'])}"
-        if src_zero:
-            zero_hit += f" ({src_zero}"
-            if prev["zero_hit_rate"] is not None:
-                zero_hit += (f"; prev {self._pct(prev['zero_hit_rate'])}"
-                             f"{self._pt_delta(cur['zero_hit_rate'], prev['zero_hit_rate'])}")
-            zero_hit += ")"
-        elif prev["zero_hit_rate"] is not None:
-            zero_hit += (f" (prev {self._pct(prev['zero_hit_rate'])}"
-                         f"{self._pt_delta(cur['zero_hit_rate'], prev['zero_hit_rate'])})")
-        low_score = f"low-score {self._pct(cur['low_score_rate'])}"
-        delta = self._pt_delta(cur["low_score_rate"], prev["low_score_rate"])
-        if delta:
-            low_score += f" ({delta.strip()})"
-        ctr5 = f"CTR@5 {cur['ctr5']:.2f}" if cur["ctr5"] is not None \
-            else "CTR@5 —"
-        if cur["ctr5"] is not None and prev["ctr5"] is not None:
-            ctr5 += f" (prev {prev['ctr5']:.2f})"
+    # ── block: window raw counts ──────────────────────────────────────────
 
-        traffic = f"traffic:  queries {cur['n_queries']}"
-        if srcs:
-            traffic += f" — {srcs}"
-        quality = f"quality:  {zero_hit} | {low_score} | {ctr5}"
-        coverage = (f"coverage: exposed {cur['exposed']} docs, of which "
-                    f"clicked {cur['consumed']} "
-                    f"({self._pct(cur['consumed_rate'])})")
-        defs = ("defs:     zero-hit=零命中查询/总查询 · "
-                "CTR@5=落进top5的带名次点击/全部带名次点击 · "
-                "consumed=被点击文档/曝光文档")
+    def _window_block(self, args, cur: dict, prev: dict) -> list[str]:
+        """Per-source query / zero-hit raw counts, both windows side by
+        side. Raw numbers only — no delta, no arrow, no rate (spec §4.1)."""
+        srcs = sorted(set(cur) | set(prev), key=self._src_key)
+
+        def seg(field: str, d: dict) -> str:
+            if not srcs:
+                return "(无)"
+            return ", ".join(
+                f"{self._src_label(s)} {d.get(s, {}).get(field, 0)}"
+                for s in srcs)
+
+        q_cur, q_prev = seg("q", cur), seg("q", prev)
+        z_cur, z_prev = seg("f", cur), seg("f", prev)
+        w = max(len(q_cur), len(z_cur))
         return [f"== Window {args.days}d (vs prev {args.days}d) ==",
-                traffic, quality, coverage, defs]
+                f"queries:  {q_cur:<{w}}  | prev: {q_prev}",
+                f"zero-hit: {z_cur:<{w}}  | prev: {z_prev}"]
 
-    # ── section: failed-query census (ungated by signals) ─────────────────
+    # ── block: failed-query groups ────────────────────────────────────────
 
-    @staticmethod
-    def _census_section(m: dict) -> list[str]:
-        """Top-N failed queries by repeat count. Repeat-failure threshold
-        still gates the INTERPRETATION arrow (验收 1 boundary semantics
-        preserved); the census rows themselves are ungated — query text is
-        contract, not anomaly bonus."""
-        rows = sorted(m["fail_by_query"].items(),
-                      key=lambda kv: (-kv[1]["count"], kv[0]))[:CENSUS_TOP_N]
-        if not rows:
+    def _failed_block(self, failed: dict) -> list[str]:
+        """Zero-hit groups, ungated (one failure enters — no threshold).
+        Scale fact in the header (共 N，列 top M). Trajectory = terminal
+        tiers of ALL executions of the same normalized query (success rows
+        included, marked (中)); the ``→`` here is a data separator, not an
+        interpretation arrow (spec §8-1 exemption)."""
+        groups = failed["groups"]
+        if not groups:
             return []
-        lines = ["", f"== Failed queries (top {CENSUS_TOP_N} by repeats) =="]
-        for q, e in rows:
-            srcs = "/".join(f"{s}×{n}" for s, n in
-                            sorted(e["sources"].items(),
+        lines = ["", f"== Failed queries (共 {failed['total']} 个，"
+                     f"列 top {len(groups)} by repeats) =="]
+        for g in groups:
+            srcs = ", ".join(
+                f"{self._src_label(s)}×{n}"
+                for s, n in sorted(g["sources"].items(),
                                    key=lambda kv: (-kv[1], kv[0])))
-            ev = e["evidence"][0] if e["evidence"] else None
-            tier = (ev["recall"] or "?") if ev else "?"
-            ts = (time.strftime("%m-%d %H:%M", time.localtime(ev["ts"]))
-                  if ev else "?")
-            line = f'{e["count"]}× "{q}"  {srcs}, 终档 {tier}, 最近 {ts}'
-            if e["count"] > REPEAT_FAILURE_THRESHOLD:
-                line += " → suspected content gap"
-            lines.append(line)
+            traj = "→".join(self._traj_seg(t) for t in g["trajectory"]) or "?"
+            lines.append(f'{g["fails"]}× "{g["query"]}"  {srcs}, 轨迹 {traj}, '
+                         f'最近 {self._fmt_ts(g["last_fail_ts"])}')
         return lines
 
-    # ── sections: document / session signals (threshold-exceeded only) ────
+    @staticmethod
+    def _traj_seg(seg: tuple) -> str:
+        tier, count, hit = seg
+        out = tier or "?"
+        if count > 1:
+            out += f"×{count}"
+        if hit:
+            out += "(中)"
+        return out
+
+    # ── block: exposure ledger ────────────────────────────────────────────
+
+    def _ledger_block(self, ledger: dict) -> list[str]:
+        """Per-doc full-history exposure rows (never pinned first, oldest
+        mtime first among nevers — sorting, not judging). Header carries
+        the full-history basis + never totals; truncation gets (+K more)."""
+        rows = ledger["rows"]
+        if not rows:
+            return []
+        lines = ["", (f"== Exposure ledger (全史口径; oldest non-synthetic "
+                      f"exposure first; never 共 {ledger['never_total']} 篇，"
+                      f"列 {len(rows)} 篇) ==")]
+        segs = [f"h{r['h']} od{r['od']} syn{r['syn']}" for r in rows]
+        w = max(len(s) for s in segs)
+        for r, seg in zip(rows, segs):
+            last = "never" if r["last_ts"] is None else self._fmt_ts(r["last_ts"])
+            lines.append(f"{r['path']}  {seg:<{w}}  clicks {r['clicks']}  "
+                         f"last {last}")
+        more = ledger["universe_total"] - len(rows)
+        if more > 0:
+            lines.append(f"(+{more} more)")
+        return lines
+
+    # ── block: dir rollup ─────────────────────────────────────────────────
+
+    def _rollup_block(self, args, ledger: dict) -> list[str]:
+        """Per top-level dir raw counts: zero-non-synthetic-exposure docs
+        in the window / never docs in full history (batch-analysis
+        dimension, raw counts only)."""
+        dirs = ledger["dirs"]
+        if not dirs:
+            return []
+        lines = ["", f"== Dir rollup (共 {len(dirs)} 个目录; {args.days}d 内"
+                     f"零曝光 / 全史从未曝光) =="]
+        for d in dirs:
+            lines.append(f"{d['dir'] or '(根目录)'}: {d['zero_in_window']} / "
+                         f"{d['never']}")
+        return lines
+
+    # ── block: defs ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _doc_section(m: dict) -> list[str]:
-        lines: list[str] = []
-        nc = [(p, d["hits"]) for p, d in
-              sorted(m["docs"].items(), key=lambda kv: -kv[1]["hits"])
-              if d["hits"] > EXPOSED_NOT_CONSUMED_HITS
-              and m["click_counts"].get(p, 0) == 0]
-        if nc:
-            shown = " · ".join(f"{p} {h} hits" for p, h in nc[:DOC_SIGNAL_CAP])
-            more = f" … (+{len(nc) - DOC_SIGNAL_CAP} more)" if len(nc) > DOC_SIGNAL_CAP else ""
-            lines.append(f"not-consumed (>{EXPOSED_NOT_CONSUMED_HITS} hits, "
-                         f"0 clicks): {shown}{more}")
-        tg = [(p, d) for p, d in
-              sorted(m["docs"].items(), key=lambda kv: -kv[1]["human_w"])
-              if d["human_w"] >= DEMAND_HUMAN_W
-              and d["on_demand_w"] < DEMAND_ON_DEMAND_W]
-        if tg:
-            shown = " · ".join(f"{p} w {d['human_w']:.1f}/{d['on_demand_w']:.1f}"
-                               for p, d in tg[:DOC_SIGNAL_CAP])
-            more = f" … (+{len(tg) - DOC_SIGNAL_CAP} more)" if len(tg) > DOC_SIGNAL_CAP else ""
-            lines.append(f"task-gap (human_w≥{DEMAND_HUMAN_W:.0f}, "
-                         f"on_demand_w<{DEMAND_ON_DEMAND_W:.0f}): {shown}{more}")
-        if not lines:
-            return []
-        return ["", "== Document signals =="] + lines
-
-    @staticmethod
-    def _session_section(m: dict) -> list[str]:
-        if not m["leaked"]:
-            return []
-        n = len(m["leaked"])
-        paths = sorted(m["leaked"], key=lambda p: (-m["leaked"][p], p))
-        shown = ", ".join(paths[:LEAKAGE_CAP])
-        more = f" (+{n - LEAKAGE_CAP} more)" if n > LEAKAGE_CAP else ""
-        return ["", "== Session signals ==",
-                f"leakage: {n} docs cited without recall — {shown}{more}"]
+    def _defs_block() -> list[str]:
+        """口径注记随行（§3-6：模型运行时读不到 spec，定义印在数字旁）。"""
+        return [
+            "",
+            "defs:     h=human(web检索) od=on_demand(agent任务检索) "
+            "syn=synthetic(后台角色)",
+            "          clicks 仅含 web 端；机器读与 Obsidian 阅读不记账",
+            "          轨迹=同查询全部执行行的终档序列（含成功行，成功标\"(中)\"；"
+            "连续同档折叠）",
+            "          曝光账为全史口径（计数与 last 均不限窗），Window 头仅辖上两块",
+        ]
 
     # ── assembly ──────────────────────────────────────────────────────────
 
@@ -193,16 +208,23 @@ class RecallStatsTool(Tool):
             return "Error: database not available"
         now = time.time()
         window = args.days * 86400
-        cur = recall_db.window_metrics(conn, now - window, now,
-                                       args.half_life_days)
-        prev = recall_db.window_metrics(conn, now - 2 * window, now - window,
-                                        args.half_life_days)
-        if cur["n_queries"] == 0 and cur["n_log"] == 0 and not cur["docs"]:
+        cur = recall_db.v3_window_counts(conn, now - window, now)
+        prev = recall_db.v3_window_counts(conn, now - 2 * window, now - window)
+        failed = recall_db.v3_failed_groups(conn, now - window, now,
+                                            args.failed_limit)
+        privacy_dirs = ctx.privacy.dirs if ctx.privacy is not None else ()
+        ledger = recall_db.v3_exposure_ledger(conn, ctx.vault_dir,
+                                              privacy_dirs, args.days,
+                                              args.docs_limit)
+        exposed = ledger["universe_total"] - ledger["never_total"]
+        if not any(c["q"] for c in cur.values()) and exposed == 0:
             return self.no_data()
-        ctx.last_meta = {"count": cur["exposed"]}
+        ctx.last_meta = {"count": exposed}
 
-        lines = self._window_section(args, cur, prev)
-        lines += self._census_section(cur)
-        lines += self._doc_section(cur)
-        lines += self._session_section(cur)
+        lines = self._window_block(args, cur, prev)
+        lines += self._failed_block(failed)
+        lines += self._ledger_block(ledger)
+        if args.rollup:
+            lines += self._rollup_block(args, ledger)
+        lines += self._defs_block()
         return "\n".join(lines)

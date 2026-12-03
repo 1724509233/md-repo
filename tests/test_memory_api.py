@@ -358,6 +358,41 @@ def test_status_shape_and_counts(client, vault_dir, db_conn, ledger_conn):
     assert "recall_error" not in data["recall"]
 
 
+def test_status_frozen_surface_keyset_snapshot(client, db_conn):
+    """冻结面回归钉（telemetry v3 spec §4.3/§8-5）：/api/memory/status JSON
+    键集合快照——人面 UI（MonitorPage L1 加权条）消费 doc_traffic.weighted，
+    「判断出域」法则不管辖人面；recall_stats 工具换血前后此面逐键不变。"""
+    today = datetime.now().strftime("%Y-%m-%d")
+    db_conn.execute(
+        "INSERT INTO trigger_state "
+        "(agent, last_run_ts, armed, last_armed_scan, last_armed_seq, "
+        "runs_date, runs_count) VALUES (?, ?, ?, 0.0, 0, ?, ?)",
+        ("agent-x", 1234.0, 2, today, 5))
+    db_conn.execute(
+        "INSERT INTO recall_log "
+        "(ts, source, query, path, score, recall, traffic) "
+        "VALUES (?, 'web', 'q', 'notes/a.md', 0.9, 'strict', 'human')",
+        (time.time() - 3600,))
+    db_conn.commit()
+
+    resp = client.get("/api/memory/status")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert set(data) == {"proposals", "agents", "executor", "recall",
+                         "snapshot"}
+    assert set(data["proposals"]) == {"by_status", "awaiting_review"}
+    assert len(data["proposals"]["by_status"]) == 9  # 九态零填充，poller 稳定形
+    assert set(data["agents"][0]) == {
+        "alias", "armed", "armed_target", "last_run", "runs_today",
+        "runs_cap", "last_status", "last_status_ts", "last_summary",
+        "last_report_path", "failed_7d"}
+    assert set(data["executor"]) == {"last_op_ts", "ops_today", "last_batch"}
+    assert set(data["recall"]) == {"failed_7d", "docs_tracked", "top",
+                                   "by_source_7d"}
+    assert set(data["recall"]["top"][0]) == {"path", "weighted", "last_hit"}
+    assert set(data["snapshot"]) == {"degraded"}
+
+
 def test_status_agent_run_health(client, vault_dir, db_conn):
     """Failed-run health on the status endpoint (bug b621b5b4): the newest
     notifications row per alias exposes last_status / last_status_ts /

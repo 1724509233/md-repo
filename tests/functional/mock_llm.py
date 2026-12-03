@@ -3,8 +3,9 @@
 Scripted playbooks, selected by the request's system prompt:
 
 - system prompt contains ``sentinel`` → **sentinel playbook**
-  - turn 0: tool_call ``recall_stats`` {"days": 30}   (bypass recall read —
-    recall quality: exposure → failure → consumption, computed signals)
+  - turn 0: tool_call ``recall_stats`` {"days": 30}   (recall telemetry v3
+    raw read face: window counts / failed-query ledger / full-history
+    exposure ledger — raw numbers by dimension, zero judgment)
   - turn 1: tool_call ``recall_feedback_stats`` {"days": 30}   (answer
     quality: useful / grounded / cited-clicked, D23 split)
   - turn 2: text — read-only governance report per server/prompts/sentinel.md
@@ -55,19 +56,17 @@ _CONSOL_PROPOSAL_PATH = f"suggestions/{TODAY}_summary_p1.md"
 
 def sentinel_report_text() -> str:
     """sentinel.md「结束」段要求的只读治理报告（v2：无提案，无写动作；
-    §1.5 改判后读两个质量面：召回质量 + 回答质量）。"""
+    遥测 v3 后读原始统计表形：窗口计数 / 失败查询账 / 全史曝光账）。"""
     return (
-        f"检查了近 30 天召回遥测（召回质量：zero-hit/low-score/消费信号，"
-        f"含与前一窗口的趋势对比；回答质量：useful/grounded/cited-clicked 信号）：\n"
-        f"- 判冷对象 {COLD_DOC}：窗口内仅 1 次低分命中（score 0.1，human 通道，"
-        f"seed 数据），无点击消费，无超阈值信号。\n"
-        f"- 失败查询对账：零命中查询（sentinel 通道）与该文档不相似（不存在「想"
-        f"找到却没找到」的缺口），判定真冷（非检索质量缺口）。\n"
-        f"- 回答质量：窗口内无用户反馈（无 useful/not-useful 评分），无 "
-        f"ungrounded 引用信号。\n"
-        f"- 建议归档清单（≤3 条，宁缺毋滥）：{COLD_DOC}（判冷依据：窗口内零消费 + "
-        f"无相似失败查询；90 天零召回，functional-test scripted run）。\n"
-        f"搬动 = 人在 Obsidian 把它拖到 archive/（v2：哨兵只读，不产提案）。"
+        f"检查了近 30 天召回遥测（v3 原始统计表形：窗口按源计数、失败查询账"
+        f"（含档位轨迹）、全史曝光账与目录 rollup）：\n"
+        f"- 判冷对象 {COLD_DOC}：曝光账显示全史仅 1 次 human 通道命中（seed "
+        f"数据），clicks 0（clicks 仅含 web 端，机器阅读本就不记账）。\n"
+        f"- 失败查询对账：窗口内唯一零命中查询（sentinel 通道「不存在的查询」）"
+        f"与该文档主题不相似，未见「想找却没找到」的模式。\n"
+        f"- 模式级观察（≤3 条，宁缺毋滥）：{COLD_DOC} 命中稀少且无相似失败查询"
+        f"（functional-test scripted run）。\n"
+        f"是否搬动由人在 Obsidian 决定（v2：哨兵只读，不产提案；遥测不配动作）。"
         f"未发现其他 query gap。"
     )
 
@@ -274,24 +273,34 @@ def _simulate(role: str) -> list[dict]:
             {"role": "user", "content": f"开始整理 suggestions/"}]
     tool_results = {
         "sentinel": {
-            # 2026-12-02 主体分节版式：Window 聚合（traffic/quality/coverage
-            # + defs）/ 失败查询普查 / 文档与会话信号节。与 scratch-vault
-            # seed 一致（seed.py recall：web 1 hit score 0.1 + sentinel 1
-            # zero-hit）：2 queries、50% zero-hit、100% low-score（0.1 < 0.2
-            # 非合成）、1 exposed doc 0 clicks、无点击 → CTR@5 —；
-            # 无文档/会话信号（repeat 需 >3x、not-consumed 需 >10 hits）。
+            # v3 表形（spec 2026-12-03 §4：原始统计、按维度、零判断）。与
+            # scratch-vault seed 一致（seed.py recall 两行）：web 1 命中
+            # （notes/cold-doc.md score 0.1, strict）+ sentinel 1 零命中
+            # （"不存在的查询", strict）→ 窗口 web 1 / sentinel 1 查询、
+            # zero-hit 只在 sentinel；失败查询 1 组（轨迹仅终档 strict，
+            # count=1 省 ×1）；曝光账反映那条命中（h1、last=命中 ts、never 0）。
+            # 真实 run 里曝光账以 files 表为准，块内容随 scratch vault 的索引
+            # 状态而变；此处 ts 为示意占位。
             "recall_stats": ("== Window 30d (vs prev 30d) ==\n"
-                             "traffic:  queries 2 — sentinel 1, web 1\n"
-                             "quality:  zero-hit 50% (sentinel 100%/web 0%) "
-                             "| low-score 100% | CTR@5 —\n"
-                             "coverage: exposed 1 docs, of which clicked 0 (0%)\n"
-                             "defs:     zero-hit=零命中查询/总查询 · "
-                             "CTR@5=落进top5的带名次点击/全部带名次点击 · "
-                             "consumed=被点击文档/曝光文档\n"
+                             "queries:  web 1, sentinel 1          | prev: web 0, sentinel 0\n"
+                             "zero-hit: web 0, sentinel 1          | prev: web 0, sentinel 0\n"
                              "\n"
-                             "== Failed queries (top 5 by repeats) ==\n"
-                             "1× \"冷档归档\"  sentinel×1, 终档 relaxed, "
-                             "最近 12-02 09:00"),
+                             "== Failed queries (共 1 个，列 top 1 by repeats) ==\n"
+                             "1× \"不存在的查询\"  sentinel×1, 轨迹 strict, 最近 12-03 09:00\n"
+                             "\n"
+                             "== Exposure ledger (全史口径; oldest non-synthetic exposure "
+                             "first; never 共 0 篇，列 1 篇) ==\n"
+                             "notes/cold-doc.md  h1 od0 syn0  clicks 0  last 12-02 12:00\n"
+                             "\n"
+                             "== Dir rollup (共 1 个目录; 30d 内零曝光 / 全史从未曝光) ==\n"
+                             "notes: 0 / 0\n"
+                             "\n"
+                             "defs:     h=human(web检索) od=on_demand(agent任务检索) "
+                             "syn=synthetic(后台角色)\n"
+                             "          clicks 仅含 web 端；机器读与 Obsidian 阅读不记账\n"
+                             "          轨迹=同查询全部执行行的终档序列（含成功行，成功标\"(中)\"；"
+                             "连续同档折叠）\n"
+                             "          曝光账为全史口径（计数与 last 均不限窗），Window 头仅辖上两块"),
             "recall_feedback_stats": ("No answer feedback in window. No "
                                       "answers have been rated (useful / "
                                       "not-useful) yet."),

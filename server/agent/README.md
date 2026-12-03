@@ -73,7 +73,7 @@ ask 6 个（写/决策）：`write_doc` / `delete_doc` / `move_docs` / `edit_doc
 | `edit_doc` | **ask** | 精确文本替换（`vault.fs.vault_ops.edit_file`） |
 | `get_related_docs` | allow | 知识图谱关联（`graph_get_related`） |
 | `recent_changes` | allow | 变更日志查询（since/source/limit） |
-| `recall_stats` | allow | 召回遥测统计（带时间衰减） |
+| `recall_stats` | allow | 召回遥测原始统计（v3 表形：窗口计数/失败查询账/全史曝光账，零判断） |
 | `recall_feedback_stats` | allow | 回答质量反馈统计（D23） |
 | `propose_entity_index` | allow | 提案通道唯一写入口＝工具族（spec 2026-11-26 分型拆分，一型一工具；DB 记录，零文件落），entity_index 型；`run_id`/`verbs` 为 trusted 戳 |
 | `propose_relatedness` | allow | 同上工具族，relatedness 型 |
