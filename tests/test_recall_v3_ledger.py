@@ -73,6 +73,27 @@ def test_ledger_universe_filters_each(db_conn, vault_dir):
     assert {r["path"] for r in out["rows"]} == {"notes/plain.md", "私密藏/q.md"}
 
 
+def test_ledger_privacy_case_skew(db_conn, vault_dir):
+    """红线 5 索引面平齐：隐私过滤必须用规范 ``is_privacy``（两侧 casefold），
+    而非大小写敏感的前缀匹配。config 条目 ``Diary`` 对上 files 表 ``diary/x.md``
+    （macOS 不分大小写文件系统的形状）——其余五个 LLM 面向读面都经 ``is_privacy``
+    隐藏该文，曝光账不得把它的路径/点击/曝光史直倒给 LLM。"""
+    now = time.time()
+    old = now - 100 * DAY
+    _seed_file(db_conn, "diary/x.md", old)
+    (vault_dir / "diary").mkdir(parents=True, exist_ok=True)
+    (vault_dir / "diary/x.md").write_bytes(b"x\n")
+    _seed_hit(db_conn, "diary/x.md", "human", now - 10 * DAY)
+    _seed_click(db_conn, "diary/x.md", now - 10 * DAY)
+    # 控制组：真正非隐私的文件照常留下。
+    _seed_file(db_conn, "notes/plain.md", old)
+    (vault_dir / "notes/plain.md").write_bytes(b"x\n")
+
+    out = v3_exposure_ledger(db_conn, vault_dir, ("Diary",), days=30, limit=50)
+    assert out["universe_total"] == 1
+    assert {r["path"] for r in out["rows"]} == {"notes/plain.md"}
+
+
 def test_ledger_never_first_mtime_asc(db_conn, vault_dir):
     """never rows pinned on top, oldest mtime first among them; the
     exposed doc follows by last_ts asc."""

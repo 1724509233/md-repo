@@ -24,6 +24,7 @@ from .schema import _db_lock
 from ..fs.vault_ops import (EXCLUDED_INDEX_DIRS, entities_exempt_paths,
                             is_hidden_content)
 from ...core import events
+from ...core.privacy import is_privacy
 
 TRAFFIC_CLASSES = ("human", "on_demand", "synthetic")
 
@@ -636,10 +637,12 @@ def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
     counts (the ``Window`` header governs the other blocks only).
 
     Universe = files table − dot-segment paths (``is_hidden_content``) −
-    ``EXCLUDED_INDEX_DIRS`` first segment − ``privacy_dirs`` prefixes
-    (directory boundary: ``d/`` or exact) − files with mtime ≥ now−days
-    (recent editors are not cold candidates) − ``entities_exempt_paths``
-    members.
+    ``EXCLUDED_INDEX_DIRS`` first segment (``len(parts) > 1`` guard, the
+    cross-site symmetry) − ``privacy_dirs`` via the canonical ``is_privacy``
+    predicate (ASCII-case-insensitive both sides — red-line 5 index-face
+    parity with the five LLM-facing read faces) − files with mtime ≥
+    now−days (recent editors are not cold candidates) −
+    ``entities_exempt_paths`` members.
 
     Per path: ``h``/``od``/``syn`` = recall_log hit counts per traffic
     class (empty traffic folds to synthetic — same defensive convention as
@@ -662,8 +665,6 @@ def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
     now = time.time()
     cutoff = now - days * 86400
     exempt = entities_exempt_paths(Path(vault_dir))
-    privacy = tuple(d.strip().replace("\\", "/").rstrip("/")
-                    for d in privacy_dirs if d and d.strip())
 
     agg: dict[str, dict] = {}
     for r in conn.execute("SELECT path, traffic, ts FROM recall_log"):
@@ -692,9 +693,9 @@ def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
         parts = path.split("/")
         if is_hidden_content(parts):
             continue
-        if parts[0].lower() in EXCLUDED_INDEX_DIRS:
+        if len(parts) > 1 and parts[0].lower() in EXCLUDED_INDEX_DIRS:
             continue
-        if any(path == d or path.startswith(d + "/") for d in privacy):
+        if is_privacy(privacy_dirs, path):
             continue
         if r["mtime"] >= cutoff:
             continue
