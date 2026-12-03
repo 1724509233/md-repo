@@ -726,8 +726,9 @@ def test_readback_injects_newest_failures_first(tmp_path: Path, db_conn, ledger_
 
 def test_readback_injects_click_feedback_telemetry(tmp_path: Path, db_conn,
                                                    ledger_conn):
-    """§6.3-③（遥测回灌读面）：回读注入点击/反馈摘要（co-click + ungrounded），
-    有界 top N。只进读面：relatedness 表零自动写入（D14）。"""
+    """§6.3-③（遥测回灌读面）v3：回读注入点击摘要（co-click），有界 top N；
+    ungrounded 段随评级缓上撤下（spec 2026-12-03 §4.2）——种子 ungrounded
+    反馈行不得出现在注入里。只进读面：relatedness 表零自动写入（D14）。"""
     import json
     import time
 
@@ -739,7 +740,7 @@ def test_readback_injects_click_feedback_telemetry(tmp_path: Path, db_conn,
         db_conn.execute(
             "INSERT INTO recall_clicks (ts, path, via, session_id) "
             "VALUES (?, ?, 'ai', 's1')", (now, path))
-    # feedback：notes/c.md 被引用但会话内未读（ungrounded）
+    # feedback：notes/c.md 被引用但会话内未读（ungrounded）——v3 起不注入
     db_conn.execute(
         "INSERT INTO recall_feedback (ts, session_id, message_id, verdict, "
         "citations, click_paths) VALUES (?, 's1', 'm1', 'useful', ?, NULL)",
@@ -759,7 +760,8 @@ def test_readback_injects_click_feedback_telemetry(tmp_path: Path, db_conn,
     assert msg is not None
     assert "## 消费信号" in msg
     assert "notes/a.md ↔ notes/b.md（×1）" in msg
-    assert "notes/c.md（×1）" in msg
+    assert "ungrounded" not in msg
+    assert "notes/c.md" not in msg
 
 
 def test_readback_telemetry_silent_without_data(tmp_path: Path, db_conn,

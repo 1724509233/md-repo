@@ -4,9 +4,10 @@ spec 2026-11-14-bgagent-readback-encapsulation).
 At the context head of each bgagent run, the role is told its own proposal
 backlog (pending counts + failed + rejected with their reject_reason), its
 live machine relatedness edges + ignored-pair telemetry, and the global
-click/feedback telemetry. Encapsulated here (not in runner.py): the runner
-declares ``ReadbackSystemReminder`` in ``AgentSpec.system_reminders``; the
-gate + section builders live in this module.
+click telemetry (v3: the ungrounded-feedback segment is withdrawn with the
+rating surface, spec 2026-12-03 §4.2). Encapsulated here (not in runner.py):
+the runner declares ``ReadbackSystemReminder`` in ``AgentSpec.system_reminders``;
+the gate + section builders live in this module.
 
 Gate (R1): block-level ``has_propose`` — a role whose effective tool surface
 lacks the propose family (``propose_*`` members / alias) gets no readback at
@@ -162,11 +163,15 @@ def _build_relatedness_section(ctx: RoleCtx) -> list[str] | None:
 
 
 def _build_telemetry_section(ctx: RoleCtx) -> list[str] | None:
-    """Section 3: click/feedback telemetry as EVIDENCE (D14) — the agent may
-    propose relatedness edges from it (human final review); the relatedness
-    table is NEVER written from telemetry (no self-proving loop). Global (no
-    alias filter — R8 known cost). Index conn; silent when unavailable or
-    there is nothing to say."""
+    """Section 3: click telemetry as EVIDENCE (D14) — the agent may propose
+    relatedness edges from it (human final review); the relatedness table is
+    NEVER written from telemetry (no self-proving loop). Global (no alias
+    filter — R8 known cost). Index conn; silent when unavailable or there is
+    nothing to say.
+
+    v3 (spec 2026-12-03 §4.2): the ungrounded-citation segment is withdrawn
+    with the rating surface (citation-identity matching has a known bug);
+    co_click stays — it does not depend on citation matching."""
     from ..vault.db import recall as recall_mod
 
     index_conn = ctx.db_conn
@@ -175,28 +180,20 @@ def _build_telemetry_section(ctx: RoleCtx) -> list[str] | None:
     try:
         since = time.time() - 30 * 86400
         co_click = recall_mod.click_stats(index_conn, since)["co_click"]
-        ungrounded = recall_mod.feedback_stats(index_conn, since)["ungrounded"]
     except Exception:
         logger.warning("[bg:%s] readback telemetry failed", ctx.alias, exc_info=True)
         return None
 
     lines: list[str] = []
-    if co_click or ungrounded:
-        lines.append("## 消费信号（点击/反馈遥测 · 只读证据，可作 propose 依据，不自动建边）")
-        if co_click:
-            lines.append(
-                f"- 同会话/同查询内总被一起点击的文档对（最近 30 天，"
-                f"最近 {min(len(co_click), READBACK_TOP_N)} 对）：")
-            for p in co_click[:READBACK_TOP_N]:
-                lines.append(f"  - {p['a']} ↔ {p['b']}（×{p['count']}）")
-            if len(co_click) > READBACK_TOP_N:
-                lines.append(f"  - …另有 {len(co_click) - READBACK_TOP_N} 对未列出")
-        if ungrounded:
-            lines.append("- 被引用但会话内未读过的文档（ungrounded 引用）：")
-            for e in ungrounded[:READBACK_TOP_N]:
-                lines.append(f"  - {e['path']}（×{e['count']}）")
-            if len(ungrounded) > READBACK_TOP_N:
-                lines.append(f"  - …另有 {len(ungrounded) - READBACK_TOP_N} 篇未列出")
+    if co_click:
+        lines.append("## 消费信号（点击遥测 · 只读证据，可作 propose 依据，不自动建边）")
+        lines.append(
+            f"- 同会话/同查询内总被一起点击的文档对（最近 30 天，"
+            f"最近 {min(len(co_click), READBACK_TOP_N)} 对）：")
+        for p in co_click[:READBACK_TOP_N]:
+            lines.append(f"  - {p['a']} ↔ {p['b']}（×{p['count']}）")
+        if len(co_click) > READBACK_TOP_N:
+            lines.append(f"  - …另有 {len(co_click) - READBACK_TOP_N} 对未列出")
     return lines or None
 
 

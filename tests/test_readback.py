@@ -155,9 +155,10 @@ def test_relatedness_section_live_and_ignored(tmp_path, db_conn, ledger_conn):
 
 # ── Section 3 regression (telemetry) ─────────────────────────────────────
 
-def test_telemetry_section_co_click_and_ungrounded(tmp_path, db_conn, ledger_conn):
-    """Section 3: co-click pairs + ungrounded citations (global, no alias
-    filter), bounded top N."""
+def test_telemetry_section_co_click_kept_ungrounded_dropped(tmp_path, db_conn, ledger_conn):
+    """Section 3 (v3): co-click pairs stay (不依赖引用匹配); the ungrounded
+    citation segment is withdrawn with the rating surface (spec 2026-12-03
+    §4.2) — seeded ungrounded feedback must NOT appear in the injection."""
     import json
 
     now = time.time()
@@ -175,8 +176,26 @@ def test_telemetry_section_co_click_and_ungrounded(tmp_path, db_conn, ledger_con
     out = ReadbackSystemReminder("role-x", _propose_tools(), db_conn=db_conn, ledger_conn=ledger_conn).render()
     assert out is not None
     assert "## 消费信号" in out
-    assert "notes/a.md ↔ notes/b.md（×1）" in out
-    assert "notes/c.md（×1）" in out
+    assert "notes/a.md ↔ notes/b.md（×1）" in out   # co_click 照旧在场
+    assert "ungrounded" not in out                  # 注入段不再含 ungrounded 字样
+    assert "notes/c.md" not in out                  # ungrounded 文档不再列出
+
+
+def test_telemetry_section_absent_when_only_ungrounded(tmp_path, db_conn, ledger_conn):
+    """Section 3 (v3): 数据只剩 ungrounded（无 co_click）→ 该节整体缺席，
+    不留空段头。"""
+    import json
+
+    now = time.time()
+    db_conn.execute(
+        "INSERT INTO recall_feedback (ts, session_id, message_id, verdict, "
+        "citations, click_paths) VALUES (?, 's1', 'm1', 'useful', ?, NULL)",
+        (now, json.dumps([
+            {"path": "notes/c.md", "exists": "ok", "grounded": "ungrounded"}])))
+    db_conn.commit()
+
+    out = ReadbackSystemReminder("role-x", _propose_tools(), db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is None or "消费信号" not in out
 
 
 # ── Silent (nothing to say) ──────────────────────────────────────────────
