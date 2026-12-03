@@ -300,3 +300,66 @@ def test_overlapping_report_dirs_rejected(tmp_path: Path):
     cfg = _write_config(tmp_path, body)
     with pytest.raises(ValueError, match="overlapping report_dir"):
         load_background_agents(str(cfg), vault)
+
+
+# ── config.example.yaml sentinel 示例块（v3 评级缓上，2026-12-03）──────────
+
+def _extract_example_block(alias: str) -> dict:
+    """Pull the commented example block for ``alias`` out of
+    config.example.yaml (from its ``# - name:`` line to the next ``# ──``
+    section header or the first non-comment line) and parse the
+    de-commented block as YAML."""
+    import re
+
+    import yaml
+
+    src = Path(__file__).resolve().parents[1] / "config.example.yaml"
+    lines = src.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, l in enumerate(lines) if f"alias: {alias}" in l)
+    begin = next(i for i in range(start, -1, -1)
+                 if re.match(r"\s*#\s*-\s+name:", lines[i]))
+    end = next(i for i in range(start, len(lines))
+               if not re.match(r"\s*#", lines[i])
+               or re.match(r"\s*#\s*(─|-\s+name:)", lines[i]))
+    block = "\n".join(re.sub(r"^\s*#\s?", "", lines[i])
+                      for i in range(begin, end))
+    loaded = yaml.safe_load(block)
+    entry = loaded[0] if isinstance(loaded, list) else loaded
+    assert isinstance(entry, dict) and entry["alias"] == alias
+    return entry
+
+
+def test_config_example_sentinel_block_loads_without_feedback_tool(tmp_path):
+    """v3 评级缓上：sentinel 示例块经既有 loader 校验通过，白名单不含
+    recall_feedback_stats（评级信号已不可用，留着只会诱导模型读退役信号；
+    工具注册面不动——仅哨兵不再可调用）。工具名合法性 = 全部在注册表。"""
+    import yaml
+
+    from server.agent.tools import TOOL_REGISTRY
+    from server.config import load_background_agents
+
+    entry = _extract_example_block("sentinel")
+    assert "recall_feedback_stats" not in entry["tools"]
+    assert "recall_stats" in entry["tools"]
+    assert set(entry["tools"]) <= set(TOOL_REGISTRY), \
+        sorted(set(entry["tools"]) - set(TOOL_REGISTRY))
+
+    # the repo prompt actually ships
+    repo_root = Path(__file__).resolve().parents[1]
+    assert (repo_root / entry["prompt"]).is_file()
+
+    # loads through the existing loader (prompt resolved relative to the
+    # config dir — a scratch copy of the same relative shape)
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    base = tmp_path / "cfg"
+    prompt_target = base / entry["prompt"]
+    prompt_target.parent.mkdir(parents=True)
+    prompt_target.write_text("sentinel", encoding="utf-8")
+    cfg_path = base / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump({"background_agents": [entry]},
+                                       allow_unicode=True), encoding="utf-8")
+    agents = load_background_agents(str(cfg_path), vault)
+    assert len(agents) == 1
+    assert agents[0].alias == "sentinel"
+    assert "recall_feedback_stats" not in agents[0].tools

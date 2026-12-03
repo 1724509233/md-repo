@@ -160,7 +160,7 @@ background_agents:
 #     arm_count: 10
 #     min_interval_h: 24
 #   tools: [read_doc, search_docs, list_files, recent_changes,
-#           get_related_docs, recall_stats, recall_feedback_stats]   # 纯只读七件套（2026-12-02 报告通道纯输出修订）：零写动词、零提案动词（recall_stats = 召回质量 / recall_feedback_stats = 回答质量，D23）
+#           get_related_docs, recall_stats]   # 纯只读六件套（2026-12-02 报告通道纯输出修订；v3 评级缓上，回答质量统计工具下架）：零写动词、零提案动词（recall_stats = 召回质量原始统计）
 #   model:
 #     provider: openai
 #     model_id: qwen2.5:14b
