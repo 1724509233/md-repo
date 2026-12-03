@@ -1117,3 +1117,67 @@ def test_runner_unmatched_whitelist_raises(tmp_path):
 
     with pytest.raises(ValueError, match="matched no registered tools"):
         asyncio.run(go())
+
+
+# ── v3 read-face sinks（db 层：窗口按源计数 + 失败查询聚组，轨迹含成功行）──
+
+def test_v3_window_counts_by_source(db_conn):
+    """web 4 行（2 零命中）+ agent 2 行（0 零命中）→ 按源 q/f 计数；
+    窗外行（含恰在 since 边界）不计，恰在 until 边界计入——
+    窗口口径与 window_metrics 同：(since, until]。"""
+    now = time.time()
+    for i in range(4):
+        _seed_query(db_conn, now - i, "web", f"w{i}", 0 if i < 2 else 1)
+    for i in range(2):
+        _seed_query(db_conn, now - i, "agent", f"a{i}", 1)
+    _seed_query(db_conn, now - 1000, "web", "old", 0)      # 窗外 → 排除
+    _seed_query(db_conn, now - 100, "web", "edge-lo", 0)   # 恰在 since → 排除
+    _seed_query(db_conn, now + 10, "web", "edge-hi", 0)    # 恰在 until → 计入
+    db_conn.commit()
+
+    out = recall_db.v3_window_counts(db_conn, now - 100, now + 10)
+    assert out == {"web": {"q": 5, "f": 3}, "agent": {"q": 2, "f": 0}}
+
+
+def test_v3_failed_groups_trajectory_includes_success(db_conn):
+    """"部署记录"：strict 失败×2 → fuzzy 成功×1 → strict 失败×1。
+    轨迹取窗内同归一化 query 的全部执行行（含 hits>0 成功行）ts 升序、
+    连续同 (tier, hit) 折叠；fails 只数零命中行；
+    last_fail_ts = 最后一条零命中行 ts。"""
+    now = time.time()
+    _seed_query(db_conn, now - 4, "web", "部署记录", 0, recall="strict")
+    _seed_query(db_conn, now - 3, "web", "部署记录", 0, recall="strict")
+    _seed_query(db_conn, now - 2, "web", "部署记录", 3, recall="fuzzy")
+    _seed_query(db_conn, now - 1, "web", "部署记录", 0, recall="strict")
+    _seed_query(db_conn, now - 2, "web", "无关查询", 0, recall="strict")  # 他组噪声
+    db_conn.commit()
+
+    out = recall_db.v3_failed_groups(db_conn, now - 100, now + 10, 5)
+    assert out["total"] == 2  # 两组都计，轨迹只属各自组
+    g = next(g for g in out["groups"] if g["query"] == "部署记录")
+    assert g["fails"] == 3  # 只数零命中行（成功行不计）
+    assert g["sources"] == {"web": 3}
+    assert g["trajectory"] == [
+        ("strict", 2, False), ("fuzzy", 1, True), ("strict", 1, False)]
+    assert g["last_fail_ts"] == now - 1
+
+
+def test_v3_failed_groups_total_and_order(db_conn):
+    """3 组（fails 4/2/2，并列组 last_fail_ts 新者在前），limit=2：
+    total 恒为全组数，groups 收 fails=4 组与 ts 较新的 fails=2 组；
+    归一化口径 = strip().lower()（"Alpha"/" beta " 各并入一组）。"""
+    now = time.time()
+    for i in range(4):  # 组 alpha：4 次零命中，大小写混合归一同组
+        _seed_query(db_conn, now - 10 + i, "web", "Alpha", 0)
+    for i in range(2):  # 组 beta：2 次零命中，末次较新（now-4）
+        _seed_query(db_conn, now - 5 + i, "agent", " beta ", 0)
+    for i in range(2):  # 组 gamma：2 次零命中，末次较旧（now-19）
+        _seed_query(db_conn, now - 20 + i, "web", "gamma", 0)
+    db_conn.commit()
+
+    out = recall_db.v3_failed_groups(db_conn, now - 100, now + 10, 2)
+    assert out["total"] == 3  # 落选组仍计 total
+    assert [g["query"] for g in out["groups"]] == ["alpha", "beta"]
+    assert out["groups"][0]["fails"] == 4
+    assert out["groups"][1]["fails"] == 2
+    assert out["groups"][1]["sources"] == {"agent": 2}

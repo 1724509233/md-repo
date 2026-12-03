@@ -666,3 +666,90 @@ def window_metrics(conn: sqlite3.Connection, since: float, until: float,
         "fail_by_query": fail_by_query,
         "leaked": leaked,
     }
+
+
+# ── v3 read-face sinks ─────────────────────────────────────────────────────
+# Recall telemetry v3: the LLM read face consumes raw aggregates instead of
+# computed signals. These two sinks are the tool-facing primitives (task 4
+# rewires the tools onto them); ``window_metrics`` above stays untouched
+# until task 4 rules on its fate. Window convention matches the module:
+# (since, until] — ``ts > since AND ts <= until``.
+
+def v3_window_counts(conn: sqlite3.Connection, since: float,
+                     until: float) -> dict[str, dict[str, int]]:
+    """Query counts per source over ``(since, until]``.
+
+    ``{source: {"q": 查询数, "f": 零命中数}}``. NULL source folds to ""
+    (same convention as ``window_metrics``' ``by_source``)."""
+    out: dict[str, dict[str, int]] = {}
+    for r in conn.execute(
+        "SELECT source, hits FROM recall_queries WHERE ts > ? AND ts <= ?",
+        (since, until),
+    ):
+        s = out.setdefault(r["source"] or "", {"q": 0, "f": 0})
+        s["q"] += 1
+        if r["hits"] == 0:
+            s["f"] += 1
+    return out
+
+
+def v3_failed_groups(conn: sqlite3.Connection, since: float, until: float,
+                     limit: int) -> dict:
+    """Failed-query groups over ``(since, until]`` (telemetry v3 read face).
+
+    Grouping: zero-hit rows keyed by the normalized query —
+    ``(query or "").strip().lower()``, the same normalization as
+    ``window_metrics``' ``fail_by_query``. Each group carries ``fails``
+    (zero-hit row count only), ``sources`` (per-source zero-hit counts),
+    ``last_fail_ts`` (newest zero-hit row's ts), and ``trajectory``: ALL
+    execution rows in the window sharing the normalized query — success
+    rows (hits > 0) included — ts ascending (insertion order on ts ties),
+    consecutive equal ``(tier, hit)`` runs collapsed into
+    ``(tier, count, hit)`` tuples (tier = ``recall`` column, None → "";
+    hit = hits > 0).
+
+    Groups sort by ``fails`` desc, ties by ``last_fail_ts`` desc; the top
+    ``limit`` are returned. ``total`` is the full group count regardless
+    of the cap. ``query`` is the normalized key (deterministic across
+    casing/whitespace variants of the same query)."""
+    groups: dict[str, dict] = {}
+    for r in conn.execute(
+        "SELECT ts, source, query FROM recall_queries "
+        "WHERE hits = 0 AND ts > ? AND ts <= ?",
+        (since, until),
+    ):
+        q = (r["query"] or "").strip().lower()
+        g = groups.setdefault(
+            q, {"query": q, "fails": 0, "sources": {}, "last_fail_ts": 0.0})
+        g["fails"] += 1
+        src = r["source"] or ""
+        g["sources"][src] = g["sources"].get(src, 0) + 1
+        if r["ts"] > g["last_fail_ts"]:
+            g["last_fail_ts"] = r["ts"]
+
+    top = sorted(groups.values(),
+                 key=lambda g: (-g["fails"], -g["last_fail_ts"]))[:limit]
+
+    # Trajectories for the selected groups only: one window-wide fetch,
+    # normalized in Python (SQL trim/lower would diverge from the Python
+    # normalization on non-space whitespace).
+    by_query = {g["query"]: [] for g in top}
+    if by_query:
+        for r in conn.execute(
+            "SELECT ts, query, recall, hits FROM recall_queries "
+            "WHERE ts > ? AND ts <= ? ORDER BY ts ASC, id ASC",
+            (since, until),
+        ):
+            q = (r["query"] or "").strip().lower()
+            seg = by_query.get(q)
+            if seg is None:
+                continue
+            tier = r["recall"] or ""
+            hit = (r["hits"] or 0) > 0
+            if seg and seg[-1][0] == tier and seg[-1][2] == hit:
+                seg[-1] = (tier, seg[-1][1] + 1, hit)
+            else:
+                seg.append((tier, 1, hit))
+    for g in top:
+        g["trajectory"] = by_query[g["query"]]
+    return {"total": len(groups), "groups": top}
