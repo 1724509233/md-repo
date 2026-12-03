@@ -18,8 +18,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 from .schema import _db_lock
+from ..fs.vault_ops import (EXCLUDED_INDEX_DIRS, entities_exempt_paths,
+                            is_hidden_content)
 from ...core import events
 
 TRAFFIC_CLASSES = ("human", "on_demand", "synthetic")
@@ -753,3 +756,118 @@ def v3_failed_groups(conn: sqlite3.Connection, since: float, until: float,
     for g in top:
         g["trajectory"] = by_query[g["query"]]
     return {"total": len(groups), "groups": top}
+
+
+def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
+                       privacy_dirs: tuple[str, ...], days: int,
+                       limit: int) -> dict:
+    """Exposure ledger (telemetry v3, spec 2026-12-03 §4.1): per-document
+    exposure counts over FULL history — ``days`` bounds only the universe
+    mtime filter and the rollup's zero-in-window predicate, never the
+    counts (the ``Window`` header governs the other blocks only).
+
+    Universe = files table − dot-segment paths (``is_hidden_content``) −
+    ``EXCLUDED_INDEX_DIRS`` first segment − ``privacy_dirs`` prefixes
+    (directory boundary: ``d/`` or exact) − files with mtime ≥ now−days
+    (recent editors are not cold candidates) − ``entities_exempt_paths``
+    members.
+
+    Per path: ``h``/``od``/``syn`` = recall_log hit counts per traffic
+    class (empty traffic folds to synthetic — same defensive convention as
+    ``doc_traffic``), ``clicks`` = recall_clicks rows, ``last_ts`` = newest
+    NON-synthetic hit ts (None when none — synthetic hits are arming noise,
+    not exposure; they count toward ``syn`` only). never ⟺ ``last_ts is
+    None``.
+
+    Ordering: never rows pinned first (files.mtime asc — oldest content
+    floats, the strongest cold-candidate natural order), then non-never by
+    ``last_ts`` asc; path asc breaks ties. ``rows`` is the head of that
+    order capped at ``limit``; ``universe_total``/``never_total`` and the
+    ``dirs`` rollup (per first path segment — vault-root files fold to
+    ``""``) cover the FULL universe, not the cap. ``zero_in_window`` counts
+    universe docs with no non-synthetic hit in ``(now−days, now]`` (clicks
+    are consumption, not exposure). Read-only, lock-free like the other
+    read helpers here; the files table is thousands-of-rows scale, the
+    full-table pulls are deliberate (one query per table, Python-side
+    filtering)."""
+    now = time.time()
+    cutoff = now - days * 86400
+    exempt = entities_exempt_paths(Path(vault_dir))
+    privacy = tuple(d.strip().replace("\\", "/").rstrip("/")
+                    for d in privacy_dirs if d and d.strip())
+
+    agg: dict[str, dict] = {}
+    for r in conn.execute("SELECT path, traffic, ts FROM recall_log"):
+        a = agg.get(r["path"])
+        if a is None:
+            a = agg[r["path"]] = {"h": 0, "od": 0, "syn": 0,
+                                   "last_ts": None, "recent": False}
+        traffic = r["traffic"] or "synthetic"  # '' pre-backfill rows
+        if traffic == "human":
+            a["h"] += 1
+        elif traffic == "on_demand":
+            a["od"] += 1
+        else:
+            a["syn"] += 1
+        if traffic != "synthetic":
+            if a["last_ts"] is None or r["ts"] > a["last_ts"]:
+                a["last_ts"] = r["ts"]
+            if r["ts"] > cutoff:
+                a["recent"] = True
+    click_counts = {r["path"]: r["c"] for r in conn.execute(
+        "SELECT path, count(*) AS c FROM recall_clicks GROUP BY path")}
+
+    universe: list[dict] = []
+    for r in conn.execute("SELECT path, mtime FROM files"):
+        path = r["path"]
+        parts = path.split("/")
+        if is_hidden_content(parts):
+            continue
+        if parts[0].lower() in EXCLUDED_INDEX_DIRS:
+            continue
+        if any(path == d or path.startswith(d + "/") for d in privacy):
+            continue
+        if r["mtime"] >= cutoff:
+            continue
+        if path in exempt:
+            continue
+        a = agg.get(path)
+        universe.append({
+            "path": path,
+            "h": a["h"] if a else 0,
+            "od": a["od"] if a else 0,
+            "syn": a["syn"] if a else 0,
+            "clicks": click_counts.get(path, 0),
+            "last_ts": a["last_ts"] if a else None,
+            "_mtime": r["mtime"],
+            "_recent": a["recent"] if a else False,
+        })
+
+    def _order(e: dict) -> tuple:
+        if e["last_ts"] is None:
+            return (0, e["_mtime"], e["path"])
+        return (1, e["last_ts"], e["path"])
+
+    universe.sort(key=_order)
+    never_total = sum(1 for e in universe if e["last_ts"] is None)
+    rows = [{k: v for k, v in e.items() if not k.startswith("_")}
+            for e in universe[:limit]]
+
+    dirs_map: dict[str, dict] = {}
+    for e in universe:
+        dname = e["path"].split("/", 1)[0] if "/" in e["path"] else ""
+        d = dirs_map.get(dname)
+        if d is None:
+            d = dirs_map[dname] = {"dir": dname, "zero_in_window": 0,
+                                   "never": 0}
+        if e["last_ts"] is None:
+            d["never"] += 1
+        if not e["_recent"]:
+            d["zero_in_window"] += 1
+
+    return {
+        "universe_total": len(universe),
+        "never_total": never_total,
+        "rows": rows,
+        "dirs": sorted(dirs_map.values(), key=lambda d: d["dir"]),
+    }

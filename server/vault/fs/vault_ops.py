@@ -32,6 +32,65 @@ def is_hidden_content(rel_parts: Iterable[str]) -> bool:
     return any(p.startswith(".") for p in rel_parts)
 
 
+# ── entities.md exemption parsing (recall telemetry v3 exposure ledger) ──
+# The entity index cites source notes as FIELD LINES ("- source: <path>" /
+# "- 来源笔记: <path>") — verified in the live entities.md (zero wikilinks).
+# ``[[...]]`` support is a forward-compatible fallback only.
+
+_ENTITIES_REF_FIELD_RE = re.compile(r"^\s*-\s*(?:source|来源笔记)\s*[:：]\s*(.+)$")
+_WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
+
+
+def _clean_link_target(target: str) -> str:
+    """Strip ``|alias`` and ``#anchor`` from a wikilink target."""
+    return target.split("|", 1)[0].split("#", 1)[0].strip()
+
+
+def _normalize_note_ref(raw: str) -> str | None:
+    """Normalize one entities.md reference to a vault-relative POSIX path:
+    strip, backslashes → slashes, ``.md`` appended when absent. None when
+    the value is empty after cleaning."""
+    v = raw.strip().replace("\\", "/")
+    if not v:
+        return None
+    if not v.lower().endswith(".md"):
+        v += ".md"
+    return v
+
+
+def entities_exempt_paths(vault_dir: Path) -> set[str]:
+    """Paths cited as entity sources by ``index/entities.md`` (recall
+    telemetry v3 exposure-ledger exemption — routing anchors whose archival
+    would cripple recall; spec 2026-12-03 §4.1).
+
+    Extraction: ``- source: <path>`` / ``- 来源笔记: <path>`` field lines (a
+    wikilink as the field value is unwrapped) plus bare ``[[...]]`` links
+    anywhere on a line; ``|alias`` / ``#anchor`` stripped. Values are
+    normalized (strip, backslash → slash, ``.md`` appended when missing) so
+    they can be compared against files-table paths. Missing or unreadable
+    file → empty set (never raises)."""
+    try:
+        text = (vault_dir / "index" / "entities.md").read_text(encoding="utf-8")
+    except (OSError, ValueError):  # missing, unreadable, undecodable
+        return set()
+    out: set[str] = set()
+    for line in text.splitlines():
+        m = _ENTITIES_REF_FIELD_RE.match(line)
+        if m:
+            value = m.group(1)
+            links = _WIKILINK_RE.findall(value)
+            candidates = ([_clean_link_target(x) for x in links] if links
+                          else [_clean_link_target(value)])
+        else:
+            candidates = [_clean_link_target(x)
+                          for x in _WIKILINK_RE.findall(line)]
+        for cand in candidates:
+            norm = _normalize_note_ref(cand)
+            if norm:
+                out.add(norm)
+    return out
+
+
 def safe_rel_path(raw: str) -> Path | None:
     """Shared vault-path guard. Returns None if the path is unsafe.
 
