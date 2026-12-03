@@ -11,8 +11,8 @@ from .tool import Tool, ToolContext
 
 def _index_excluded(f: Path, vault: Path) -> bool:
     """Hidden from listing: vault top-level suggestions/index system dirs
-    (memory-runtime v1) plus .reports/ machine-zone report dirs at any depth
-    (HIDDEN_CONTENT_DIRS)."""
+    (memory-runtime v1) plus any dot-prefixed segment at any depth
+    (segment-level dot-prefix rule, see is_hidden_content)."""
     try:
         rel = f.relative_to(vault)
     except ValueError:

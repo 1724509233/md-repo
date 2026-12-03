@@ -218,9 +218,10 @@ def register(app, ctx) -> None:
     async def list_docs(request: Request):
         # memory-runtime v1: suggestions/index are system dirs — neither the
         # document tree nor its file list may surface them (top-level match
-        # only; deeper same-named dirs are user content). .reports machine
-        # zones are hidden at any depth (HIDDEN_CONTENT_DIRS) — the backend
-        # filter is authoritative, the frontend vaultLinks hiding is cosmetic.
+        # only; deeper same-named dirs are user content). Dot-prefixed segments
+        # are hidden at any depth (segment-level dot-prefix rule, see
+        # is_hidden_content) — the backend filter is authoritative, the
+        # frontend vaultLinks hiding is cosmetic.
         files = [
             f for f in get_all_files(ctx.db_conn)
             if not is_hidden_content(f["path"].split("/"))

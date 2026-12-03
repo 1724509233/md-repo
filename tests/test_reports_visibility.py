@@ -8,9 +8,9 @@ list_files listed it, and /api/docs shipped it in the files array (hiding was
 frontend-only, vaultLinks.js). Degraded search (_legacy_rag_search, index.db
 missing/empty/broken) additionally leaked index/ and suggestions/ too.
 
-Fix: single source of truth HIDDEN_CONTENT_DIRS + is_hidden_content(parts) in
-server/vault/fs/vault_ops.py — .reports matches at ANY depth (report_dir
-defaults to <target_dir>/.reports/<alias>), unlike the top-level-only
+Fix: single source of truth is_hidden_content(parts) in
+server/vault/fs/vault_ops.py — segment-level dot-prefix rule (any segment
+starting with "." is hidden), at ANY depth, unlike the top-level-only
 EXCLUDED_INDEX_DIRS. Pins below cover the five application points:
 _iter_vault_md (full index walk), _is_index_excluded (incremental), the
 list_files tool, _legacy_rag_search (degraded scan), /api/docs files array.
@@ -30,8 +30,7 @@ from server.agent import execute_tool
 from server.agent.tools.list_files import _index_excluded
 from server.agent.tools.tool import ToolContext
 from server.ai.search import _legacy_rag_search
-from server.vault.fs.vault_ops import (HIDDEN_CONTENT_DIRS, _iter_vault_md,
-                                       is_hidden_content)
+from server.vault.fs.vault_ops import _iter_vault_md, is_hidden_content
 from server.vault.orchestration.file_ops import _is_index_excluded
 
 REPORT = b"# Tidy report\n\nquokka report body secret\n"
@@ -54,7 +53,20 @@ def test_predicate_matches_any_depth_only_reports():
     # not hidden: no .reports segment; a file merely NAMED like the dir
     assert not is_hidden_content(Path("notes/reports/r.md").parts)
     assert not is_hidden_content(Path("notes/my.reports.md").parts)
-    assert HIDDEN_CONTENT_DIRS == frozenset({".reports"})
+
+
+def test_dot_segment_rule_any_depth_and_new_dirs():
+    # 段级点前缀：任意深度的任意点目录隐藏；名单制废止
+    assert is_hidden_content((".obsidian", "plugins", "x.md"))
+    assert is_hidden_content(("notes", ".secrets", "a.md"))
+    assert is_hidden_content((".reports", "sentinel", "s.md"))
+    assert not is_hidden_content(("notes", "a.md"))
+    assert not is_hidden_content(("index", "entities.md"))  # index/ 归独立规则
+
+
+def test_hidden_content_dirs_constant_retired():
+    import server.vault.fs.vault_ops as vo
+    assert not hasattr(vo, "HIDDEN_CONTENT_DIRS")
 
 
 # ── _iter_vault_md (full index walk) ────────────────────────────────────────
