@@ -186,7 +186,10 @@ def render_context_doc(vault_dir: Path, filename: str, label: str, max_chars: in
         return None
     try:
         content = fp.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
+        # UnicodeDecodeError (ValueError subclass, NOT OSError): a
+        # non-UTF-8 context doc must skip injection, never crash every
+        # chat() turn (reminders render unguarded in agent.chat).
         return None
     body = _strip_frontmatter(content)
     if len(body) > max_chars:

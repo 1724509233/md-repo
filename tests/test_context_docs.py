@@ -119,6 +119,14 @@ def test_render_missing_file_returns_none(tmp_vault: Path):
     assert render_context_doc(tmp_vault, "不存在.md", "个人记忆", 4000, None) is None
 
 
+def test_render_non_utf8_file_returns_none(tmp_vault: Path):
+    """非 UTF-8 字节 → None（I-1 修复钉）：UnicodeDecodeError 是 ValueError
+    子类而非 OSError，不捕获会穿透 render 崩掉每一轮 chat()。"""
+    fp = tmp_vault / "坏档.md"
+    fp.write_bytes(b"\xff\xfe\x00\x80\xb1\xbe\xc2\xeb\xb2\xbb\xb2\xbb\n")  # 非法 UTF-8
+    assert render_context_doc(tmp_vault, "坏档.md", "坏档", 4000, None) is None
+
+
 def test_render_truncates_with_tail_marker(tmp_vault: Path):
     """超 max_chars → 截断加尾标；恰等于 max_chars → 不截断。"""
     body = "x" * 100
