@@ -118,6 +118,13 @@ const REASONING_EFFORTS = [
   { v: 'medium', label: '中' },
   { v: 'xhigh', label: '极高' }
 ]
+// context_docs 两档注入开关（context-docs-injection Task 7；spec 2026-12-04）：闭集枚举，
+// 无空档——hydrate 缺省回填 live（与加载器缺省同源），payload 恒写（设置页「缺键=删除」
+// 全量语义，省略即静默删手改值——Task 1 评审 I-1 合并门禁）
+const CONTEXT_DOCS_OPTIONS = [
+  { v: 'off', label: '不注入' },
+  { v: 'live', label: '会话内热更新' }
+]
 // 折叠组涉错键判定：ai 段直挂（ai.top_p…）或 bg 条目 model 子域（bg.0.model.top_p…）
 const isSampFk = k => SAMPLE_KEYS.includes(String(k).split('.').pop()) &&
   (String(k).startsWith('ai.') || String(k).includes('.model.'))
@@ -383,6 +390,7 @@ function checkSampling(obj, pfx, sec, add) {
 // 如 verbs 先于 tools——「verbs is required when tools contains 'propose'」归 verbs）
 const AI_FIELD_MAP = [
   [/tools/, 'tools'],
+  [/context_docs/, 'context_docs'], // 加载器报错含键名（ai.context_docs must be one of off/live）
   ...AI_PARAMS.map(p => [new RegExp(p.key), p.key]),
   // 采样六键（422 定位表；词面即键名，加载器报错含键名）
   ...SAMPLE_KEYS.map(k => [new RegExp(k), k])
@@ -718,7 +726,9 @@ export const SettingsPage = {
           frequency_penalty: numOrEmpty(ai && ai.frequency_penalty),
           presence_penalty: numOrEmpty(ai && ai.presence_penalty),
           reasoning_effort: strOrEmpty(ai && ai.reasoning_effort),
-          thinking_token_budget: numOrEmpty(ai && ai.thinking_token_budget)
+          thinking_token_budget: numOrEmpty(ai && ai.thinking_token_budget),
+          // 记忆与指南注入两档开关：缺省回填 live（与加载器缺省同源；闭集无空档）
+          context_docs: (ai && ai.context_docs) || 'live'
         },
         // 条目镜像（Task 9 接管编辑）：raw 副本存底本，未知键保存时直通回条目
         background_agents: (d.background_agents || []).map(bgEntryView),
@@ -780,6 +790,8 @@ export const SettingsPage = {
       if (AI_PARAMS.some(p => toNum(a[p.key]) !== null)) return true
       if (SAMPLE_RE_KEYS.some(k => toNum(a[k]) !== null)) return true // 采样数值键计入「改动过」
       if (String(a.reasoning_effort || '').trim()) return true
+      // 非缺省档 = 改动过（aiWasNull 时 hydrate 值恒 live；不计则只改本档保存 → ai:null 静默丢改动）
+      if (String(a.context_docs || '').trim() && a.context_docs !== 'live') return true
       if (toolsMode.value === 'custom') return true
       return false
     })
@@ -1321,6 +1333,9 @@ export const SettingsPage = {
         if (v !== null) ai[k] = v
       }
       { const re = String(a.reasoning_effort || '').trim(); if (re) ai.reasoning_effort = re }
+      // context_docs 恒写（与采样键的省略分支相反）：「缺键=删除」全量语义下省略即静默
+      // 删掉手改值（Task 1 评审 I-1 合并门禁）；闭集两档无空态，fallback 仅兜底
+      ai.context_docs = String(a.context_docs || '').trim() || 'live'
       if (apiKeyTouched.value) ai.api_key = String(apiKeyInput.value)
       if (toolsMode.value === 'custom') ai.tools = [...toolsSel.value]
       else ai.tools = null // 全量的显式形态（区别于省略——文档里旧白名单须被清掉）
@@ -1363,7 +1378,7 @@ export const SettingsPage = {
       state, panelRef, requestClose,
       SECTIONS, AI_PARAMS, LOG_LEVELS, section,
       // 采样参数折叠组（主区/条目各一开合态 + 逐键说明单开态 + 组头涉错兜底 + 描述与 tip 数据源）
-      SAMPLE_NUMS, REASONING_TIP, REASONING_EFFORTS,
+      SAMPLE_NUMS, REASONING_TIP, REASONING_EFFORTS, CONTEXT_DOCS_OPTIONS,
       aiSampOpen, bgSampOpen, sampTipOpen, sampTipPos, sampTipText, sampTipEnter, sampTipLeave, sampTipToggle,
       sampHasErr, sampErrTip,
       loading, loadError, form, meta, load,
@@ -1535,6 +1550,18 @@ export const SettingsPage = {
                           <span v-if="err('ai.reasoning_effort')" class="st-field-err">{{ err('ai.reasoning_effort') }}</span>
                         </div>
                       </div>
+                    </div>
+                    <!-- 记忆与指南注入两档开关（context-docs-injection Task 7）：闭集枚举下拉，
+                         无空档（hydrate 缺省回填 live；payload 恒写——缺键=删除全量语义，
+                         省略即静默删手改值）。容器恒 div.st-field + label[for]（AGENTS label
+                         红线：select 是 labelable 后代，禁入 label 容器） -->
+                    <div class="st-field">
+                      <label class="st-lbl" for="st-ctx-docs">记忆与指南注入</label>
+                      <select id="st-ctx-docs" class="st-input" data-fk="ai.context_docs" :class="{ 'is-err': err('ai.context_docs') }"
+                        v-model="form.ai.context_docs" @change="clearErr('ai.context_docs')">
+                        <option v-for="o in CONTEXT_DOCS_OPTIONS" :key="o.v" :value="o.v">{{ o.label }}</option>
+                      </select>
+                      <span v-if="err('ai.context_docs')" class="st-field-err">{{ err('ai.context_docs') }}</span>
                     </div>
                     <div class="st-field" role="group" aria-labelledby="st-tools-lbl">
                       <span class="st-lbl" id="st-tools-lbl">工具白名单</span>

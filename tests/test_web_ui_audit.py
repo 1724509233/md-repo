@@ -605,6 +605,39 @@ def test_settings_sampling_group_frontend_pins():
     assert "if (expand >= 0 && sampBg) bgSampOpen.value = true" in sp, "422 bg 采样错误未随条目开组"
 
 
+def test_settings_context_docs_dropdown_pins():
+    # context-docs-injection Task 7：AI 卡「记忆与指南注入」两档下拉（off=不注入 /
+    # live=会话内热更新）。合并门禁（Task 1 评审 I-1）：设置页保存「缺键=删除」全量
+    # 语义——payload 省略本键即静默删掉手改的 context_docs，故恒写（无采样键式省略分支）。
+    # label 红线：select 是 labelable 后代，字段容器必须 div.st-field + label[for]。
+    sp = _templates()["SettingsPage.js"]
+    # ① 闭集选项数组：两值逐字、无空档（缺省回填 live，无「未设置」档——区别于采样枚举）
+    assert "const CONTEXT_DOCS_OPTIONS = [" in sp
+    assert "{ v: 'off', label: '不注入' }" in sp
+    assert "{ v: 'live', label: '会话内热更新' }" in sp
+    # ② hydrate 镜像：缺省回填 live（与加载器缺省同源）
+    assert "context_docs: (ai && ai.context_docs) || 'live'" in sp
+    # ③ payload 恒写（合并门禁：省略 = 静默删手改值）
+    assert "ai.context_docs = String(a.context_docs || '').trim() || 'live'" in sp
+    # ④ aiEdited 计非缺省档：不计则 aiWasNull 时只改本档保存 → p.ai=null → 改动静默丢失
+    assert "String(a.context_docs || '').trim() && a.context_docs !== 'live'" in sp
+    # ⑤ 控件收集通路：data-fk 定位 + err/clearErr 同族 + 422 定位表
+    assert 'data-fk="ai.context_docs"' in sp
+    assert "err('ai.context_docs')" in sp and "clearErr('ai.context_docs')" in sp
+    assert "[/context_docs/, 'context_docs']" in sp
+    # ⑥ label 红线钉：字段容器 = div.st-field + label[for]（逐字「记忆与指南注入」）；
+    #    本字段 select 不得嵌 label.st-field（全局扫描仅豁免既有日志级别 select——非本任务面）
+    assert re.search(
+        r'<div class="st-field">\s*<label class="st-lbl" for="st-ctx-docs">记忆与指南注入</label>\s*'
+        r'<select[^>]*data-fk="ai\.context_docs"', sp), \
+        "context_docs 字段容器须 div.st-field + label[for]（AGENTS label 红线）"
+    for blk in re.findall(r'<label[^>]*class="st-field"[^>]*>[\s\S]*?</label>', sp):
+        assert "st-ctx-docs" not in blk, "context_docs select 混入 label.st-field（AGENTS label 红线）"
+    # ⑦ setup return 登记（模板引用 ⟹ return 在册，2026-11-25 undefined 雷先例）
+    ret_i = sp.index("SAMPLE_NUMS, REASONING_TIP, REASONING_EFFORTS")
+    assert "CONTEXT_DOCS_OPTIONS" in sp[ret_i:sp.index("\n", ret_i)]
+
+
 def test_p2_search_card_button():
     # S2 分组卡（spec 2026-11-23 §4/§8 取代 10-18「卡=原生 button」键盘可达规格）：
     # 键盘导航收拢输入框（↑↓ 移 active / Enter 落账打开，跨组连续），卡本体 = click 目标
