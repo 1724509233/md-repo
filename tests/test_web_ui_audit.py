@@ -1294,6 +1294,44 @@ process.exit(0);
     subprocess.run([node, "--input-type=module", "-e", js], check=True, timeout=30)
 
 
+def test_chat_events_snapshot_cursor_advances_immediately():
+    # 终审复审备案缺陷闭合（detach 时代即有）：snapshot 帧无 seq 字段（runhub subscribe
+    # 快照头只带 persisted_through_seq），通用游标抬升不触发——修复前 cursor 等合成 busy 帧
+    # （携 seq=boundary）才抬升；snapshot 处理完、busy 帧到达前断连 → 增量重连以旧 cursor
+    # 全量回放 buffer，inject/user_message 帧与已渲 snapshot 行同屏双条。修复后 snapshot
+    # 分支即抬 cursor 至边界 → 重连只回放 >boundary 帧（与边界语义机械互斥，同
+    # context_inject 免去重不变量同源；服务端侧过滤钉见 test_runhub boundary 系列）。
+    p = TPL / "js" / "utils" / "chatEvents.js"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node missing")
+    js = """
+    import(%r).then(m=>{
+    const A=m.applyEvent;
+    const C=()=>({messages:[],currentTurn:null,queue:[],busy:false,tokenUsage:{used:0,total:0,percent:0},runId:null,cursor:0,terminal:false});
+    // 1 snapshot 帧（服务端实形：无 seq 字段）→ cursor 即抬至边界（红钉：修复前停在 0）
+    const ctx=C();
+    A(ctx,{type:'snapshot',messages:[{role:'user',content:'q1'},{role:'assistant',content:'a1'}],persisted_through_seq:7,run_id:'r1'});
+    if(ctx.cursor!==7||ctx.runId!=='r1')process.exit(1);
+    // 2 断连窗（未收合成 busy 帧）→ 增量重连：cursor=7 使服务端只回放 >boundary 帧
+    //   （服务端侧契约，客户端消费之）——inject 帧恰一条不双、cursor 续推
+    A(ctx,{type:'context_inject',label:'个人记忆',content:'旧注入',run_id:'r1',seq:8});
+    A(ctx,{type:'token',text:'live',run_id:'r1',seq:9});
+    if(ctx.cursor!==9)process.exit(2);
+    if(ctx.messages.filter(x=>x.role==='inject').length!==1)process.exit(2);
+    // 3 无 Run 快照（boundary=0）→ cursor 归 0 不误抬（随后 run_status{seq:0} 同值收尾）
+    const c2=C(); c2.cursor=5;
+    A(c2,{type:'snapshot',messages:[],persisted_through_seq:0,run_id:null});
+    if(c2.cursor!==0)process.exit(3);
+    // 4 异源 snapshot 整体丢弃（run_id 守卫先于分支）→ cursor 不受污染
+    const c3=C(); c3.runId='r1'; c3.cursor=5;
+    A(c3,{type:'snapshot',messages:[],persisted_through_seq:99,run_id:'OTHER'});
+    if(c3.cursor!==5)process.exit(4);
+    process.exit(0);
+    })""" % p.as_uri()
+    subprocess.run([node, "--input-type=module", "-e", js], check=True, timeout=30)
+
+
 def test_run_detach_stream_panel_pins():
     # plan 2026-11-20-agent-run-detach-stream T5 + spec §5/§6/§7：常驻订阅（唯一数据源）/
     # 投递解耦 / 真停止 / 队列面板 / 运行中徽标 / 断线指数退避重连。

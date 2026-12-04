@@ -44,6 +44,12 @@ export function applyEvent(ctx, evt) {
     case 'snapshot':
       // 订阅应答头（不入 buffer）：历史前缀挂 ctx，面板负责经既有 chatRestore 管线渲染
       ctx.snapshot = { messages: evt.messages || [], persisted_through_seq: evt.persisted_through_seq || 0 }
+      // 游标即抬至边界，不等合成 busy 帧（终审复审备案缺陷闭合）：snapshot 帧无 seq
+      // 字段，上方通用抬升不触发——若等携 seq=boundary 的合成 busy 帧，snapshot 处理完、
+      // busy 帧到达前断连 → 增量重连以旧 cursor 全量回放 buffer，inject/user_message
+      // 帧与已渲 snapshot 行同屏双条。此处抬升 ⟹ 重连 cursor=boundary ⟹ 服务端只回放
+      // >boundary 帧，与边界语义机械互斥（context_inject 免去重不变量同源）。
+      ctx.cursor = evt.persisted_through_seq || 0
       return []
 
     case 'run_status': {
