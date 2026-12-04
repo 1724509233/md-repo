@@ -1,4 +1,4 @@
-# 归档契约（spec: docs/superpowers/specs/2026-12-01-vault-archive-flywheel-design.md）
+# 归档契约（spec: 2026-12-01-vault-archive-flywheel-design.md）
 # 映射是仓库的语义：本文件随 checkout 走，机器配置只指路（client.archive.repos）
 name: md-repo
 mappings:
@@ -6,7 +6,4 @@ mappings:
   - {src: docs/superpowers/plans, dst: 1-项目/md-repo/plans}
   - {src: docs/superpowers/notes, dst: 1-项目/md-repo/notes}
   - {src: docs/superpowers/reuse, dst: 1-项目/md-repo/reference, flatten: true}
-  - {src: AGENTS.md, dst: 1-项目/md-repo/AGENTS-snapshot.md}
-  - {src: GLOSSARY.md, dst: 1-项目/md-repo/GLOSSARY-snapshot.md}
-  - {src: archive.manifest.yaml, dst: 1-项目/md-repo/archive-manifest.md}
 exclude: ["**/*-preview.html"]
