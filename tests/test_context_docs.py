@@ -203,3 +203,109 @@ def test_reminder_render_reads_agent_spec(tmp_vault: Path, tmp_path: Path):
     privacy = _privacy_cfg(tmp_path, "[0-隐私]")
     secret_reminder = ContextDocsUserReminder("个人记忆", "0-隐私/个人记忆.md")
     assert secret_reminder.render(_stub_agent(tmp_vault, privacy=privacy), {}) is None
+
+
+# ── Task 3: 装配分派 + context_inject 帧 ─────────────────────────────────────
+
+def _ctx_stub(tmp_path: Path, *, context_docs: str):
+    """最小 ctx stub：_build_agent_spec 只读 ai_config / vault_dir / privacy /
+    db_conn / ledger_conn（loopback base_url → egress None，无需 DB）。"""
+    from server.config.ai import AIConfig
+
+    return SimpleNamespace(
+        ai_config=AIConfig(base_url="http://localhost:11434/v1",
+                           context_docs=context_docs),
+        vault_dir=tmp_path / "vault",
+        privacy=None,
+        db_conn=None,
+        ledger_conn=None,
+    )
+
+
+def test_build_spec_off_has_no_context_reminders(tmp_path: Path):
+    """off 档 → user_reminders 无 ContextDocsUserReminder（既有提醒守恒）。"""
+    from server.routes.agent import _build_agent_spec
+
+    spec = _build_agent_spec(_ctx_stub(tmp_path, context_docs="off"))
+    assert not any(isinstance(r, ContextDocsUserReminder)
+                   for r in spec.user_reminders)
+    assert [type(r).__name__ for r in spec.user_reminders] == [
+        "DocPathUserReminder", "ProposalUserReminder"]
+
+
+def test_build_spec_live_appends_two_after_proposal(tmp_path: Path):
+    """live 档 → user_reminders 末尾追加两条（DocPath/Proposal 之后），
+    (label, filename) 序与 CONTEXT_DOC_SPECS 逐字一致。"""
+    from server.routes.agent import _build_agent_spec
+
+    spec = _build_agent_spec(_ctx_stub(tmp_path, context_docs="live"))
+    assert [type(r).__name__ for r in spec.user_reminders] == [
+        "DocPathUserReminder", "ProposalUserReminder",
+        "ContextDocsUserReminder", "ContextDocsUserReminder"]
+    ctx_docs = [r for r in spec.user_reminders
+                if isinstance(r, ContextDocsUserReminder)]
+    assert [(r.label, r.filename) for r in ctx_docs] == list(CONTEXT_DOC_SPECS)
+
+
+class _StubRuntime:
+    """最小 Runtime stub：不吐任何事件——context_inject 帧由 chat() 的
+    reminder 循环发出，与 runtime 无关（chat 驱动模式照
+    test_privacy_docpath_injection，runtime 换 stub）。"""
+
+    async def run(self, agent):
+        return
+        yield  # pragma: no cover
+
+
+def _frame_agent(vault: Path):
+    """按 live 档装配的 Agent：两条 ContextDocsUserReminder + stub runtime。"""
+    from server.agent import Agent, AgentSpec, ModelConfig
+
+    spec = AgentSpec(
+        system_prompt="test",
+        model=ModelConfig(model_id="m", base_url="http://x", api_key="k"),
+        user_reminders=[ContextDocsUserReminder(label, fn)
+                        for label, fn in CONTEXT_DOC_SPECS],
+        vault_dir=vault,
+    )
+    return Agent(spec, runtime=_StubRuntime())
+
+
+def _chat_events(agent, message: str):
+    import asyncio
+
+    async def run():
+        return [e async for e in agent.chat(message)]
+
+    return asyncio.run(run())
+
+
+def test_chat_yields_frame_only_on_actual_injection(tmp_vault: Path):
+    """帧发射钉：首轮实际追注两条 → context_inject ×2（label/content 与渲染
+    逐字一致）；同文二轮去重跳过 → 无帧；三轮改 个人记忆.md → 仅该条再发
+    （维护指南未变无帧），历史 append-only（新旧 [个人记忆] 行并存）。"""
+    agent = _frame_agent(tmp_vault)
+
+    events = _chat_events(agent, "one")
+    frames = [e for e in events if e.type == "context_inject"]
+    assert [f.data["label"] for f in frames] == ["个人记忆", "维护指南"]
+    assert frames[0].data["content"].startswith("[个人记忆]\n")
+    assert "记得每周日复盘。" in frames[0].data["content"]
+    assert frames[1].data["content"].startswith("[维护指南]\n")
+
+    # 同文二轮 → 去重跳过，无帧
+    events = _chat_events(agent, "two")
+    assert not [e for e in events if e.type == "context_inject"]
+
+    # 三轮改 个人记忆.md → 仅该条再发
+    _write(tmp_vault, "个人记忆.md", "记得每周日复盘。（更新）\n")
+    events = _chat_events(agent, "three")
+    frames = [e for e in events if e.type == "context_inject"]
+    assert [f.data["label"] for f in frames] == ["个人记忆"]
+    assert "（更新）" in frames[0].data["content"]
+
+    # append-only：历史保留新旧两条 [个人记忆] 行
+    mem_lines = [m for m in agent.messages
+                 if m.get("role") == "user"
+                 and str(m.get("content", "")).startswith("[个人记忆]")]
+    assert len(mem_lines) == 2

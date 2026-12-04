@@ -17,7 +17,7 @@ class Event:
     """A single event emitted by a runtime.
 
     ``type`` is one of: token, tool_call, tool_result, confirm_request,
-    token_usage, error, done.
+    token_usage, context_inject, error, done.
     """
 
     type: str
