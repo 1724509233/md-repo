@@ -1,6 +1,7 @@
 """Tests for server.vault."""
 from __future__ import annotations
 
+import inspect
 import sqlite3
 import time
 
@@ -381,7 +382,32 @@ def test_list_session_summaries(ledger_conn):
     assert s3["tool_count"] == 2                           # tool_calls 条目总数
     t2 = next(s for s in out if s["id"] == "s2")["title"]
     assert t2 == "工具会话 · 0 次工具"                      # 兜底链：N=tool_count
-    assert "[当前打开:" == DocPathUserReminder._PREFIX      # 三处同源钉（spec §1.1）
+    # 同源钉（Python 三面版，spec §1.1；第四面 chatRestore.js 前缀镜像钉在
+    # context-docs-injection Task 6 补入）：
+    from server.vault.db.sessions import REMINDER_PREFIXES
+    from server.agent.reminders import ContextDocsUserReminder
+    from server.bgagent import interrupts as _interrupts_mod
+    assert DocPathUserReminder._PREFIX in REMINDER_PREFIXES
+    assert ContextDocsUserReminder("个人记忆", "个人记忆.md").prefix in REMINDER_PREFIXES
+    assert "from ..vault.db.sessions import REMINDER_PREFIXES" in \
+        inspect.getsource(_interrupts_mod)
+
+
+def test_context_doc_prefix_rows_not_counted_not_title(ledger_conn):
+    """context-doc 注入行（``[个人记忆]`` / ``[维护指南]`` 前缀）与
+    ``[当前打开:`` 同豁免：不计 message_count、不作标题（REMINDER_PREFIXES
+    元组任一头匹配即豁免，context-docs-injection Task 4）。"""
+    from server.vault.db.sessions import save_session, list_session_summaries
+
+    save_session(ledger_conn, "ctx1", [
+        {"role": "user", "content": "[个人记忆]\n记得每周日复盘。"},
+        {"role": "user", "content": "[维护指南]\n保持简洁。"},
+        {"role": "assistant", "content": "好"},
+        {"role": "user", "content": "真问"},
+    ])
+    s = next(x for x in list_session_summaries(ledger_conn) if x["id"] == "ctx1")
+    assert s["message_count"] == 2    # 1 真 user + 1 段（注入行不计数不封段）
+    assert s["title"] == "真问"       # 注入行不作标题
 
 
 def test_delete_session(ledger_conn):

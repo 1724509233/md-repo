@@ -636,6 +636,45 @@ def test_framework_rows_never_admit_never_inject(ledger_conn):
     assert "[当前打开" not in out       # 框架文本不混入
 
 
+def test_context_doc_rows_never_admit_never_inject(ledger_conn):
+    """blob 契约 ① 扩展（context-docs-injection Task 4）：``[个人记忆]`` /
+    ``[维护指南]`` context-doc 注入行同为 role=user 框架行——
+    A) 锚后只有注入行 = 无下文（准入门不认注入行）→ 不注入；
+    B) 注入行散布前窗/后窗 → 信号照常入选，注入正文绝不进注入文本、
+       不计轮数（前窗 user 段只有真话「真问」）。"""
+    from server.bgagent.interrupts import InterruptSignalsSystemReminder
+
+    # A) post-window holds only a context-doc injection row → not admitted
+    _seed_one(ledger_conn, session="sG1", mid="MG1", model="mG1", messages=[
+        {"role": "user", "content": "问A"},
+        {"role": "assistant", "content": "半", "interrupted": True,
+         "message_id": "MG1"},
+        {"role": "user", "content": "[个人记忆]\n记得每周日复盘。"},
+    ])
+    # B) injection rows everywhere else → admitted, injection body never shown
+    _seed_one(ledger_conn, session="sG2", mid="MG2", model="mG2", messages=[
+        {"role": "user", "content": "[个人记忆]\n记得每周日复盘。"},
+        {"role": "user", "content": "真问"},
+        {"role": "user", "content": "[维护指南]\n保持简洁。"},
+        {"role": "assistant", "content": "上轮答"},
+        {"role": "user", "content": "再问"},
+        {"role": "assistant", "content": "半", "interrupted": True,
+         "message_id": "MG2"},
+        {"role": "user", "content": "后话"},
+    ])
+    rem = InterruptSignalsSystemReminder("abort-analyzer",
+                                         ledger_conn=ledger_conn)
+    out = rem.render()
+    assert out is not None
+    assert "mG1" not in out             # A 整条未注入
+    assert "mG2" in out
+    assert "真问" in out and "再问" in out and "后话" in out
+    assert "[个人记忆" not in out        # 注入行文本不混入
+    assert "[维护指南" not in out
+    assert "记得每周日复盘" not in out  # 注入正文绝不进 blob
+    assert "保持简洁" not in out
+
+
 def test_turn_run_counts_as_one_and_depth_kept(ledger_conn):
     """轮窗装配：连发 user 段算一段（一轮）；前窗取锚行前最近 3 轮——
     4 轮场景最旧一轮出局，最近 3 轮全在（含 interrupted 轮的 user 段）。"""
