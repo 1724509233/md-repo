@@ -15,6 +15,7 @@ pytest tests/test_api.py::test_health -v  # single test
 python -m server.main config.yaml   # start server (default port 9888)
 python -m client.main config.yaml   # start client polling loop
 md-vault-mcp                     # MCP stdio server (installed via [mcp] extra)
+md-archive                       # vault archive CLI tool
 ```
 
 ## Architecture

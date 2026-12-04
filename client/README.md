@@ -1,6 +1,6 @@
 # client — 轮询同步客户端
 
-md-sync 的客户端：本地 Obsidian vault 的同步端。轮询服务端，每轮全量上报本地 Markdown 文件清单，按服务端比对结果执行 **pull / push / delete / 冲突隔离**，并把服务端回包里的 background-agent 通知落到本地日志。无 Web、无 agent，纯同步 + 通知落地。
+md-sync 的客户端：本地 Obsidian vault 的同步端。轮询服务端，每轮全量上报本地 Markdown 文件清单，按服务端比对结果执行 **pull / push / delete / 冲突隔离**，并把服务端回包里的 background-agent 通知落到本地日志。无 Web、无 agent，纯同步 + 通知落地；另承担 vault 归档飞轮的 client 侧——`client-archiver` 自动壳（daemon 线程）与 `md-archive` 手动 CLI，把仓库文档经 server API 幂等镜像进 vault。
 
 入口：`python -m client.main config.yaml`（缺省读 `config.yaml`；启动后进入无限轮询循环）。
 
@@ -12,6 +12,8 @@ md-sync 的客户端：本地 Obsidian vault 的同步端。轮询服务端，�
 | `config.py` | `ClientConfig` 数据类 + `load_client_config`：读单一 `config.yaml`，只取 `client:` 段 |
 | `sync.py` | 核心：`scan_local_files` / `sync_once` / `run_polling_loop`（含同步协议执行 + 日志设置） |
 | `state.py` | 本地同步状态持久化：`load_state` / `save_state`（`<vault>/.sync/state.json`） |
+| `archive.py` | client-archiver 自动壳：归档步挂 client 主循环的独立 daemon 线程，planner 本地组清单 + server `/plan`/`/apply` 权威分类，对本地 vault 零读写 |
+| `archive_cli.py` | `md-archive` 手动壳 CLI：永远 API 客户端，`--offline` 灾备直写为唯一例外 |
 | `__init__.py` | 空（包标记） |
 
 ## 公共 API
@@ -56,6 +58,58 @@ def run_polling_loop(config: ClientConfig) -> None
 # 启动时 _setup_logging 把 root logger 接到 .sync/logs/sync.log（文件 + stdout）。
 ```
 
+### archive.py
+
+```python
+# ── 配置装配与启动期校验 ──
+def archive_settings(config, *, honor_enabled: bool = True) -> ArchiveSettings | None
+# 从 client.archive 节装配：无段 / enabled=false（honor_enabled 时）/ interval 越界 [5,1440] → None
+# （手动 CLI 壳传 honor_enabled=False 绕过 enabled 门控——门控独立，只关自动壳）
+
+def validate_targets(settings: ArchiveSettings) -> list[Target]
+# 启动期校验：manifest 存在且可解析、本机多仓库 name 唯一；非法 target 跳过 + 日志（不崩 client）
+
+# ── manifest 与组清单（纯本地，零网络） ──
+def load_manifest(repo_path: Path) -> dict | None
+# 读仓库根 archive.manifest.yaml；缺失/畸形 → None（该 repo 跳过 + 日志）
+
+def collect_items(repo_path: Path, manifest: dict) -> list[Item]
+# 扫 mappings 各 src 组清单 [{src, dst, sha}]；exclude glob 过滤；flatten 碰撞 = ArchiveError 硬错误；非 UTF-8 文件跳过
+
+def dst_roots(manifest: dict) -> list[str]
+# manifest 提炼的去重子树根集（server 只收 dst_roots，不收 src）
+
+def archive_sha(raw: bytes) -> str
+# 幂等键：归一化 UTF-8 字节的 sha256 前 12 位（小写 hex）
+
+def normalize_text(raw: bytes) -> str
+# 归一化定义（D3′）：NFC + 行尾统一 LF + 去 BOM + 去行尾空白（路径字符串同样 NFC 归一）
+
+def git_rev(repo_path: Path) -> str
+# `git rev-parse HEAD`；失败/非 git/非法形 = "unknown"
+
+def git_dirty(repo_path: Path) -> bool | None
+# 脏树探测（CLI warn 用）；非 git 目录 = None
+
+# ── 两步协议（/plan → /apply → /heartbeat） ──
+def run_repo_cycle(http: httpx.Client, settings: ArchiveSettings, target: Target) -> dict
+# 单仓库一轮：/plan（只传 hashes）→ /apply（仅 verdict≠uptodate 带全文，分批 ≤200）→ /heartbeat
+
+def run_archive_cycle(settings: ArchiveSettings, targets: list[Target]) -> None
+# 一轮全仓库；每仓库 try/isolate——单仓失败只日志，不传染他仓，更不触及 sync 轮
+
+def run_archive_loop(settings: ArchiveSettings, *, sleep=time.sleep, max_cycles: int | None = None) -> None
+# 独立 interval_minutes 节拍主循环（daemon 线程宿主）；任何异常吞掉降级为日志——归档永不拖垮 sync 轮
+
+@dataclass
+class ArchiveSettings: server_url / api_token / interval_minutes / repos
+@dataclass
+class Target: name / repo_path / manifest
+@dataclass
+class Item: src / dst / sha
+class ArchiveError(Exception): 规划硬错误（flatten 碰撞等）——上报，不静默
+```
+
 ## 关键设计 / 同步链路
 
 一轮同步（`sync_once`）的协议流程：
@@ -89,15 +143,19 @@ sequenceDiagram
 ## 依赖方向
 
 ```
-main.py  ──►  config.py (load_client_config)
-        └──►  sync.py   (run_polling_loop)
-sync.py  ──►  config.py (ClientConfig)
-        └──►  state.py  (load_state / save_state)
+main.py        ──►  config.py    (load_client_config)
+             ├──►  sync.py      (run_polling_loop)
+             └──►  archive.py   (archive_settings / run_archive_loop，daemon 线程挂载)
+sync.py        ──►  config.py    (ClientConfig)
+             └──►  state.py     (load_state / save_state)
+archive_cli.py ──►  archive.py   (复用 manifest / 判定链 / 两步协议)
+             └──►  config.py    (load_client_config)
+archive.py     ──►  仅 stdlib + httpx + yaml（零 vault 读写）
 state.py / config.py  ──►  仅 stdlib（config.py 另 import yaml）
 ```
 
-- **client 包零 server 依赖**：纯 HTTP 客户端，只通过 `httpx` 与服务端 `/api/sync`、`/api/docs/{path}` 交互，不 import `server` 任何模块。
-- 外部依赖：`httpx`（HTTP）、`yaml`（config 解析）。
+- **client 包零 server 依赖**：纯 HTTP 客户端，只通过 `httpx` 与服务端 `/api/sync`、`/api/docs/{path}`、`/api/archive/*` 交互，不 import `server` 任何模块。`archive.py` 同为纯 HTTP 客户端且对本地 vault 零读写（`--offline` 灾备直写路径住在 `archive_cli.py`）。
+- 外部依赖：`httpx`（HTTP）、`yaml`（config / manifest 解析）。
 
 ## 注意事项
 
@@ -108,6 +166,86 @@ state.py / config.py  ──►  仅 stdlib（config.py 另 import yaml）
 - **409 不是错误**：是"另一设备正持有 sync 锁"，静默跳过本轮即可（sync 锁 stale 300s 自愈），不要重试告警。
 - **每轮全量上报 `local_files`**：不要试图用 `state.json` 做增量比对 —— 服务端权威比对在服务端，客户端只负责全量上报 + 按回包执行。
 - **两处日志**：客户端本地写 `.sync/logs/sync.log`；服务端另把客户端上报的 `logs` 落到服务端 `<vault>/.sync/logs/{device_name}.log`（device_name 经 `[A-Za-z0-9._-]` 字符白名单净化后拼名）。
+- **A5.2 单归档机纪律**：同一 target 仓库的 client-archiver 全网只许一台开（该仓库只列进一台机器的 `client.archive.repos`）；`enabled` 缺省 false 即显式声明面——纯副本机零配置零动作。
+- **镜像语义——仓库绝对权威**：vault 只是归档副本；vault 侧手改会在下一个归档周期被判 tampered 并以仓库内容覆盖（≤1 周期）——悔药 = 覆盖前快照单槽（drifted/tampered 覆盖必拍）。
+- **删除不传播**：仓库删文件，vault 副本原地不动（applier 永不删除 vault 文件）；清理归人，走常规删除面/回收站体系。
+
+## 归档 CLI（md-archive）
+
+vault 归档飞轮的手动壳：把 git 仓库里的 markdown 文档单向归档进知识库（vault）——仓库是唯一权威，vault 只是归档副本。planner 本地跑，写全走 server `/api/archive/*`（永远 API 客户端；`--offline` 灾备直写是唯一例外）。法源：`docs/superpowers/specs/2026-12-01-vault-archive-flywheel-design.md` §3.1/§3.2。
+
+### 安装
+
+`pip install -e .` 后即有 `md-archive` 控制台脚本（`pyproject.toml`：`md-archive = "client.archive_cli:cli_main"`）。
+
+### 配置
+
+两层：机器配置只指路，映射权威在仓库。
+
+**机器配置**（`config.yaml` 的 `client.archive` 节，可选；无 archive 段 = 归档关闭）：
+
+```yaml
+client:
+  archive:
+    enabled: false        # 仅控制自动壳（client-archiver）；手动 CLI 不受影响
+    interval_minutes: 15  # 自动壳独立节拍，∈[5,1440]（越界 = 禁用 + 日志）
+    api_token: ""         # 对应 server.archive.api_token；server URL 复用 client.server_url
+    repos:
+      - ~/AI/md-repo      # 列了 = 本机对该仓库启用；manifest 缺失则跳过 + 日志
+```
+
+**仓库根 `archive.manifest.yaml`**（映射与排除策略的唯一权威，随 checkout 走）：
+
+```yaml
+name: md-repo
+mappings:
+  - {src: docs/superpowers/specs, dst: 1-项目/md-repo/specs}
+  - {src: docs/superpowers/reuse, dst: 1-项目/md-repo/reference, flatten: true}  # 展平碰撞 = 硬错误
+exclude: ["**/*-preview.html"]
+```
+
+### 常用命令
+
+| 命令 | 语义 |
+|------|------|
+| `md-archive`（裸跑） | 看状态：打印 /plan 分类表，零写入（任意目录可敲；cwd 自动选定仓库） |
+| `--status` | 同裸跑（只读，零写入） |
+| `--show` | 打印归档配置（仓库清单/归档映射/开关状态），零网络零写入 |
+| `--all` | 执行归档：检查 → 按风险分级确认 → 写入；`--yes` 跳批次确认 |
+| `--target NAME` | 只处理指定仓库（名字见 `--show`；缺省按 cwd 自动选定） |
+| `--server URL` | 服务器地址（缺省取配置里的 `client.server_url`） |
+| `--offline` | 灾备：服务器不参与，本地检查并直接写入 vault（见下） |
+| `--dry-run` | 同裸跑观测（保留功能，已从帮助面隐藏） |
+| `--verbose` | 表格 reason 列追加哈希对（outdated 行，排查用） |
+
+分类表 verdict 词：`apply`=新文件将入库 · `outdated`=仓库已更新将覆盖 · `frontmatter_fill`=内容相同仅补归档戳 · `drifted`=来源不明的差异将覆盖 · `tampered`=vault 手改将被仓库内容覆盖。风险分级（确认提示同源）：新建 / 仓库更新覆盖（含补戳，vault 侧编辑零蒸发）/ 销毁性覆盖（tampered+drifted，vault 侧编辑蒸发）。`--stale` 是 `--status` 的旧名别名（与 `--dry-run` 一样 SUPPRESS 隐藏出帮助面，功能保留）。
+
+### 退出码
+
+| 码 | 含义 |
+|----|------|
+| 0 | 无事/成功 |
+| 2 | 参数用法错误（argparse 恒 2；裸词误用如 `md-archive status` 会给 did-you-mean 建议旗标） |
+| 3 | 错误（config 错误 / 无可归档仓库 / 服务器不可达或 HTTP 错误 / 写入失败） |
+| 10 | 有待处理未执行（裸跑/`--status`/`--dry-run` 有待办；或 `--all` 确认被拒） |
+
+### 典型工作流
+
+```bash
+md-archive              # 看状态：分类表 + 待办数（退出码 10 = 有待办）
+md-archive --all --yes  # 归档（跳批次确认）
+md-archive              # 复跑确认：待归档 0（退出码 0）
+```
+
+### 排障
+
+- **「工作区有未提交改动」**：脏树警告，信息性不阻断——归档按当前工作区内容照跑。
+- **「dst 命名空间漂移」**（server 报 `pin_drift`）：server pin 的旧 dst 集与 manifest 新申报不符，信息性不拒写（照常分类）。有意的映射变更后 pin 不自动重钉：出路 = 删 server `index.db` 的 `archive_pins` 表对应行，下轮 `/plan` 自愈重钉（pin 是可重建观察态，与心跳同库）。
+- **服务器不可达**：硬失败，退出码 3，报错带尝试 URL 与 `--offline` 灾备提示。
+
+### --offline 灾备语义
+
+完整判定链照跑（六态分类、守卫与在线等同——分歧态同样自动覆盖），但**无快照备份**：豁免仅限记账/快照/归因（watchdog 兜底记账、无 pre-image、不计新鲜度）。**销毁性覆盖（tampered/drifted）即使 `--yes` 也逐项目视确认**（y 才写，否则该项跳过）；在线有快照兜底，`--yes` 照常全豁免。兼作全新 vault 无 server 灾备（CLI 对 index.db 无依赖）。
 
 ## 使用示例
 
@@ -122,4 +260,8 @@ cp config.example.yaml config.yaml
 
 # 2. 启动轮询（缺省读 config.yaml；Ctrl-C 干净退出）
 python -m client.main config.yaml
+
+# 3. 归档 CLI：看状态 → 归档 → 复跑确认（详见「归档 CLI（md-archive）」节）
+md-archive                # 裸跑 = 分类表，零写入（退出码 10 = 有待办）
+md-archive --all --yes    # 按风险分级确认 → 写入；复跑裸跑直到退出码 0
 ```
