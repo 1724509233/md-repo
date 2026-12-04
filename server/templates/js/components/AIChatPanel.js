@@ -356,23 +356,17 @@ export const AIChatPanel = {
         stopQueueTexts = []
         if (!inputText.value) inputText.value = texts.join('\n')
       }
-      // snapshot 帧 → 既有 chatRestore 管线渲历史前缀；边界后回放从零续上（adopt 水位归零）
+      // snapshot 帧 → 既有 chatRestore 管线渲历史前缀；边界后回放从零续上（adopt 水位归零）。
+      // 不种入 inject 描述符（终审修复 1）：「帧+行」双条防由 RunHub 边界语义保证——
+      // 行已落库 ⟹ 边界 ≥ 帧 seq ⟹ 不回放；帧被回放 ⟹ 行未落库 ⟹ 不在 snapshot，
+      // 机械互斥（钉：test_runhub boundary_exclusive）；前端全局去重反而吞文档回退旧版
+      // 的合法再注入（spec §3.5-B 忠实历史）。
       if (ctx.snapshot) {
         const snap = ctx.snapshot
         ctx.snapshot = null
         restoreMessages(snap.messages)
         ctx.messages = []
         adopted = 0
-        // 去重种入（context-docs-injection Task 6 移交）：恢复出的 inject 描述符已进渲染源，
-        // 但 ctx.messages 重置后分发器查不到——把 label+content 种回 ctx（plain 副本，
-        // adopted 同步抬高跳过再 adopt），边界后重放的 context_inject 帧命中分发器
-        // label+content 去重，防「帧+行」双条。
-        for (const m of messages.value) {
-          if (m.role === 'inject') {
-            ctx.messages.push({ role: 'inject', label: m.label, content: m.content })
-            adopted++
-          }
-        }
       }
       // resync 帧（run_id 换代/游标被修剪）→ 立即重开 snapshot=1（不走退避）
       if (ctx.resync) {

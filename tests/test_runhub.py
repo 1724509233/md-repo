@@ -750,3 +750,97 @@ def test_snapshot_after_stop_resend_carries_full_history():
         assert len(users) >= 2, f"snapshot 前缀丢了历史: {snap}"
 
     asyncio.run(go())
+
+
+# ── context-docs-injection 终审修复：live 帧序钉 + 注入行/帧边界互斥钉 ─────────
+
+
+class InjectAgent:
+    """agent.py chat() 注入时序镜像（终审修复 1 边界钉用）：reminder 先把注入行
+    append 进 messages，再 yield context_inject 帧，随后 append user 行（恢复序
+    「条→气泡」之源）；gate 控制运行中挂起点（mid-run snapshot 窗口）。"""
+
+    def __init__(self, gate=None):
+        self.gate = gate
+        self.messages = []
+        self.calls = []
+
+    async def chat(self, message, **kwargs):
+        self.calls.append(message)
+        content = "[个人记忆]\n记得每周日复盘。"
+        self.messages.append({"role": "user", "content": content})
+        yield Event("context_inject", {"label": "个人记忆", "content": content})
+        self.messages.append({"role": "user", "content": message})
+        if self.gate is not None:
+            await self.gate.wait()
+        yield Event("token", {"text": "ok"})
+        yield Event("done", {})
+
+
+def test_live_frame_order_user_message_before_context_inject():
+    """帧序钉（spec §3.4 / 不变量 8，live 态）：_drive 先 emit user_message（气泡），
+    后进 agent.chat() yield context_inject（条）→ live 流序「气泡→条」。恢复态
+    「条→气泡」由 mapHistory 钉（test_web_ui_audit.py::test_context_docs_inject_frontend
+    ②）。两序均接受、各自钉死，不为齐序动 _drive 时序。"""
+    async def go():
+        fake = FakeAgent(script={
+            "m1": [("context_inject", {"label": "个人记忆",
+                                       "content": "[个人记忆]\n记得每周日复盘。"}),
+                   ("token", {"text": "ok"}), ("done", {})]})
+        h = Hub(fake)
+        h.hub.submit("s1", "m1", None)
+        await h.wait_idle("s1")
+        run = h.hub._runs["s1"]
+        frames = await h.collect("s1", run_id=run.run_id, cursor=0)
+        types = h.types(frames)
+        assert "user_message" in types and "context_inject" in types
+        assert types.index("user_message") < types.index("context_inject"), \
+            f"live 帧序应为气泡→条: {types}"
+
+    asyncio.run(go())
+
+
+def test_context_inject_frame_line_boundary_exclusive():
+    """终审修复 1 机械地基钉——「帧+行」双条防归 RunHub 边界语义：注入行与
+    context_inject 帧在 snapshot 路径互斥。
+    ① 运行中 snapshot（行未落库）：snapshot.messages 无注入行，帧为唯一来源、
+    经 seq > boundary 恰回放一次；
+    ② 落库后 snapshot：snapshot.messages 有注入行，boundary ≥ 帧 seq，帧不回放。
+    两态互斥 ⟹ 「恢复行 + 回放帧」双条机械不可达 ⟹ 前端分发器无需全局去重
+    （全局去重反而吞文档回退旧版的合法再注入，spec §3.5-B 忠实历史）。"""
+    async def go():
+        gate = asyncio.Event()
+        fake = InjectAgent(gate)
+        store: dict = {}
+        log: list = []
+        pu = PersistUser(store, log)
+        h = Hub(fake, store=store, persist_user=pu)
+        h.hub.submit("s1", "m1", None)
+        await h.pump(
+            lambda: any(f["type"] == "context_inject"
+                        for f in h.hub._runs["s1"].buffer),
+            "inject frame buffered (chat gated after yield)")
+        # ① 运行中 snapshot：注入行未落库（仅 round-end _save_and_boundary 落）
+        #    → 帧为唯一来源，恰回放一次
+        collected = asyncio.create_task(h.collect("s1", snapshot=True))
+        await h.settle()
+        gate.set()
+        frames = await collected
+        snap = frames[0]
+        assert snap["type"] == "snapshot"
+        assert not any(m["content"].startswith("[个人记忆]")
+                       for m in snap["messages"]), \
+            "运行中 snapshot 不得含注入行（行仅 round-end 落库）"
+        boundary = snap["persisted_through_seq"]
+        inj = [f for f in frames if f["type"] == "context_inject"]
+        assert len(inj) == 1, "帧恰回放一次（唯一来源）"
+        assert inj[0]["seq"] > boundary
+        # ② 落库后 snapshot：注入行已落库 → boundary ≥ 帧 seq → 帧不回放
+        frames2 = await h.collect("s1", snapshot=True)
+        snap2 = frames2[0]
+        assert any(m["content"].startswith("[个人记忆]")
+                   for m in snap2["messages"]), "落库后 snapshot 须含注入行"
+        assert not any(f["type"] == "context_inject" for f in frames2[1:]), \
+            "boundary ≥ 帧 seq → 帧不回放（与①互斥，双条不可达）"
+
+    asyncio.run(go())

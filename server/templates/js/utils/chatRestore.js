@@ -23,8 +23,9 @@ const INJECT_REMINDER_PREFIXES = ['[个人记忆]', '[维护指南]'];
 const REJECTED_RESULT = 'User rejected this operation.';
 
 // 注入折叠条描述符（context-docs-injection §3.5-B）：与 chatEvents context_inject 帧
-// 产出同形——label = 首行方括号内文字，content = 标记行+正文全文（与帧 content 同源同文，
-// 去重键 label+content 由此成立），expanded:false 默认收起。
+// 产出同形——label = 首行方括号内文字，content = 标记行+正文全文（与帧 content 同源同文），
+// expanded:false 默认收起。不去重（终审修复 1）：「帧+行」双条在 RunHub 边界语义下
+// 机械不可达；多次注入各留一条、忠实历史不合并（§3.5-B）。
 function injectDescriptor(text) {
   const nl = text.indexOf('\n');
   const head = nl < 0 ? text : text.slice(0, nl);

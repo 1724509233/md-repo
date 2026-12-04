@@ -69,15 +69,15 @@ export function applyEvent(ctx, evt) {
 
     case 'context_inject': {
       // 注入折叠条（context-docs-injection §3.4）：与 chatRestore mapHistory 的 inject
-      // 描述符同形（role/label/content/expanded 四键）。幂等渲染（Task 3 移交）：帧瞬态
-      // 不落库（seq > persisted_through_seq），snapshot/cursor 重连会重放该帧，而持久化
-      // 的 [label] 行也在恢复历史里——追加前按 label+content 查 ctx 既有描述符，命中即
-      // 跳过，防「帧+行」双条。
+      // 描述符同形（role/label/content/expanded 四键）。**不去重**（终审修复 1）：
+      // 「帧+行」双条在 RunHub 边界语义下机械不可达——行已落库 ⟹ 边界 ≥ 帧 seq ⟹
+      // 不回放；帧被回放 ⟹ 行未落库 ⟹ 不在 snapshot（钉：test_runhub.py
+      // boundary_exclusive）。全局去重反而吞文档回退旧版的合法再注入（v1→v2→v1，
+      // spec §3.2 append-only 允许重复追注）——多次注入各留一条、忠实历史不合并
+      // （§3.5-B），live 与恢复两路一致。
       const label = evt.label == null ? '' : String(evt.label)
       const content = evt.content == null ? '' : String(evt.content)
-      const dup = ctx.messages.some(
-        m => m.role === 'inject' && m.label === label && m.content === content)
-      if (!dup) ctx.messages.push({ role: 'inject', label, content, expanded: false })
+      ctx.messages.push({ role: 'inject', label, content, expanded: false })
       return []
     }
 
