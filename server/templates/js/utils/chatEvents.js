@@ -1,8 +1,8 @@
 // chatEvents.js — Agent 事件分发器纯函数（plan 2026-11-20-agent-run-detach-stream T4）。
 // 零框架依赖、零 DOM 依赖（node 可直加载测试）：行为法源 = spec §6 事件表 + §5 渲染模型；
 // 旧九类分支语义与 AIChatPanel doSend switch 逐一对齐（token/tool 家族块结构、uiTick 语义、
-// done 的 messageId/citations 透传），新五类（snapshot/run_status/user_message/queue_update/
-// resync）按 spec 契约。忙态只归 run_status——done 收尾 turn 但 busy 不变。
+// done 的 messageId/citations 透传），新六类（snapshot/run_status/user_message/
+// context_inject/queue_update/resync）按 spec 契约。忙态只归 run_status——done 收尾 turn 但 busy 不变。
 //
 // 契约（T5 面板按此消费）：
 //   applyEvent(ctx, evt) -> string[]，就地更新 ctx：
@@ -44,6 +44,12 @@ export function applyEvent(ctx, evt) {
     case 'snapshot':
       // 订阅应答头（不入 buffer）：历史前缀挂 ctx，面板负责经既有 chatRestore 管线渲染
       ctx.snapshot = { messages: evt.messages || [], persisted_through_seq: evt.persisted_through_seq || 0 }
+      // 游标即抬至边界，不等合成 busy 帧（终审复审备案缺陷闭合）：snapshot 帧无 seq
+      // 字段，上方通用抬升不触发——若等携 seq=boundary 的合成 busy 帧，snapshot 处理完、
+      // busy 帧到达前断连 → 增量重连以旧 cursor 全量回放 buffer，inject/user_message
+      // 帧与已渲 snapshot 行同屏双条。此处抬升 ⟹ 重连 cursor=boundary ⟹ 服务端只回放
+      // >boundary 帧，与边界语义机械互斥（context_inject 免去重不变量同源）。
+      ctx.cursor = evt.persisted_through_seq || 0
       return []
 
     case 'run_status': {
@@ -66,6 +72,20 @@ export function applyEvent(ctx, evt) {
       // 气泡唯一来源（首条与排队出队同路径）；发布点=不可逆点（spec §4 m1），入队回显归零
       ctx.messages.push({ role: 'user', text: evt.text == null ? '' : String(evt.text) })
       return []
+
+    case 'context_inject': {
+      // 注入折叠条（context-docs-injection §3.4）：与 chatRestore mapHistory 的 inject
+      // 描述符同形（role/label/content/expanded 四键）。**不去重**（终审修复 1）：
+      // 「帧+行」双条在 RunHub 边界语义下机械不可达——行已落库 ⟹ 边界 ≥ 帧 seq ⟹
+      // 不回放；帧被回放 ⟹ 行未落库 ⟹ 不在 snapshot（钉：test_runhub.py
+      // boundary_exclusive）。全局去重反而吞文档回退旧版的合法再注入（v1→v2→v1，
+      // spec §3.2 append-only 允许重复追注）——多次注入各留一条、忠实历史不合并
+      // （§3.5-B），live 与恢复两路一致。
+      const label = evt.label == null ? '' : String(evt.label)
+      const content = evt.content == null ? '' : String(evt.content)
+      ctx.messages.push({ role: 'inject', label, content, expanded: false })
+      return []
+    }
 
     case 'queue_update':
       // 队列面板单一真相源：整换（非合并）

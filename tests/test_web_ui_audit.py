@@ -605,6 +605,39 @@ def test_settings_sampling_group_frontend_pins():
     assert "if (expand >= 0 && sampBg) bgSampOpen.value = true" in sp, "422 bg 采样错误未随条目开组"
 
 
+def test_settings_context_docs_dropdown_pins():
+    # context-docs-injection Task 7：AI 卡「记忆与指南注入」两档下拉（off=不注入 /
+    # live=会话内热更新）。合并门禁（Task 1 评审 I-1）：设置页保存「缺键=删除」全量
+    # 语义——payload 省略本键即静默删掉手改的 context_docs，故恒写（无采样键式省略分支）。
+    # label 红线：select 是 labelable 后代，字段容器必须 div.st-field + label[for]。
+    sp = _templates()["SettingsPage.js"]
+    # ① 闭集选项数组：两值逐字、无空档（缺省回填 live，无「未设置」档——区别于采样枚举）
+    assert "const CONTEXT_DOCS_OPTIONS = [" in sp
+    assert "{ v: 'off', label: '不注入' }" in sp
+    assert "{ v: 'live', label: '会话内热更新' }" in sp
+    # ② hydrate 镜像：缺省回填 live（与加载器缺省同源）
+    assert "context_docs: (ai && ai.context_docs) || 'live'" in sp
+    # ③ payload 恒写（合并门禁：省略 = 静默删手改值）
+    assert "ai.context_docs = String(a.context_docs || '').trim() || 'live'" in sp
+    # ④ aiEdited 计非缺省档：不计则 aiWasNull 时只改本档保存 → p.ai=null → 改动静默丢失
+    assert "String(a.context_docs || '').trim() && a.context_docs !== 'live'" in sp
+    # ⑤ 控件收集通路：data-fk 定位 + err/clearErr 同族 + 422 定位表
+    assert 'data-fk="ai.context_docs"' in sp
+    assert "err('ai.context_docs')" in sp and "clearErr('ai.context_docs')" in sp
+    assert "[/context_docs/, 'context_docs']" in sp
+    # ⑥ label 红线钉：字段容器 = div.st-field + label[for]（逐字「记忆与指南注入」）；
+    #    本字段 select 不得嵌 label.st-field（全局扫描仅豁免既有日志级别 select——非本任务面）
+    assert re.search(
+        r'<div class="st-field">\s*<label class="st-lbl" for="st-ctx-docs">记忆与指南注入</label>\s*'
+        r'<select[^>]*data-fk="ai\.context_docs"', sp), \
+        "context_docs 字段容器须 div.st-field + label[for]（AGENTS label 红线）"
+    for blk in re.findall(r'<label[^>]*class="st-field"[^>]*>[\s\S]*?</label>', sp):
+        assert "st-ctx-docs" not in blk, "context_docs select 混入 label.st-field（AGENTS label 红线）"
+    # ⑦ setup return 登记（模板引用 ⟹ return 在册，2026-11-25 undefined 雷先例）
+    ret_i = sp.index("SAMPLE_NUMS, REASONING_TIP, REASONING_EFFORTS")
+    assert "CONTEXT_DOCS_OPTIONS" in sp[ret_i:sp.index("\n", ret_i)]
+
+
 def test_p2_search_card_button():
     # S2 分组卡（spec 2026-11-23 §4/§8 取代 10-18「卡=原生 button」键盘可达规格）：
     # 键盘导航收拢输入框（↑↓ 移 active / Enter 落账打开，跨组连续），卡本体 = click 目标
@@ -658,7 +691,8 @@ def test_p2_fold_taborder_and_uid():
     FAM = (".fold:not(.open) > div",
            ".tool-detail:not(.open) .tool-detail-inner",
            ".thinking-detail:not(.open) .thinking-text",
-           ".fm-card:not(.open) .fm-body-inner")
+           ".fm-card:not(.open) .fm-body-inner",
+           ".inject-detail:not(.open) .inject-text")
     for sel in FAM:
         i = css.index(sel)
         assert "visibility: hidden" in css[i:css.index("}", i)], sel
@@ -1260,6 +1294,44 @@ process.exit(0);
     subprocess.run([node, "--input-type=module", "-e", js], check=True, timeout=30)
 
 
+def test_chat_events_snapshot_cursor_advances_immediately():
+    # 终审复审备案缺陷闭合（detach 时代即有）：snapshot 帧无 seq 字段（runhub subscribe
+    # 快照头只带 persisted_through_seq），通用游标抬升不触发——修复前 cursor 等合成 busy 帧
+    # （携 seq=boundary）才抬升；snapshot 处理完、busy 帧到达前断连 → 增量重连以旧 cursor
+    # 全量回放 buffer，inject/user_message 帧与已渲 snapshot 行同屏双条。修复后 snapshot
+    # 分支即抬 cursor 至边界 → 重连只回放 >boundary 帧（与边界语义机械互斥，同
+    # context_inject 免去重不变量同源；服务端侧过滤钉见 test_runhub boundary 系列）。
+    p = TPL / "js" / "utils" / "chatEvents.js"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node missing")
+    js = """
+    import(%r).then(m=>{
+    const A=m.applyEvent;
+    const C=()=>({messages:[],currentTurn:null,queue:[],busy:false,tokenUsage:{used:0,total:0,percent:0},runId:null,cursor:0,terminal:false});
+    // 1 snapshot 帧（服务端实形：无 seq 字段）→ cursor 即抬至边界（红钉：修复前停在 0）
+    const ctx=C();
+    A(ctx,{type:'snapshot',messages:[{role:'user',content:'q1'},{role:'assistant',content:'a1'}],persisted_through_seq:7,run_id:'r1'});
+    if(ctx.cursor!==7||ctx.runId!=='r1')process.exit(1);
+    // 2 断连窗（未收合成 busy 帧）→ 增量重连：cursor=7 使服务端只回放 >boundary 帧
+    //   （服务端侧契约，客户端消费之）——inject 帧恰一条不双、cursor 续推
+    A(ctx,{type:'context_inject',label:'个人记忆',content:'旧注入',run_id:'r1',seq:8});
+    A(ctx,{type:'token',text:'live',run_id:'r1',seq:9});
+    if(ctx.cursor!==9)process.exit(2);
+    if(ctx.messages.filter(x=>x.role==='inject').length!==1)process.exit(2);
+    // 3 无 Run 快照（boundary=0）→ cursor 归 0 不误抬（随后 run_status{seq:0} 同值收尾）
+    const c2=C(); c2.cursor=5;
+    A(c2,{type:'snapshot',messages:[],persisted_through_seq:0,run_id:null});
+    if(c2.cursor!==0)process.exit(3);
+    // 4 异源 snapshot 整体丢弃（run_id 守卫先于分支）→ cursor 不受污染
+    const c3=C(); c3.runId='r1'; c3.cursor=5;
+    A(c3,{type:'snapshot',messages:[],persisted_through_seq:99,run_id:'OTHER'});
+    if(c3.cursor!==5)process.exit(4);
+    process.exit(0);
+    })""" % p.as_uri()
+    subprocess.run([node, "--input-type=module", "-e", js], check=True, timeout=30)
+
+
 def test_run_detach_stream_panel_pins():
     # plan 2026-11-20-agent-run-detach-stream T5 + spec §5/§6/§7：常驻订阅（唯一数据源）/
     # 投递解耦 / 真停止 / 队列面板 / 运行中徽标 / 断线指数退避重连。
@@ -1719,3 +1791,202 @@ def test_settings_bg_prompt_viewer_setup_return_registered():
     i = js.index("getBgPrompt")
     fn = js[i:i + 200]
     assert "method: 'GET'" in fn and "PUT" not in fn
+
+
+def test_context_docs_inject_frontend():
+    # context-docs-injection Task 6 + 终审修复 1：注入折叠条双路映射——chatRestore.mapHistory
+    # 把 `[个人记忆]`/`[维护指南]` user 行映射为 inject 描述符（`[当前打开:` 维持全隐藏、
+    # system 行零产出负向钉）；chatEvents 加 context_inject 帧分支（与 mapHistory 同形）。
+    # 终审修复 1：分发器**不做全局去重**——「帧+行」双条在 RunHub 边界语义下机械不可达
+    # （行已落库 ⟹ 边界 ≥ 帧 seq ⟹ 不回放；帧被回放 ⟹ 行未落库 ⟹ 不在 snapshot；钉见
+    # test_runhub.py::test_context_inject_frame_line_boundary_exclusive），而全局去重会吞掉
+    # 文档回退旧版的合法再注入（v1→v2→v1，spec §3.2 append-only 允许重复追注；§3.5-B
+    # 多次注入各留一条、忠实历史不合并）。行为测试照 chat_events 套件先例（import(as_uri) +
+    # process.exit(用例号)），node 缺失 skip。
+    cr = TPL / "js/utils/chatRestore.js"
+    ce = TPL / "js/utils/chatEvents.js"
+    # ① 第四面集合同源钉（Python 三面钉在 test_db.py::test_list_session_summaries）：
+    # sessions.REMINDER_PREFIXES ↔ chatRestore.js 前缀字面量——新增前缀忘登记前端镜像 → 此红。
+    from server.vault.db.sessions import REMINDER_PREFIXES
+    cr_src = cr.read_text(encoding="utf-8")
+    for p in REMINDER_PREFIXES:
+        assert f"'{p}'" in cr_src, f"chatRestore.js 前缀镜像缺 {p}（四面同源破）"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node missing")
+    # ② mapHistory：注入行 → 折叠条描述符 / [当前打开:/[当前共审: 仍全隐藏 / system 行零产出
+    js_cr = r"""
+import(%r).then(m=>{
+  const mem='[个人记忆]\n记得每周日复盘。';
+  // 用例1 [个人记忆] 行 → inject 描述符四键逐字（role/label/content/expanded，无 user 气泡键残留）
+  let o=m.mapHistory([{role:'user',content:mem}]);
+  if(o.length!==1)process.exit(1);
+  if(o[0].role!=='inject'||o[0].label!=='个人记忆'||o[0].content!==mem||o[0].expanded!==false)process.exit(1);
+  if('blocks' in o[0]||'messageId' in o[0]||'citations' in o[0])process.exit(1);
+  // 用例2 [维护指南] 行 → 同形
+  const g='[维护指南]\n保持简洁。';
+  o=m.mapHistory([{role:'user',content:g}]);
+  if(o.length!==1||o[0].role!=='inject'||o[0].label!=='维护指南'||o[0].content!==g||o[0].expanded!==false)process.exit(2);
+  // 用例3 [当前打开: 维持全隐藏（零产出）
+  if(m.mapHistory([{role:'user',content:'[当前打开: a.md]'}]).length!==0)process.exit(3);
+  // 用例3b [当前共审: 共审元信息行同族全隐藏（ProposalUserReminder._PREFIX，非用户话语——
+  // live 从不显示、恢复也不显示，消除 live/恢复不一致；零产出，不产描述符）
+  if(m.mapHistory([{role:'user',content:'[当前共审: #142 · 勘误 · bgagent · 短标题 · 状态: 待审]'}]).length!==0)process.exit(8);
+  // 用例4 负向钉——system 行（主提示词/时间行形态）零产出，本期不新增分支（spec §3.5-B r1 P1-3）
+  if(m.mapHistory([{role:'system',content:'你是 vault 助手……'}]).length!==0)process.exit(4);
+  if(m.mapHistory([{role:'system',content:'当前时间: 2026-12-04 10:00'}]).length!==0)process.exit(4);
+  // 用例5 与 assistant 链交错——条落前链之后（先封段，恢复序 条→气泡，spec §3.4）；
+  // 两次注入（不同内容）各留一条描述符，忠实历史不合并
+  const mem2='[个人记忆]\n新版本。';
+  o=m.mapHistory([
+    {role:'user',content:'q1'},
+    {role:'assistant',content:'a1'},
+    {role:'user',content:mem},
+    {role:'user',content:mem2},
+    {role:'user',content:'q2'},
+    {role:'assistant',content:'a2'}
+  ]);
+  if(o.length!==6)process.exit(5);
+  if(o[0].role!=='user'||o[0].blocks[0].text!=='q1')process.exit(5);
+  if(o[1].role!=='assistant'||o[1].blocks[0].text!=='a1')process.exit(5);
+  if(o[2].role!=='inject'||o[2].label!=='个人记忆'||o[2].content!==mem)process.exit(5);
+  if(o[3].role!=='inject'||o[3].content!==mem2)process.exit(5);
+  if(o[4].role!=='user'||o[4].blocks[0].text!=='q2')process.exit(5);
+  if(o[5].role!=='assistant'||o[5].blocks[0].text!=='a2')process.exit(5);
+  // 用例6 仅标记行（无正文）→ label 仍提取正确
+  o=m.mapHistory([{role:'user',content:'[维护指南]'}]);
+  if(o.length!==1||o[0].label!=='维护指南'||o[0].content!=='[维护指南]')process.exit(6);
+  // 用例7 v1→v2→v1（终审修复 1）：两份 v1 注入各留一条（同文不合并——忠实历史，
+  // spec §3.5-B）；live 路径 applyEvent 用例2 同形，用例6 跨模块核对两路一致
+  o=m.mapHistory([
+    {role:'user',content:mem},
+    {role:'assistant',content:'a1'},
+    {role:'user',content:mem2},
+    {role:'assistant',content:'a2'},
+    {role:'user',content:mem},
+    {role:'user',content:'q3'},
+    {role:'assistant',content:'a3'}
+  ]);
+  if(o.length!==7)process.exit(7);
+  const inj=o.filter(x=>x.role==='inject');
+  if(inj.length!==3)process.exit(7);
+  if(inj[0].content!==mem||inj[1].content!==mem2||inj[2].content!==mem)process.exit(7);
+  process.exit(0);
+},()=>process.exit(9))
+""" % cr.as_uri()
+    r = subprocess.run([node, "--input-type=module", "-e", js_cr],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, \
+        f"context inject mapHistory case {r.returncode} failed:\n{r.stderr}"
+    # ③ applyEvent：context_inject 帧 → 同款描述符；v1→v2→v1 三条忠实历史（终审修复 1：
+    #    无全局去重——第二份 v1 是文档回退旧版的合法再注入，吞掉即 live/恢复不一致）；
+    #    两路一致（live 帧 vs 恢复行跨模块核对）；未知帧型仍忽略（default 不回归）
+    js_ce = r"""
+Promise.all([import(%r),import(%r)]).then(([m,cr])=>{
+const A=m.applyEvent;
+const J=JSON.stringify;
+const eq=(a,b)=>J(a)===J(b);
+const C=()=>({messages:[],currentTurn:null,queue:[],busy:false,tokenUsage:{used:0,total:0,percent:0},runId:null,cursor:0,terminal:false});
+const mem='[个人记忆]\n记得每周日复盘。';
+const v2='[个人记忆]\n新版本。';
+// 用例1 帧 → ctx.messages 追加同款 inject 描述符（四键逐字）、返回 []、游标照常推进
+let ctx=C();
+let r=A(ctx,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:3});
+if(!eq(r,[])||ctx.messages.length!==1||ctx.cursor!==3)process.exit(1);
+const d=ctx.messages[0];
+if(d.role!=='inject'||d.label!=='个人记忆'||d.content!==mem||d.expanded!==false)process.exit(1);
+// 用例2 v1→v2→v1（终审修复 1）：同 run 三次注入（排队消息各自触发 reminder）——第二份
+// v1 是文档回退旧版的合法再注入（spec §3.2 append-only 允许重复追注）。全局去重会把它
+// 吞掉 → live 少一条、与恢复态不一致；分发器逐帧追加，三条忠实历史（spec §3.5-B）
+A(ctx,{type:'context_inject',label:'个人记忆',content:v2,run_id:'r1',seq:8});
+A(ctx,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:12});
+if(ctx.messages.length!==3)process.exit(2);
+if(ctx.messages[1].content!==v2||ctx.messages[2].content!==mem)process.exit(2);
+// 用例3 复合形——同 content 不同 label → 照常追加
+A(ctx,{type:'context_inject',label:'维护指南',content:mem,run_id:'r1',seq:13});
+if(ctx.messages.length!==4||ctx.messages[3].label!=='维护指南')process.exit(3);
+// 用例4 非 inject 行不干扰（user 气泡同文不误判为 inject 描述符）
+ctx=C();
+ctx.messages.push({role:'user',text:mem});
+A(ctx,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:1});
+if(ctx.messages.length!==2||ctx.messages[1].role!=='inject')process.exit(4);
+// 用例5 未知帧型仍忽略（default 不回归）
+ctx=C();
+r=A(ctx,{type:'brand_new_type',foo:1,run_id:'r1',seq:1});
+if(!eq(r,[])||ctx.messages.length!==0)process.exit(5);
+// 用例6 两路一致（终审修复 1）：v1→v2→v1 live 路径（三帧）vs 恢复路径（三行 mapHistory）
+// → inject 描述符序列逐项一致（label/content/expanded 同形）
+const ctxL=C();
+A(ctxL,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:3});
+A(ctxL,{type:'context_inject',label:'个人记忆',content:v2,run_id:'r1',seq:8});
+A(ctxL,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:12});
+const live=ctxL.messages.filter(x=>x.role==='inject');
+const rest=cr.mapHistory([
+  {role:'user',content:mem},{role:'assistant',content:'a1'},
+  {role:'user',content:v2},{role:'assistant',content:'a2'},
+  {role:'user',content:mem},{role:'user',content:'q3'},{role:'assistant',content:'a3'}
+]).filter(x=>x.role==='inject');
+if(live.length!==3||rest.length!==3)process.exit(6);
+for(let i=0;i<3;i++){
+  if(live[i].label!==rest[i].label||live[i].content!==rest[i].content||live[i].expanded!==rest[i].expanded)process.exit(6);
+}
+process.exit(0);
+},()=>process.exit(9))
+""" % (ce.as_uri(), cr.as_uri())
+    subprocess.run([node, "--input-type=module", "-e", js_ce], check=True, timeout=30)
+
+
+def test_context_docs_panel_pins():
+    # context-docs-injection Task 8：AIChatPanel 三件——
+    # ① 头部徽标（§3.5-A）：mode≠off 显示「已注入：个人记忆 · 维护指南」逐字，
+    #    tooltip 注会话内热更新语义；档位拉 GET /api/settings → ai.context_docs，
+    #    设置保存联动复用既有 settingsSavedSeq 信号面（spec r1 P2-3：保存不
+    #    remount 面板，须显式联动——勿新造机制）。
+    # ② restoreMessages inject 守卫（C-1 崩溃修复）：inject 描述符无 blocks 键，
+    #    d.blocks.length 即 TypeError → 含注入行会话恢复全灭。
+    # ③ 模板 inject 折叠条分支 + snapshot 汇合（终审修复 1：不种入 inject 描述符——
+    #    「帧+行」双条防归 RunHub 边界语义，种入+全局去重会吞 v1→v2→v1 合法再注入）。
+    ai = _templates()["AIChatPanel.js"]
+    # ① 徽标：文案逐字 + tooltip 语义 + v-if 绑配置档位（mode≠off）
+    assert "已注入：个人记忆 · 维护指南" in ai
+    assert "会话内热更新" in ai
+    assert 'v-if="ctxDocsMode' in ai and "!== 'off'" in ai
+    # 档位拉取：api.getSettings → ai.context_docs（缺省回填 live，与加载器缺省同源）
+    lm = _fn_body(ai, "async function loadCtxDocsMode(")
+    assert "api.getSettings(" in lm and "context_docs" in lm
+    # 保存联动：settingsSavedSeq（Task 7 保存成功递增；app.js loadDocs 同信号面）
+    assert re.search(r"watch\(\(\) => appState && appState\.settingsSavedSeq", ai)
+    # 挂载拉一次（与 loadAutoApprove 同族）
+    om = _fn_body(ai, "onMounted(() =>")
+    assert "loadCtxDocsMode()" in om
+    # ② restoreMessages 守卫：inject 分支携带 label/content/expanded、零 blocks 访问
+    rm = _fn_body(ai, "function restoreMessages(")
+    assert "d.role === 'inject'" in rm, "restoreMessages 必须守卫 inject 描述符（C-1：无 blocks 键）"
+    gi = rm.index("d.role === 'inject'")
+    bi = rm.index("blocks: d.blocks")   # 气泡分支 blocks 行——守卫分支止于此前
+    seg = rm[gi:bi]
+    for key in ("label: d.label", "content: d.content", "expanded"):
+        assert key in seg, f"inject 守卫分支缺 {key}"
+    assert "d.blocks" not in seg, "inject 守卫分支不得访问 blocks（C-1 病根）"
+    # 同族崩溃面：sendConfirm 遍历全 messages 读 msg.blocks——inject 描述符
+    #（恢复或帧 adopt 两路）无 blocks，须 Array.isArray 守卫
+    sc = _fn_body(ai, "function sendConfirm(")
+    assert "Array.isArray(msg.blocks)" in sc
+    # ③ 模板折叠条分支（v-else-if 链居 user/AI 之间）+ 开合 + 正文剥标记行
+    assert "v-else-if=\"msg.role === 'inject'\"" in ai
+    assert "{{ msg.label }}已注入" in ai
+    assert "toggleInject(msg)" in ai and "injectBody(msg.content)" in ai
+    # ④ snapshot 汇合（终审修复 1）：ctx.messages 重置 + adopted 归零，**不**种入 inject
+    #    描述符——「帧+行」双条防由 RunHub 边界语义保证（行已落库 ⟹ 边界 ≥ 帧 seq ⟹ 不
+    #    回放；帧被回放 ⟹ 行未落库 ⟹ 不在 snapshot），机械互斥（钉：test_runhub.py::
+    #    test_context_inject_frame_line_boundary_exclusive）；前端全局去重反而吞文档回退
+    #    旧版的合法再注入（spec §3.5-B 忠实历史）。
+    hf = _fn_body(ai, "function handleFrame(")
+    assert "adopted = 0" in hf, "snapshot 汇合须 adopted 水位归零"
+    assert "role: 'inject'" not in hf, \
+        "种入已退役：不得再往 ctx 种 inject 描述符（双条防归 RunHub 边界语义）"
+    # ⑤ setup return 登记（模板引用 ⟹ return 在册，2026-11-25 undefined 雷先例）
+    ri = ai.index("      ICONS_LOCAL, toolNames,")
+    ret_seg = ai[ri:ai.index("\n    }", ri)]
+    for name in ("ctxDocsMode", "toggleInject", "injectBody"):
+        assert name in ret_seg, f"setup return 缺 {name}"

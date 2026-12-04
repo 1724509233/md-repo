@@ -1,7 +1,8 @@
 // 会话历史恢复映射（spec 2026-11-19 §2.3）：LLM 形态持久化 messages → AIChatPanel 消息描述符。
 // 零 import 零依赖（node 无 Vue 环境，行为测试直接 import；同 format.js 先例）。
 //
-// 输出形状：[{ role:'user'|'assistant', blocks:[Block], messageId?: string, citations?: array, interrupted?: true }]
+// 输出形状：[{ role:'user'|'assistant', blocks:[Block], messageId?: string, citations?: array, interrupted?: true }
+//           | { role:'inject', label, content, expanded:false }]
 // messageId 来源：done 行 id 或 interrupted 行 message_id（r8 身份戳，反馈键双职）。
 // Block = {type:'text',text} | {type:'tool',id,name,args,result,status,expanded:false}
 //        | {type:'thinking',text,expanded:false}
@@ -10,11 +11,28 @@
 // 孤儿 tool_call（刷新掐断 SSE 的残缺尾部）封盘时落 error——服务端合法性由既有
 // runtime._ensure_tool_results（runtime.py:105）兜底，前端不重演该逻辑。
 
-// 提醒前缀与 DocPathUserReminder._PREFIX（server/agent/reminders.py:65）同源；
-// 一致性由 tests/test_db.py 的同源钉 + 本模块行为测试（test_web_ui_audit）守住。
-const REMINDER_PREFIX = '[当前打开:';
+// 全隐藏提醒前缀（与 DocPathUserReminder._PREFIX、ProposalUserReminder._PREFIX 同源，
+// server/agent/reminders.py；共审元信息行非用户话语）：
+// 内部提醒，live 从不显示，恢复也不显示。
+const HIDDEN_REMINDER_PREFIXES = ['[当前打开:', '[当前共审:'];
+// 注入标记前缀（context-docs-injection Task 2 CONTEXT_DOC_SPECS 标签；行形态 = 标记行\n正文）：
+// user 行 → inject 折叠条描述符。四面集合同源：sessions.REMINDER_PREFIXES ↔ 本数组 ↔
+// interrupts.py（import 同源）↔ reminders.py 类前缀；一致性由 tests/test_db.py 同源钉 +
+// test_web_ui_audit 镜像钉 + 本模块行为测试守住。
+const INJECT_REMINDER_PREFIXES = ['[个人记忆]', '[维护指南]'];
 // 拒绝结果逐字（agent 确认通道写入的 tool 结果文案）
 const REJECTED_RESULT = 'User rejected this operation.';
+
+// 注入折叠条描述符（context-docs-injection §3.5-B）：与 chatEvents context_inject 帧
+// 产出同形——label = 首行方括号内文字，content = 标记行+正文全文（与帧 content 同源同文），
+// expanded:false 默认收起。不去重（终审修复 1）：「帧+行」双条在 RunHub 边界语义下
+// 机械不可达；多次注入各留一条、忠实历史不合并（§3.5-B）。
+function injectDescriptor(text) {
+  const nl = text.indexOf('\n');
+  const head = nl < 0 ? text : text.slice(0, nl);
+  const end = head.indexOf(']');
+  return { role: 'inject', label: end > 0 ? head.slice(1, end) : '', content: text, expanded: false };
+}
 
 function parseArgs(raw) {
   if (raw == null) return {};
@@ -48,7 +66,15 @@ export function mapHistory(raw) {
     if (!msg) continue;
     if (msg.role === 'user') {
       const text = msg.content == null ? '' : String(msg.content);
-      if (text.startsWith(REMINDER_PREFIX)) continue; // 内部提醒：live 从不显示，恢复也不显示
+      if (HIDDEN_REMINDER_PREFIXES.some(p => text.startsWith(p))) continue; // 内部提醒：live 从不显示，恢复也不显示
+      // 注入标记行 → 折叠条描述符（context-docs-injection §3.5-B）。先封段：恢复序
+      // 条→气泡（spec §3.4）——条落前链 assistant 之后、紧邻后续 user 气泡；不封段则
+      // 条浮错位（跑到前链之前）。system 行维持零产出（本期不新增分支，负向钉在案）。
+      if (INJECT_REMINDER_PREFIXES.some(p => text.startsWith(p))) {
+        seal();
+        out.push(injectDescriptor(text));
+        continue;
+      }
       seal();
       out.push({ role: 'user', blocks: [{ type: 'text', text }] });
     } else if (msg.role === 'assistant') {

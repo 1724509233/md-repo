@@ -105,6 +105,22 @@ def load_server_config(config_path: str) -> ServerConfig:
     ai_raw = data.get("ai")
     ai_cfg = None
     if isinstance(ai_raw, dict) and "base_url" in ai_raw:
+        # context_docs 两档注入开关（spec 2026-12-04 context-docs-injection
+        # Task 1）：值域 {off, live}，缺省 live；大小写/空白宽容（strip+lower），
+        # 值域外 fail-fast——消息 ai.context_docs 前缀 = 设置页段名锚
+        # （照 parse_sampling 契约；校验留在此处，不进采样六键专用的 parse_sampling）。
+        # YAML 1.1 裸 off 被 PyYAML 解析为 bool False（布尔词表含 off/Off/OFF/no），
+        # False 是唯一有意义映射 → off；on/True 无对应档，落值域校验炸。设置页
+        # ruamel 写回同样把字符串 "off" dump 成裸 off（实测），此宽容是设置面
+        # round-trip 的必要条件（task-1-report §偏离）。
+        cd_raw = ai_raw.get("context_docs", "live")
+        if cd_raw is False:
+            context_docs = "off"
+        else:
+            context_docs = str(cd_raw).strip().lower()
+        if context_docs not in {"off", "live"}:
+            raise ValueError(
+                f"ai.context_docs must be one of off/live, got {cd_raw!r}")
         ai_cfg = AIConfig(
             base_url=ai_raw["base_url"],
             api_key=ai_raw.get("api_key", ""),
@@ -116,6 +132,7 @@ def load_server_config(config_path: str) -> ServerConfig:
             read_doc_max_chars=int(ai_raw.get("read_doc_max_chars", 4000)),
             confirm_timeout=float(ai_raw.get("confirm_timeout", 300.0)),
             tools=_parse_ai_tools(ai_raw.get("tools")),
+            context_docs=context_docs,
             # 采样六键（2026-11-30）：仅在存在且非 None 时 float()/int()/str 化，
             # 缺省 None = 不下发该参数（跟随服务端缺省）。键名与 AIConfig 字段同名，
             # 故直接 ** 展开；越界 fail-fast（消息 ai.<key> 前缀 = 设置页段名锚）。

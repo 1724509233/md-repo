@@ -13,7 +13,7 @@ zero injection.
 
 Admission gate (§1 准入门, r1 用户裁 — 本层核心增量):
 - 入选 = 锚行（``message_id`` 非空）之后、后窗范围内存在真实 user 行
-  （``[当前打开:`` 框架行不算）。「停后再无下文」不可归因（r9 同构），
+  （``REMINDER_PREFIXES`` 框架行不算）。「停后再无下文」不可归因（r9 同构），
   整条不注入；无锚行（空白停止/等锁取消）一律不注入（r1.5 blob 契约 ④
   ——旧「无锚点信号」渲染分支废止）。
 
@@ -223,12 +223,14 @@ class InterruptSignalsSystemReminder(SystemReminder):
 
     @staticmethod
     def _is_framework_user(m: dict) -> bool:
-        """``[当前打开:`` 框架行（agent.py 注入）：不是用户话语——准入门
+        """框架行（agent.py 注入：``[当前打开:`` 与 context-doc 注入行
+        ``[个人记忆]``/``[维护指南]``）：不是用户话语——准入门
         「存在 user 行」判定与前窗轮计数一律跳过（blob 契约 ①）。"""
-        from ..vault.db.sessions import REMINDER_PREFIX
+        from ..vault.db.sessions import REMINDER_PREFIXES
 
         return (m.get("role") == "user"
-                and str(m.get("content", "")).startswith(REMINDER_PREFIX))
+                and any(str(m.get("content", "")).startswith(p)
+                        for p in REMINDER_PREFIXES))
 
     @classmethod
     def _post_window(cls, blob: list, idx: int) -> list[str]:

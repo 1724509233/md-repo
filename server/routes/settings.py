@@ -78,7 +78,8 @@ _LOG_DEFAULT_DIR = ".sync/logs"
 # 单源于 config/ai.py，前端 SettingsPage SAMPLE_KEYS 是它的镜像）。
 _AI_KEYS = frozenset({"base_url", "model", "max_tokens", "temperature",
                       "context_window", "max_rounds", "read_doc_max_chars",
-                      "confirm_timeout", "tools", *SAMPLING_KEYS})
+                      "confirm_timeout", "tools", "context_docs",
+                      *SAMPLING_KEYS})
 _BG_KEYS = frozenset({"alias", "name", "enabled", "cron", "target_dir",
                       "prompt", "report_dir", "max_rounds", "timeout_s",
                       "budget_runs_per_day", "budget_max_proposals",

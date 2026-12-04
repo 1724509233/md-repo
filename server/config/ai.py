@@ -33,6 +33,9 @@ class AIConfig:
     read_doc_max_chars: int = 4000
     confirm_timeout: float = 300.0  # ask 确认超时（秒），超时自动拒绝（spec 2026-11-20 §2）
     tools: list[str] | None = None   # 主 agent 工具白名单；None = 未配置 = 全量（未知名启动报错）
+    # context_docs 两档注入开关（spec 2026-12-04 context-docs-injection Task 1）：
+    # off = 不注入 vault 文档指针；live = 会话内热更新（文档变化才追注）。默认 live。
+    context_docs: str = "live"
     # 采样参数（2026-11-30）。None / 缺省 = 不下发该参数（跟随 LLM 服务端缺省），
     # 与 bgagent max_tokens 同语义。top_k 与 thinking_token_budget 非 openai SDK
     # 具名参数，runtime 侧走 extra_body（见 server/agent/runtime.py）。

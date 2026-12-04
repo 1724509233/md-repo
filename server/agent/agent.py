@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import AsyncIterator
 
 from .events import Event
-from .reminders import SystemReminder
+from .reminders import ContextDocsUserReminder, SystemReminder
 from .runtime import LoopRuntime, Runtime
 from .spec import AgentSpec
 
@@ -111,6 +111,13 @@ class Agent:
             content = r.render(self, ctx)
             if content is not None and content != r.last_injected(self._messages):
                 self._messages.append({"role": "user", "content": content})
+                # context-docs-injection Task 3: 仅实际追注时发帧（去重跳过
+                # 的轮次不发）。帧序事实（spec §3.4）：RunHub _drive 先 emit
+                # user_message 再调 chat()，实时序 = 气泡→条；恢复序 =
+                # 条→气泡。两序均接受，_drive 不动。
+                if isinstance(r, ContextDocsUserReminder):
+                    yield Event("context_inject",
+                                {"label": r.label, "content": content})
         self._messages.append({"role": "user", "content": message})
         async for event in self._runtime.run(self):
             yield event

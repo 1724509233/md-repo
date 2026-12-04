@@ -14,6 +14,8 @@ from ..agent import SessionManager
 from ..agent.agent import Agent
 from ..agent.prompts import SYSTEM_PROMPT, sse
 from ..agent.reminders import (
+    CONTEXT_DOC_SPECS,
+    ContextDocsUserReminder,
     DocPathUserReminder,
     ProposalUserReminder,
     TimeSystemReminder,
@@ -99,6 +101,13 @@ def _build_agent_spec(ctx) -> AgentSpec:
                            parse_endpoint(ctx.ai_config.base_url),
                            ctx.ai_config.model)
     egress = _egress if should_record(_egress) else None
+    # context-docs-injection Task 3: live 档在 user_reminders 末尾追加两条
+    # context 文档提醒（DocPath/Proposal 之后）；off 档不追加（旧行为）。
+    # 帧发射在 agent.chat() 的 reminder 循环（仅实际追注时发 context_inject）。
+    user_reminders = [DocPathUserReminder(), ProposalUserReminder()]
+    if ctx.ai_config.context_docs == "live":
+        user_reminders += [ContextDocsUserReminder(label, fn)
+                           for label, fn in CONTEXT_DOC_SPECS]
     return AgentSpec(
         system_prompt=SYSTEM_PROMPT,
         model=ModelConfig(
@@ -122,7 +131,7 @@ def _build_agent_spec(ctx) -> AgentSpec:
         ),
         tools=tools,
         system_reminders=[TimeSystemReminder()],
-        user_reminders=[DocPathUserReminder(), ProposalUserReminder()],
+        user_reminders=user_reminders,
         max_rounds=ctx.ai_config.max_rounds,
         confirm_timeout=ctx.ai_config.confirm_timeout,
         vault_dir=ctx.vault_dir,

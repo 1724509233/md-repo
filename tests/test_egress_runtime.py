@@ -378,7 +378,8 @@ def _web_ctx(base_url: str, vault: Path) -> SimpleNamespace:
             max_tokens=4096, temperature=0.7,  # 2026-11-30 交互通道接线：_build_agent_spec 现读（机械跟补）
             top_p=None, top_k=None, frequency_penalty=None,
             presence_penalty=None, reasoning_effort=None,
-            thinking_token_budget=None),
+            thinking_token_budget=None,
+            context_docs="live"),  # T3: _build_agent_spec 现读 ctx.ai_config.context_docs（机械跟补）
         vault_dir=vault,
         privacy=None,  # T9: _build_agent_spec 现读 ctx.privacy（机械跟补）
         db_conn=None, ledger_conn=None)

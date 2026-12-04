@@ -13,6 +13,7 @@ Custom reminders subclass either base and are declared in the AgentSpec.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 
 class SystemReminder(ABC):
@@ -139,3 +140,89 @@ class ProposalUserReminder(UserReminder):
         status = self._STATUS_ZH.get(prop.get("status", ""), prop.get("status", ""))
         return (f"{self._PREFIX} #{prop['id']} · {prop['type']} · {prop['actor']} · "
                 f"{prop['title']} · refs: {refs} · 状态: {status}]")
+
+
+# ── context docs injection (context-docs-injection Task 2) ──────────────────
+
+#: (label, filename) pairs of the context docs injected at chat init
+#: (context-docs-injection; Task 3 assembles one reminder per entry).
+CONTEXT_DOC_SPECS: tuple[tuple[str, str], ...] = (
+    ("个人记忆", "个人记忆.md"),
+    ("维护指南", "AGENTS.md"),
+)
+
+_TRUNCATION_TAIL = "\n…（截断）"
+
+
+def _strip_frontmatter(content: str) -> str:
+    """Drop a leading ``---\\n ... \\n---\\n`` block; anything else verbatim.
+
+    Unterminated opening (no closing ``\\n---\\n``) → the content is kept
+    as-is (malformed frontmatter is not stripped).
+    """
+    if content.startswith("---\n"):
+        end = content.find("\n---\n", 4)
+        if end != -1:
+            return content[end + len("\n---\n"):]
+    return content
+
+
+def render_context_doc(vault_dir: Path, filename: str, label: str, max_chars: int,
+                       privacy_dirs: tuple[str, ...] | None) -> str | None:
+    """Render one context doc as ``[{label}]\\n{body}``, or None to skip.
+
+    Skip conditions: privacy hit (predicate runs FIRST — a private doc is
+    never named or read), missing/unreadable file, no vault dir. Frontmatter
+    is stripped; bodies over ``max_chars`` are truncated with a tail marker.
+    """
+    from ..core.privacy import is_privacy
+
+    if privacy_dirs and is_privacy(privacy_dirs, filename):
+        return None
+    if vault_dir is None:
+        return None
+    fp = vault_dir / filename
+    if not fp.is_file():
+        return None
+    try:
+        content = fp.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        # UnicodeDecodeError (ValueError subclass, NOT OSError): a
+        # non-UTF-8 context doc must skip injection, never crash every
+        # chat() turn (reminders render unguarded in agent.chat).
+        return None
+    body = _strip_frontmatter(content)
+    if len(body) > max_chars:
+        body = body[:max_chars] + _TRUNCATION_TAIL
+    return f"[{label}]\n{body}"
+
+
+class ContextDocsUserReminder(UserReminder):
+    """``[{label}]`` user message carrying one context doc's body.
+
+    Rendered from ``agent.spec`` (vault_dir / read_doc_max_chars / privacy —
+    privacy None → dirs None → no filtering). Same prefix-family dedup as
+    DocPathUserReminder: :meth:`last_injected` recognizes the previously
+    injected instance by prefix; identical content is skipped, changed
+    content appends (append-only, prefix-cache friendly).
+    """
+
+    def __init__(self, label: str, filename: str):
+        self.label = label
+        self.filename = filename
+        self.prefix = f"[{label}]"
+
+    def last_injected(self, messages: list[dict]) -> str | None:
+        for m in reversed(messages):
+            if m.get("role") == "user" and str(m.get("content", "")).startswith(self.prefix):
+                return str(m.get("content", ""))
+        return None
+
+    def render(self, agent, ctx: dict) -> str | None:
+        spec = agent.spec
+        privacy = spec.privacy
+        return render_context_doc(
+            spec.vault_dir, self.filename, self.label,
+            spec.read_doc_max_chars,
+            privacy.dirs if privacy is not None else None,
+        )

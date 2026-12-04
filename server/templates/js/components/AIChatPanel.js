@@ -356,7 +356,11 @@ export const AIChatPanel = {
         stopQueueTexts = []
         if (!inputText.value) inputText.value = texts.join('\n')
       }
-      // snapshot 帧 → 既有 chatRestore 管线渲历史前缀；边界后回放从零续上（adopt 水位归零）
+      // snapshot 帧 → 既有 chatRestore 管线渲历史前缀；边界后回放从零续上（adopt 水位归零）。
+      // 不种入 inject 描述符（终审修复 1）：「帧+行」双条防由 RunHub 边界语义保证——
+      // 行已落库 ⟹ 边界 ≥ 帧 seq ⟹ 不回放；帧被回放 ⟹ 行未落库 ⟹ 不在 snapshot，
+      // 机械互斥（钉：test_runhub boundary_exclusive）；前端全局去重反而吞文档回退旧版
+      // 的合法再注入（spec §3.5-B 忠实历史）。
       if (ctx.snapshot) {
         const snap = ctx.snapshot
         ctx.snapshot = null
@@ -485,9 +489,10 @@ export const AIChatPanel = {
     }
 
     function sendConfirm(id, approved) {
-      // 乐观更新
+      // 乐观更新（Array.isArray 守卫：inject 折叠条描述符无 blocks 键——恢复/帧 adopt
+      // 两路都可能在场，裸读 msg.blocks.find 即 TypeError，C-1 同族崩溃面）
       for (const msg of messages.value) {
-        const tool = msg.blocks.find(b => b.type === 'tool' && b.id === id)
+        const tool = Array.isArray(msg.blocks) ? msg.blocks.find(b => b.type === 'tool' && b.id === id) : null
         if (tool) { tool.status = approved ? 'confirmed' : 'rejected' }
       }
       api.agentConfirm(id, approved, props.sessionId).catch(err => console.error('[ai-confirm]', err))
@@ -531,6 +536,21 @@ export const AIChatPanel = {
     function toggleBlock(msg, block) {
       block.expanded = !block.expanded
       msg.uiTick = (msg.uiTick || 0) + 1
+    }
+
+    // 注入折叠条开合（context-docs-injection §3.5-B）：与 toggleBlock 同族——
+    // 顶层 expanded 写 + uiTick 驱动 re-render（chevron/类名随之更新）
+    function toggleInject(msg) {
+      msg.expanded = !msg.expanded
+      msg.uiTick = (msg.uiTick || 0) + 1
+    }
+
+    // 折叠条正文 = 注入 content 剥首行标记（[个人记忆]/[维护指南]——D5：机器识别柄，
+    // 对模型的唯一身份说明；人读面身份由条身 label 承担，正文只余文档本体）
+    function injectBody(content) {
+      const s = String(content == null ? '' : content)
+      const nl = s.indexOf('\n')
+      return nl < 0 ? '' : s.slice(nl + 1)
     }
 
     function onKeydown(e) {
@@ -657,18 +677,33 @@ export const AIChatPanel = {
     // messageId/citations 透传 → 反馈行 v-if="!msg.streaming && msg.messageId" 直接复用；
     // blocksLen/uiTick 镜像与重置一次到位（blocks 保持原始数组，toggleBlock 靠 uiTick 驱动）
     function restoreMessages(raw) {
-      messages.value = mapHistory(raw).map(d => shallowReactive({
-        id: ++msgSeq,
-        role: d.role,
-        blocks: d.blocks,
-        streaming: false,
-        rendered: d.role === 'assistant',
-        blocksLen: d.blocks.length,
-        uiTick: 0,
-        messageId: d.messageId,
-        citations: d.citations,
-        interrupted: d.interrupted, // 通道一：chatRestore 描述符透传 → 模板尾注
-      }))
+      messages.value = mapHistory(raw).map(d => {
+        // inject 折叠条描述符（context-docs-injection §3.5-B）无 blocks 键——C-1 崩溃修复：
+        // 对其访问 d.blocks.length 即 TypeError，含注入行的会话恢复全灭。携带
+        // label/content/expanded（+ uiTick 驱动开合），跳过全部气泡字段。
+        if (d.role === 'inject') {
+          return shallowReactive({
+            id: ++msgSeq,
+            role: 'inject',
+            label: d.label,
+            content: d.content,
+            expanded: d.expanded === true,
+            uiTick: 0,
+          })
+        }
+        return shallowReactive({
+          id: ++msgSeq,
+          role: d.role,
+          blocks: d.blocks,
+          streaming: false,
+          rendered: d.role === 'assistant',
+          blocksLen: d.blocks.length,
+          uiTick: 0,
+          messageId: d.messageId,
+          citations: d.citations,
+          interrupted: d.interrupted, // 通道一：chatRestore 描述符透传 → 模板尾注
+        })
+      })
       // 会话渲染后滚到底部（用户 2026-11-20）：恢复常发生在容器不可见时
       //（面板 v-show 隐藏 / F5 后面板未开 / history 视图 v-if 卸载），此刻
       // clientHeight=0，同步与 nextTick 滚都是空滚。置标志：可见则 nextTick
@@ -703,10 +738,29 @@ export const AIChatPanel = {
       })
     }
 
+    // 注入徽标档位（context-docs-injection §3.5-A）：GET /api/settings → ai.context_docs。
+    // 绑配置档位而非实际注入态（缺文件/隐私跳过时仍显示——已知局限，spec §10 演进位）。
+    const ctxDocsMode = ref(null)   // null = 未取到/取失败：徽标隐藏（缺席优于错显）
+    async function loadCtxDocsMode() {
+      try {
+        const res = await api.getSettings()
+        if (res.status === 200 && res.data) {
+          const aiCfg = res.data.ai && typeof res.data.ai === 'object' ? res.data.ai : null
+          ctxDocsMode.value = String((aiCfg && aiCfg.context_docs) || 'live')
+        }
+      } catch (e) { /* 失败静默：徽标缺席优于错显 */ }
+    }
+
+    // 设置保存联动（spec §3.5-A r1 P2-3）：保存不触发面板 remount——经既有
+    // settingsSavedSeq 信号面（Task 7 保存成功递增；app.js loadDocs 同面）显式联动
+    // 重取档位，勿新造机制。appState 软链（inject 缺省 null）：null 时 getter 恒 null 不触发。
+    watch(() => appState && appState.settingsSavedSeq, () => { loadCtxDocsMode() })
+
     // watch 无 immediate，挂载不触发 → 初值只在 onMounted 取一次，二者不重复请求；
     // 挂载即开一次 snapshot=1 订阅（会话激活 = 订阅，spec §7.1；启动恢复的 sessionId 写入再走 watch 重开）
     onMounted(() => {
       loadAutoApprove()
+      loadCtxDocsMode()
       attachBottomObserver(messagesEl.value) // 初挂观察器（v-if 换节点由 watch 续挂）
       openSub(true)
     })
@@ -768,7 +822,8 @@ export const AIChatPanel = {
       ICONS_LOCAL, toolNames, appState, messages, inputText, status, aiMode, tokenUsage,
       inputEl, messagesEl, streamTextEl, thinkingTextEl, streamDisplayText, sendChat, sendConfirm, toggleBlock, toggleMode, onKeydown, stopChat, newSession,
       citationSummary, citationWarn, toggleFeedback,
-      autoApprove, toggleAutoApprove,
+      autoApprove, toggleAutoApprove, ctxDocsMode,
+      toggleInject, injectBody,
       toolKeyParam, toolResultSummary,
       view, historyList, historyLoading, historyError, deletingId,
       toggleView, loadHistory, onHistoryKeydown, historyRowTime, onRowClick,
@@ -846,6 +901,16 @@ export const AIChatPanel = {
         </div>
       </div>
 
+      <!-- 注入徽标（context-docs-injection §3.5-A）：mode≠off 恒显，绑配置档位而非实际
+           注入态（缺文件/隐私跳过时仍显示——已知局限，spec §10 演进位）。独立细条落头部
+           下方：头部 .ai-id 列仅 ~140px 宽（chatwin 400px），13 字徽标文案内联不下，
+           独立条不与既有头部争空间；brass 4% 淡染 + 状态点，不造新色相 -->
+      <div v-if="ctxDocsMode && ctxDocsMode !== 'off'" class="ai-inject-strip"
+        title="个人记忆与维护指南随对话注入模型上下文；文档更新后下一轮自动生效（会话内热更新）">
+        <span class="ai-inject-dot" aria-hidden="true"></span>
+        <span>已注入：个人记忆 · 维护指南</span>
+      </div>
+
       <!-- 历史列表（view==='history'，spec §2.2）：消息区整块替换；行主体=原生 button
            （搜索卡键盘不可达教训 e96cf4ed），删除钮为其兄弟非后代（无嵌套 button）；
            删除两步确认收进右侧槽（目检 round2 项①②）：同一右槽在两态间切换 ×⇄确认/取消小钮簇，
@@ -890,6 +955,19 @@ export const AIChatPanel = {
           <div v-if="msg.role === 'user'"
             class="msg-user max-w-[80%] px-3.5 py-2.5 rounded-2xl rounded-br-md text-sm break-words whitespace-pre-wrap">
             {{ msg.blocks[0] ? msg.blocks[0].text : '' }}
+          </div>
+          <!-- 注入折叠条（context-docs-injection §3.5-B）：细灰弱色、默认收起、点开看正文；
+               多次注入（历史各版本）各留一条，忠实历史不合并；正文 = content 剥首行标记
+               （injectBody）；开合经 toggleInject（expanded + uiTick） -->
+          <div v-else-if="msg.role === 'inject'" class="inject-entry w-full">
+            <div class="inject-line" @click="toggleInject(msg)">
+              <svg aria-hidden="true" class="tool-chev icon-xs transition-transform" :class="{ 'rotate-90': msg.expanded }" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+              <span class="inject-label">{{ msg.label }}已注入</span>
+              <span class="inject-len">{{ injectBody(msg.content).length }} 字</span>
+            </div>
+            <div class="inject-detail" :class="{ open: msg.expanded }">
+              <div class="inject-text">{{ injectBody(msg.content) }}</div>
+            </div>
           </div>
           <!-- AI 消息 -->
           <div v-else
