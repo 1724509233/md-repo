@@ -1554,7 +1554,8 @@ export const SettingsPage = {
                     <!-- 记忆与指南注入两档开关（context-docs-injection Task 7）：闭集枚举下拉，
                          无空档（hydrate 缺省回填 live；payload 恒写——缺键=删除全量语义，
                          省略即静默删手改值）。容器恒 div.st-field + label[for]（AGENTS label
-                         红线：select 是 labelable 后代，禁入 label 容器） -->
+                         红线：select 是 labelable 后代，禁入 label 容器）。宽度与服务地址/模型名
+                         输入框同源（.st-fields 直子 + .st-input 100% 继承，目检反馈 2 定稿） -->
                     <div class="st-field">
                       <label class="st-lbl" for="st-ctx-docs">记忆与指南注入</label>
                       <select id="st-ctx-docs" class="st-input" data-fk="ai.context_docs" :class="{ 'is-err': err('ai.context_docs') }"

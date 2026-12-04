@@ -168,8 +168,10 @@ def test_naming_sweep_no_memory_word():
     ② chatRestore.js（context-docs-injection 2026-12-04 §3.3/§3.5-B：`[个人记忆]` 是注入行
     协议标记常量——机器识别柄，四面集合同源钉要求字面量在场，非 UI 命名文案）；
     ③ SettingsPage.js（context-docs-injection 2026-12-04 §3.7：设置页下拉 label
-    「记忆与指南注入」逐字拍板——新 spec 明示 UI 文案，本面覆盖 2026-11-25 命名纪律）。"""
-    exempt = {"MonitorPage.js", "chatRestore.js", "SettingsPage.js"}
+    「记忆与指南注入」逐字拍板——新 spec 明示 UI 文案，本面覆盖 2026-11-25 命名纪律）；
+    ④ AIChatPanel.js（context-docs-injection 2026-12-04 §3.5-A：头部徽标文案
+    「已注入：个人记忆 · 维护指南」逐字拍板 + tooltip 会话内热更新语义——同③法源）。"""
+    exempt = {"MonitorPage.js", "chatRestore.js", "SettingsPage.js", "AIChatPanel.js"}
     for name, src in _all_js_texts().items():
         if name in exempt:
             continue

@@ -439,6 +439,21 @@ pre code.hljs { background: transparent; padding: 0; }
 .thinking-detail:not(.open) .thinking-text { padding-top: 0; padding-bottom: 0; visibility: hidden; transition: visibility 0s .2s; }
 .thinking-detail.open .thinking-text { visibility: visible; transition: visibility 0s 0s; }
 
+/* ============ 注入折叠条（context-docs-injection §3.5-B：细灰弱色，视觉语言镜像工具/思考块）============ */
+/* 条身：chevron + 「label已注入」+ 右侧字数（镜像 .thinking-line/.thinking-len）；
+   整行 ink-soft——框架级记录弱于气泡，无泡无底色；正文 mono = 机器载荷语域（同 .tool-pre/.thinking-text） */
+.inject-line { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; font-size: 12px; font-family: 'Inter', sans-serif; color: var(--ink-soft); }
+.inject-line:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.inject-label { font-weight: 500; color: var(--ink-soft); }
+.inject-len { margin-left: auto; font-size: 11px; font-family: 'JetBrains Mono', ui-monospace, monospace; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+/* 详情展开/折叠：grid-template-rows 0fr→1fr（完全镜像 .thinking-detail，含收起态
+   清零 vertical padding + visibility 延迟收起——出 Tab 序纪律同族） */
+.inject-detail { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .2s ease; }
+.inject-detail.open { grid-template-rows: 1fr; }
+.inject-text { min-height: 0; overflow: hidden; padding: 2px 0 6px; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; line-height: 1.6; color: var(--ink-soft); word-break: break-word; white-space: pre-wrap; }
+.inject-detail:not(.open) .inject-text { padding-top: 0; padding-bottom: 0; visibility: hidden; transition: visibility 0s .2s; }
+.inject-detail.open .inject-text { visibility: visible; transition: visibility 0s 0s; }
+
 /* ============ Confirm buttons（黄铜强调）============ */
 .confirm-btns { display: flex; gap: 8px; margin-top: 6px; margin-bottom: 4px; }
 .confirm-yes { font-size: 12px; padding: 6px 14px; background: var(--brass); color: var(--paper); border: none; border-radius: 8px; cursor: pointer; font-weight: 500; font-family: 'Inter', sans-serif; transition: transform .1s ease, background-color .15s ease; }
@@ -506,6 +521,11 @@ pre code.hljs { background: transparent; padding: 0; }
 #ai-send:hover { background: color-mix(in srgb, var(--brass) 85%, var(--ink)); }
 #ai-stop { background: #b91c1c; color: var(--paper); }
 #ai-stop:hover { background: #991b1b; }
+/* 注入徽标细条（context-docs-injection §3.5-A）：头部 .ai-id 列窄（chatwin 400px 下
+   ~140px），徽标文案内联不下 → 头部下方独立条；brass 4% 淡染 + 状态点——不造新色相、
+   不与既有头部争空间；mode≠off 恒显（v-if 归模板） */
+.ai-inject-strip { display: flex; align-items: center; gap: 6px; padding: 5px 16px; font-size: 11px; font-family: 'Inter', sans-serif; color: var(--ink-soft); background: color-mix(in srgb, var(--brass) 4%, transparent); flex-shrink: 0; }
+.ai-inject-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--brass); opacity: .65; flex-shrink: 0; }
 
 /* ============ RAG 搜索下拉框（FileTree）============ */
 .search-dropdown {
@@ -1295,7 +1315,8 @@ details.d-sec .body { padding: 8px 12px 14px; }
      （:not 参数计数；裸后代形会被收起态规则压住），同特异度 + 块内源码在后 → 真正撤延迟，
      收起即隐。展开态规则（transition: visibility 0s 0s）本即时，不动 */
   .fold:not(.open) > div, .tool-detail:not(.open) .tool-detail-inner,
-  .thinking-detail:not(.open) .thinking-text, .fm-card:not(.open) .fm-body-inner { transition: none; }
+  .thinking-detail:not(.open) .thinking-text, .fm-card:not(.open) .fm-body-inner,
+  .inject-detail:not(.open) .inject-text { transition: none; }
 }
 
 /* ============ 记忆控制台 v5 L0 主态（定稿 design/console-v5-prune.html 场景 01 · 面板 · 纯审查队列）

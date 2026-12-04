@@ -691,7 +691,8 @@ def test_p2_fold_taborder_and_uid():
     FAM = (".fold:not(.open) > div",
            ".tool-detail:not(.open) .tool-detail-inner",
            ".thinking-detail:not(.open) .thinking-text",
-           ".fm-card:not(.open) .fm-body-inner")
+           ".fm-card:not(.open) .fm-body-inner",
+           ".inject-detail:not(.open) .inject-text")
     for sel in FAM:
         i = css.index(sel)
         assert "visibility: hidden" in css[i:css.index("}", i)], sel
@@ -1857,3 +1858,58 @@ if(!eq(r,[])||ctx.messages.length!==0)process.exit(6);
 process.exit(0);
 })""" % ce.as_uri()
     subprocess.run([node, "--input-type=module", "-e", js_ce], check=True, timeout=30)
+
+
+def test_context_docs_panel_pins():
+    # context-docs-injection Task 8：AIChatPanel 三件——
+    # ① 头部徽标（§3.5-A）：mode≠off 显示「已注入：个人记忆 · 维护指南」逐字，
+    #    tooltip 注会话内热更新语义；档位拉 GET /api/settings → ai.context_docs，
+    #    设置保存联动复用既有 settingsSavedSeq 信号面（spec r1 P2-3：保存不
+    #    remount 面板，须显式联动——勿新造机制）。
+    # ② restoreMessages inject 守卫（C-1 崩溃修复）：inject 描述符无 blocks 键，
+    #    d.blocks.length 即 TypeError → 含注入行会话恢复全灭。
+    # ③ 模板 inject 折叠条分支 + 去重种入（Task 6 移交：恢复出的描述符种回 ctx，
+    #    边界后重放的 context_inject 帧命中分发器 label+content 去重，防「帧+行」双条）。
+    ai = _templates()["AIChatPanel.js"]
+    # ① 徽标：文案逐字 + tooltip 语义 + v-if 绑配置档位（mode≠off）
+    assert "已注入：个人记忆 · 维护指南" in ai
+    assert "会话内热更新" in ai
+    assert 'v-if="ctxDocsMode' in ai and "!== 'off'" in ai
+    # 档位拉取：api.getSettings → ai.context_docs（缺省回填 live，与加载器缺省同源）
+    lm = _fn_body(ai, "async function loadCtxDocsMode(")
+    assert "api.getSettings(" in lm and "context_docs" in lm
+    # 保存联动：settingsSavedSeq（Task 7 保存成功递增；app.js loadDocs 同信号面）
+    assert re.search(r"watch\(\(\) => appState && appState\.settingsSavedSeq", ai)
+    # 挂载拉一次（与 loadAutoApprove 同族）
+    om = _fn_body(ai, "onMounted(() =>")
+    assert "loadCtxDocsMode()" in om
+    # ② restoreMessages 守卫：inject 分支携带 label/content/expanded、零 blocks 访问
+    rm = _fn_body(ai, "function restoreMessages(")
+    assert "d.role === 'inject'" in rm, "restoreMessages 必须守卫 inject 描述符（C-1：无 blocks 键）"
+    gi = rm.index("d.role === 'inject'")
+    bi = rm.index("blocks: d.blocks")   # 气泡分支 blocks 行——守卫分支止于此前
+    seg = rm[gi:bi]
+    for key in ("label: d.label", "content: d.content", "expanded"):
+        assert key in seg, f"inject 守卫分支缺 {key}"
+    assert "d.blocks" not in seg, "inject 守卫分支不得访问 blocks（C-1 病根）"
+    # 同族崩溃面：sendConfirm 遍历全 messages 读 msg.blocks——inject 描述符
+    #（恢复或帧 adopt 两路）无 blocks，须 Array.isArray 守卫
+    sc = _fn_body(ai, "function sendConfirm(")
+    assert "Array.isArray(msg.blocks)" in sc
+    # ③ 模板折叠条分支（v-else-if 链居 user/AI 之间）+ 开合 + 正文剥标记行
+    assert "v-else-if=\"msg.role === 'inject'\"" in ai
+    assert "{{ msg.label }}已注入" in ai
+    assert "toggleInject(msg)" in ai and "injectBody(msg.content)" in ai
+    # ④ 去重种入：snapshot 汇合 ctx.messages 重置后，把恢复出的 inject 描述符
+    #    种回 ctx（plain 副本）并同步抬 adopted 水位（防再 adopt 进渲染源）
+    hf = _fn_body(ai, "function handleFrame(")
+    si = hf.index("ctx.messages = []")
+    seg = hf[si:si + 500]
+    assert "role: 'inject'" in seg, "恢复的 inject 描述符须种入 ctx.messages（分发器去重可见性）"
+    assert "label: m.label" in seg and "content: m.content" in seg
+    assert "adopted++" in seg, "种入须同步抬 adopted 水位"
+    # ⑤ setup return 登记（模板引用 ⟹ return 在册，2026-11-25 undefined 雷先例）
+    ri = ai.index("      ICONS_LOCAL, toolNames,")
+    ret_seg = ai[ri:ai.index("\n    }", ri)]
+    for name in ("ctxDocsMode", "toggleInject", "injectBody"):
+        assert name in ret_seg, f"setup return 缺 {name}"
