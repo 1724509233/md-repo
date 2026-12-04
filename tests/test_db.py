@@ -385,10 +385,13 @@ def test_list_session_summaries(ledger_conn):
     # 同源钉（Python 三面版，spec §1.1；第四面 chatRestore.js 前缀镜像钉在
     # context-docs-injection Task 6 补入）：
     from server.vault.db.sessions import REMINDER_PREFIXES
-    from server.agent.reminders import ContextDocsUserReminder
+    from server.agent.reminders import CONTEXT_DOC_SPECS, ContextDocsUserReminder
     from server.bgagent import interrupts as _interrupts_mod
     assert DocPathUserReminder._PREFIX in REMINDER_PREFIXES
-    assert ContextDocsUserReminder("个人记忆", "个人记忆.md").prefix in REMINDER_PREFIXES
+    # 集合钉（I-1 修）：遍历装配点注册表（routes/agent.py 遍历 CONTEXT_DOC_SPECS
+    # 逐条装配）——新增 context doc 忘登记前缀 → 此处即红，不手抄字面量
+    for label, fn in CONTEXT_DOC_SPECS:
+        assert ContextDocsUserReminder(label, fn).prefix in REMINDER_PREFIXES
     assert "from ..vault.db.sessions import REMINDER_PREFIXES" in \
         inspect.getsource(_interrupts_mod)
 

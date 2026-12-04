@@ -31,10 +31,12 @@ import re
 import time
 from pathlib import Path
 
+import pytest
+
 from server.agent.events import Event
 from server.agent.runhub import RunHub
 from server.vault.db import chat_abort_records
-from server.vault.db.sessions import save_session
+from server.vault.db.sessions import REMINDER_PREFIXES, save_session
 
 
 # ── capture harness (extends the test_runhub.py pattern with a ledger) ─────
@@ -673,6 +675,18 @@ def test_context_doc_rows_never_admit_never_inject(ledger_conn):
     assert "[维护指南" not in out
     assert "记得每周日复盘" not in out  # 注入正文绝不进 blob
     assert "保持简洁" not in out
+
+
+@pytest.mark.parametrize("p", REMINDER_PREFIXES)
+def test_every_registered_prefix_is_a_framework_row(p):
+    """消费面行为钉（集合级，I-1 修）：REMINDER_PREFIXES 每个注册前缀都被
+    ``_is_framework_user`` 判为框架行——与 test_db.py 的集合钉（注册表
+    CONTEXT_DOC_SPECS 遍历）互补：前者钉「登记面不漏」，此钉钉「登记了的
+    每个前缀在消费面真豁免」。"""
+    from server.bgagent.interrupts import InterruptSignalsSystemReminder
+
+    assert InterruptSignalsSystemReminder._is_framework_user(
+        {"role": "user", "content": f"{p}\n正文"})
 
 
 def test_turn_run_counts_as_one_and_depth_kept(ledger_conn):
