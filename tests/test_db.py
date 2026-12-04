@@ -347,7 +347,7 @@ def test_load_session_not_found(ledger_conn):
 
 def test_list_session_summaries(ledger_conn):
     from server.vault.db.sessions import save_session, list_session_summaries
-    from server.agent.reminders import DocPathUserReminder
+    from server.agent.reminders import DocPathUserReminder, ProposalUserReminder
     # 空行（auto_approve 预建形态）不进列表
     save_session(ledger_conn, "empty", [])
     save_session(ledger_conn, "s1", [{"role": "user", "content": DocPathUserReminder._PREFIX + " a.md]"},
@@ -388,6 +388,11 @@ def test_list_session_summaries(ledger_conn):
     from server.agent.reminders import CONTEXT_DOC_SPECS, ContextDocsUserReminder
     from server.bgagent import interrupts as _interrupts_mod
     assert DocPathUserReminder._PREFIX in REMINDER_PREFIXES
+    # 共审元信息行同豁免（2026-11-25 落地即有的既存缺陷修复）：
+    # ProposalUserReminder._PREFIX 不是用户话语——不计 message_count、不作标题、
+    # 不进 abort blob（消费面豁免由 test_abort_signals.py 的 REMINDER_PREFIXES
+    # parametrize 钉自动覆盖，此处只钉登记面不漏）
+    assert ProposalUserReminder._PREFIX in REMINDER_PREFIXES
     # 集合钉（I-1 修）：遍历装配点注册表（routes/agent.py 遍历 CONTEXT_DOC_SPECS
     # 逐条装配）——新增 context doc 忘登记前缀 → 此处即红，不手抄字面量
     for label, fn in CONTEXT_DOC_SPECS:

@@ -11,9 +11,10 @@
 // 孤儿 tool_call（刷新掐断 SSE 的残缺尾部）封盘时落 error——服务端合法性由既有
 // runtime._ensure_tool_results（runtime.py:105）兜底，前端不重演该逻辑。
 
-// 全隐藏提醒前缀（与 DocPathUserReminder._PREFIX，server/agent/reminders.py:65 同源）：
+// 全隐藏提醒前缀（与 DocPathUserReminder._PREFIX、ProposalUserReminder._PREFIX 同源，
+// server/agent/reminders.py；共审元信息行非用户话语）：
 // 内部提醒，live 从不显示，恢复也不显示。
-const HIDDEN_REMINDER_PREFIXES = ['[当前打开:'];
+const HIDDEN_REMINDER_PREFIXES = ['[当前打开:', '[当前共审:'];
 // 注入标记前缀（context-docs-injection Task 2 CONTEXT_DOC_SPECS 标签；行形态 = 标记行\n正文）：
 // user 行 → inject 折叠条描述符。四面集合同源：sessions.REMINDER_PREFIXES ↔ 本数组 ↔
 // interrupts.py（import 同源）↔ reminders.py 类前缀；一致性由 tests/test_db.py 同源钉 +

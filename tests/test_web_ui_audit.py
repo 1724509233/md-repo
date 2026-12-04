@@ -1814,7 +1814,7 @@ def test_context_docs_inject_frontend():
     node = shutil.which("node")
     if not node:
         pytest.skip("node missing")
-    # ② mapHistory：注入行 → 折叠条描述符 / [当前打开: 仍全隐藏 / system 行零产出
+    # ② mapHistory：注入行 → 折叠条描述符 / [当前打开:/[当前共审: 仍全隐藏 / system 行零产出
     js_cr = r"""
 import(%r).then(m=>{
   const mem='[个人记忆]\n记得每周日复盘。';
@@ -1829,6 +1829,9 @@ import(%r).then(m=>{
   if(o.length!==1||o[0].role!=='inject'||o[0].label!=='维护指南'||o[0].content!==g||o[0].expanded!==false)process.exit(2);
   // 用例3 [当前打开: 维持全隐藏（零产出）
   if(m.mapHistory([{role:'user',content:'[当前打开: a.md]'}]).length!==0)process.exit(3);
+  // 用例3b [当前共审: 共审元信息行同族全隐藏（ProposalUserReminder._PREFIX，非用户话语——
+  // live 从不显示、恢复也不显示，消除 live/恢复不一致；零产出，不产描述符）
+  if(m.mapHistory([{role:'user',content:'[当前共审: #142 · 勘误 · bgagent · 短标题 · 状态: 待审]'}]).length!==0)process.exit(8);
   // 用例4 负向钉——system 行（主提示词/时间行形态）零产出，本期不新增分支（spec §3.5-B r1 P1-3）
   if(m.mapHistory([{role:'system',content:'你是 vault 助手……'}]).length!==0)process.exit(4);
   if(m.mapHistory([{role:'system',content:'当前时间: 2026-12-04 10:00'}]).length!==0)process.exit(4);

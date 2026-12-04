@@ -87,15 +87,18 @@ def set_auto_approve(conn: sqlite3.Connection | None, session_id: str, value) ->
     conn.commit()
 
 
-# 同源钉：server/agent/reminders.py 的 DocPathUserReminder._PREFIX 与
-# ContextDocsUserReminder.prefix（CONTEXT_DOC_SPECS 标签，context-docs-injection
-# Task 2）。此处不 import agent 层（agent→vault 反向依赖，分层红线）；一致性由
+# 同源钉：server/agent/reminders.py 的 DocPathUserReminder._PREFIX、
+# ProposalUserReminder._PREFIX（共审元信息行，非用户话语——不计 message_count、
+# 不作标题、不进 abort blob）与 ContextDocsUserReminder.prefix（CONTEXT_DOC_SPECS
+# 标签，context-docs-injection Task 2）。此处不 import agent 层（agent→vault
+# 反向依赖，分层红线）；一致性由
 # tests/test_db.py::test_list_session_summaries 的同源钉守住（spec §1.1）。
 # 四处集合同源：reminders.py 前缀 ↔ 本元组 ↔ chatRestore.js 前缀数组 ↔
 # bgagent interrupts（import 同源）。
 # 公开名（R3 私有跨目录导入钉）：消费面 = 本模块读函数 + bgagent
 # interrupts 的 join（注入提醒行不是用户消息，跳过判据同源）。
-REMINDER_PREFIXES: tuple[str, ...] = ("[当前打开:", "[个人记忆]", "[维护指南]")
+REMINDER_PREFIXES: tuple[str, ...] = (
+    "[当前打开:", "[个人记忆]", "[维护指南]", "[当前共审:")
 
 
 def _session_counts(msgs: list) -> tuple[int, int]:
