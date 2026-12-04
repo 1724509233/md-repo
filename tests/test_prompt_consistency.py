@@ -72,13 +72,14 @@ def test_prompts_no_retired_signature_negatives():
 # ── 正向钉：无机制 + 缺席半静默的义务（逐条标注为何无机制）────────────────
 
 def test_system_prompt_kernel_present():
-    """两条指针锚（无机制兜底，缺席半静默）：
-    - [[个人记忆]]：委托链——指针断线 = 主 agent 记忆失明，产出仍「正常」
-      所以人未必当场察觉；无机制可校验 prompt 是否引用了记忆库。
-    - 旁白：工具调用间旁白（2026-11-29 用户点名；链路 runtime token 帧 +
-      chatRestore 块）——行为契约只存在于 prompt，无机制强制模型开口。"""
+    """指针退役（2026-12-04 context_docs）：[[个人记忆]]/[[AGENTS]] 两行指针
+    职责移交 harness 注入——机制钉在 test_context_docs.py，正向复述钉退役；
+    此处留负向底线：指针字样禁回流内核（第二真相源）。
+    旁白：工具调用间旁白（2026-11-29 用户点名；链路 runtime token 帧 +
+    chatRestore 块）——行为契约只存在于 prompt，无机制强制模型开口。"""
     t = read("server/prompts/system.md")
-    assert "[[个人记忆]]" in t
+    assert "个人记忆" not in t
+    assert "维护指南" not in t
     assert "旁白" in t
 
 
