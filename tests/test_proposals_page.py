@@ -164,9 +164,12 @@ def test_memory_console_retired():
 
 def test_naming_sweep_no_memory_word():
     """命名纪律全局扫（spec 2026-11-25）：js/ 全部文本不出现「记忆」二字。
-    豁免：MonitorPage.js（「记忆运行时」监控页标题与在页文案，不在本 spec 命名纪律范围）。"""
+    豁免：① MonitorPage.js（「记忆运行时」监控页标题与在页文案，不在本 spec 命名纪律范围）；
+    ② chatRestore.js（context-docs-injection 2026-12-04 §3.3/§3.5-B：`[个人记忆]` 是注入行
+    协议标记常量——机器识别柄，四面集合同源钉要求字面量在场，非 UI 命名文案）。"""
+    exempt = {"MonitorPage.js", "chatRestore.js"}
     for name, src in _all_js_texts().items():
-        if name == "MonitorPage.js":
+        if name in exempt:
             continue
         assert "记忆" not in src, f"{name} 仍有「记忆」字样"
 

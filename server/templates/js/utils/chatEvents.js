@@ -1,8 +1,8 @@
 // chatEvents.js — Agent 事件分发器纯函数（plan 2026-11-20-agent-run-detach-stream T4）。
 // 零框架依赖、零 DOM 依赖（node 可直加载测试）：行为法源 = spec §6 事件表 + §5 渲染模型；
 // 旧九类分支语义与 AIChatPanel doSend switch 逐一对齐（token/tool 家族块结构、uiTick 语义、
-// done 的 messageId/citations 透传），新五类（snapshot/run_status/user_message/queue_update/
-// resync）按 spec 契约。忙态只归 run_status——done 收尾 turn 但 busy 不变。
+// done 的 messageId/citations 透传），新六类（snapshot/run_status/user_message/
+// context_inject/queue_update/resync）按 spec 契约。忙态只归 run_status——done 收尾 turn 但 busy 不变。
 //
 // 契约（T5 面板按此消费）：
 //   applyEvent(ctx, evt) -> string[]，就地更新 ctx：
@@ -66,6 +66,20 @@ export function applyEvent(ctx, evt) {
       // 气泡唯一来源（首条与排队出队同路径）；发布点=不可逆点（spec §4 m1），入队回显归零
       ctx.messages.push({ role: 'user', text: evt.text == null ? '' : String(evt.text) })
       return []
+
+    case 'context_inject': {
+      // 注入折叠条（context-docs-injection §3.4）：与 chatRestore mapHistory 的 inject
+      // 描述符同形（role/label/content/expanded 四键）。幂等渲染（Task 3 移交）：帧瞬态
+      // 不落库（seq > persisted_through_seq），snapshot/cursor 重连会重放该帧，而持久化
+      // 的 [label] 行也在恢复历史里——追加前按 label+content 查 ctx 既有描述符，命中即
+      // 跳过，防「帧+行」双条。
+      const label = evt.label == null ? '' : String(evt.label)
+      const content = evt.content == null ? '' : String(evt.content)
+      const dup = ctx.messages.some(
+        m => m.role === 'inject' && m.label === label && m.content === content)
+      if (!dup) ctx.messages.push({ role: 'inject', label, content, expanded: false })
+      return []
+    }
 
     case 'queue_update':
       // 队列面板单一真相源：整换（非合并）

@@ -1719,3 +1719,108 @@ def test_settings_bg_prompt_viewer_setup_return_registered():
     i = js.index("getBgPrompt")
     fn = js[i:i + 200]
     assert "method: 'GET'" in fn and "PUT" not in fn
+
+
+def test_context_docs_inject_frontend():
+    # context-docs-injection Task 6：注入折叠条双路映射——chatRestore.mapHistory 把
+    # `[个人记忆]`/`[维护指南]` user 行映射为 inject 描述符（`[当前打开:` 维持全隐藏、
+    # system 行零产出负向钉）；chatEvents 加 context_inject 帧分支（与 mapHistory 同形）。
+    # 幂等去重（Task 3 移交）：帧瞬态不落库（seq > persisted_through_seq），snapshot/
+    # cursor 重连重放帧 × 持久化行恢复历史汇合——追加前按 label+content 查 ctx 既有
+    # 描述符，防「帧+行」双条。行为测试照 chat_events 套件先例（import(as_uri) +
+    # process.exit(用例号)），node 缺失 skip。
+    cr = TPL / "js/utils/chatRestore.js"
+    ce = TPL / "js/utils/chatEvents.js"
+    # ① 第四面集合同源钉（Python 三面钉在 test_db.py::test_list_session_summaries）：
+    # sessions.REMINDER_PREFIXES ↔ chatRestore.js 前缀字面量——新增前缀忘登记前端镜像 → 此红。
+    from server.vault.db.sessions import REMINDER_PREFIXES
+    cr_src = cr.read_text(encoding="utf-8")
+    for p in REMINDER_PREFIXES:
+        assert f"'{p}'" in cr_src, f"chatRestore.js 前缀镜像缺 {p}（四面同源破）"
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node missing")
+    # ② mapHistory：注入行 → 折叠条描述符 / [当前打开: 仍全隐藏 / system 行零产出
+    js_cr = r"""
+import(%r).then(m=>{
+  const mem='[个人记忆]\n记得每周日复盘。';
+  // 用例1 [个人记忆] 行 → inject 描述符四键逐字（role/label/content/expanded，无 user 气泡键残留）
+  let o=m.mapHistory([{role:'user',content:mem}]);
+  if(o.length!==1)process.exit(1);
+  if(o[0].role!=='inject'||o[0].label!=='个人记忆'||o[0].content!==mem||o[0].expanded!==false)process.exit(1);
+  if('blocks' in o[0]||'messageId' in o[0]||'citations' in o[0])process.exit(1);
+  // 用例2 [维护指南] 行 → 同形
+  const g='[维护指南]\n保持简洁。';
+  o=m.mapHistory([{role:'user',content:g}]);
+  if(o.length!==1||o[0].role!=='inject'||o[0].label!=='维护指南'||o[0].content!==g||o[0].expanded!==false)process.exit(2);
+  // 用例3 [当前打开: 维持全隐藏（零产出）
+  if(m.mapHistory([{role:'user',content:'[当前打开: a.md]'}]).length!==0)process.exit(3);
+  // 用例4 负向钉——system 行（主提示词/时间行形态）零产出，本期不新增分支（spec §3.5-B r1 P1-3）
+  if(m.mapHistory([{role:'system',content:'你是 vault 助手……'}]).length!==0)process.exit(4);
+  if(m.mapHistory([{role:'system',content:'当前时间: 2026-12-04 10:00'}]).length!==0)process.exit(4);
+  // 用例5 与 assistant 链交错——条落前链之后（先封段，恢复序 条→气泡，spec §3.4）；
+  // 两次注入（不同内容）各留一条描述符，忠实历史不合并
+  const mem2='[个人记忆]\n新版本。';
+  o=m.mapHistory([
+    {role:'user',content:'q1'},
+    {role:'assistant',content:'a1'},
+    {role:'user',content:mem},
+    {role:'user',content:mem2},
+    {role:'user',content:'q2'},
+    {role:'assistant',content:'a2'}
+  ]);
+  if(o.length!==6)process.exit(5);
+  if(o[0].role!=='user'||o[0].blocks[0].text!=='q1')process.exit(5);
+  if(o[1].role!=='assistant'||o[1].blocks[0].text!=='a1')process.exit(5);
+  if(o[2].role!=='inject'||o[2].label!=='个人记忆'||o[2].content!==mem)process.exit(5);
+  if(o[3].role!=='inject'||o[3].content!==mem2)process.exit(5);
+  if(o[4].role!=='user'||o[4].blocks[0].text!=='q2')process.exit(5);
+  if(o[5].role!=='assistant'||o[5].blocks[0].text!=='a2')process.exit(5);
+  // 用例6 仅标记行（无正文）→ label 仍提取正确
+  o=m.mapHistory([{role:'user',content:'[维护指南]'}]);
+  if(o.length!==1||o[0].label!=='维护指南'||o[0].content!=='[维护指南]')process.exit(6);
+  process.exit(0);
+},()=>process.exit(9))
+""" % cr.as_uri()
+    r = subprocess.run([node, "--input-type=module", "-e", js_cr],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, \
+        f"context inject mapHistory case {r.returncode} failed:\n{r.stderr}"
+    # ③ applyEvent：context_inject 帧 → 同款描述符；幂等去重（label+content 复合键）；
+    #    未知帧型仍忽略（default 不回归）
+    js_ce = r"""
+import(%r).then(m=>{
+const A=m.applyEvent;
+const J=JSON.stringify;
+const eq=(a,b)=>J(a)===J(b);
+const C=()=>({messages:[],currentTurn:null,queue:[],busy:false,tokenUsage:{used:0,total:0,percent:0},runId:null,cursor:0,terminal:false});
+const mem='[个人记忆]\n记得每周日复盘。';
+// 用例1 帧 → ctx.messages 追加同款 inject 描述符（四键逐字）、返回 []、游标照常推进
+let ctx=C();
+let r=A(ctx,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:3});
+if(!eq(r,[])||ctx.messages.length!==1||ctx.cursor!==3)process.exit(1);
+const d=ctx.messages[0];
+if(d.role!=='inject'||d.label!=='个人记忆'||d.content!==mem||d.expanded!==false)process.exit(1);
+// 用例2 幂等——ctx 已有同 label+content 描述符（恢复历史 mapHistory 同形产出），
+// 帧重放命中去重不追加（防「帧+行」双条，Task 3 移交）
+ctx.messages.push({role:'inject',label:'个人记忆',content:mem,expanded:false});
+r=A(ctx,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:4});
+if(ctx.messages.length!==2)process.exit(2);
+// 用例3 同 label 不同 content（文档变化新版注入）→ 不被去重吞，照常追加（忠实历史）
+r=A(ctx,{type:'context_inject',label:'个人记忆',content:'[个人记忆]\n新版本。',run_id:'r1',seq:5});
+if(ctx.messages.length!==3||ctx.messages[2].content!=='[个人记忆]\n新版本。')process.exit(3);
+// 用例4 复合键——同 content 不同 label → 照常追加
+r=A(ctx,{type:'context_inject',label:'维护指南',content:mem,run_id:'r1',seq:6});
+if(ctx.messages.length!==4||ctx.messages[3].label!=='维护指南')process.exit(4);
+// 用例5 非 inject 行不参与去重（user 气泡同文不误判为 inject 描述符）
+ctx=C();
+ctx.messages.push({role:'user',text:mem});
+A(ctx,{type:'context_inject',label:'个人记忆',content:mem,run_id:'r1',seq:1});
+if(ctx.messages.length!==2||ctx.messages[1].role!=='inject')process.exit(5);
+// 用例6 未知帧型仍忽略（default 不回归）
+ctx=C();
+r=A(ctx,{type:'brand_new_type',foo:1,run_id:'r1',seq:1});
+if(!eq(r,[])||ctx.messages.length!==0)process.exit(6);
+process.exit(0);
+})""" % ce.as_uri()
+    subprocess.run([node, "--input-type=module", "-e", js_ce], check=True, timeout=30)
