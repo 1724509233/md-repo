@@ -6,10 +6,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from server.agent.reminders import (
+    CONTEXT_DOC_SPECS,
+    ContextDocsUserReminder,
+    render_context_doc,
+)
 from server.config import load_server_config
+from server.core.privacy import PrivacyConfig
 
 
 def _ai_cfg(tmp_path: Path, ai_extra: str = "") -> Path:
@@ -54,3 +61,137 @@ def test_context_docs_invalid_raises(tmp_path: Path):
     """值域外（once）→ ValueError，消息前缀 = 设置页段名锚。"""
     with pytest.raises(ValueError, match=r"^ai\.context_docs"):
         load_server_config(str(_ai_cfg(tmp_path, "  context_docs: once\n")))
+
+
+# ── Task 2: 渲染 helper + ContextDocsUserReminder ───────────────────────────
+
+def _write(vault: Path, rel: str, content: str) -> None:
+    """Binary write (Windows-safe hash convention per AGENTS.md gotcha)."""
+    fp = vault / rel
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_bytes(content.encode("utf-8"))
+
+
+@pytest.fixture
+def tmp_vault(tmp_path: Path) -> Path:
+    """临时 vault：两篇 context 文档（个人记忆带 frontmatter）。"""
+    vault = tmp_path / "vault"
+    _write(vault, "个人记忆.md", "---\ntitle: 记忆\n---\n记得每周日复盘。\n")
+    _write(vault, "AGENTS.md", "# 维护指南\n\n保持简洁。\n")
+    return vault
+
+
+def _stub_agent(vault: Path, *, privacy=None, read_doc_max_chars: int = 4000):
+    """最小 agent stub：render() 只读 spec 的 vault_dir/read_doc_max_chars/privacy。"""
+    return SimpleNamespace(spec=SimpleNamespace(
+        vault_dir=vault,
+        read_doc_max_chars=read_doc_max_chars,
+        privacy=privacy,
+    ))
+
+
+def _privacy_cfg(tmp_path: Path, dirs_yaml: str) -> PrivacyConfig:
+    """照 test_privacy_docpath_injection._pcfg 模式：真 PrivacyConfig。"""
+    cfg = tmp_path / "privacy-config.yaml"
+    cfg.write_text(f"server:\n  host: localhost\nprivacy:\n  dirs: {dirs_yaml}\n",
+                   encoding="utf-8")
+    return PrivacyConfig(cfg)
+
+
+def test_context_doc_specs_verbatim():
+    """规格表逐字钉（Task 3 按它装配，值不得漂移）。"""
+    assert CONTEXT_DOC_SPECS == (("个人记忆", "个人记忆.md"), ("维护指南", "AGENTS.md"))
+
+
+def test_render_strips_frontmatter_and_marks(tmp_vault: Path):
+    """载荷首行 == "[个人记忆]"，frontmatter 剥净（无 "---"）。"""
+    out = render_context_doc(tmp_vault, "个人记忆.md", "个人记忆", 4000, None)
+    assert out is not None
+    lines = out.split("\n")
+    assert lines[0] == "[个人记忆]"
+    assert "---" not in out
+    assert "title: 记忆" not in out
+    assert "记得每周日复盘。" in out
+
+
+def test_render_missing_file_returns_none(tmp_vault: Path):
+    """缺失文件 → None（跳过注入）。"""
+    assert render_context_doc(tmp_vault, "不存在.md", "个人记忆", 4000, None) is None
+
+
+def test_render_truncates_with_tail_marker(tmp_vault: Path):
+    """超 max_chars → 截断加尾标；恰等于 max_chars → 不截断。"""
+    body = "x" * 100
+    _write(tmp_vault, "长文.md", body)
+    max_chars = 40
+    out = render_context_doc(tmp_vault, "长文.md", "长文", max_chars, None)
+    assert out is not None
+    rendered = out[len("[长文]\n"):]
+    assert rendered == body[:max_chars] + "\n…（截断）"
+    assert len(rendered) == max_chars + len("\n…（截断）")
+
+    _write(tmp_vault, "临界.md", "y" * max_chars)
+    out2 = render_context_doc(tmp_vault, "临界.md", "临界", max_chars, None)
+    assert out2 == f"[临界]\n{'y' * max_chars}"
+
+
+def test_render_privacy_hit_returns_none(tmp_vault: Path, tmp_path: Path):
+    """privacy_dirs 命中文件首段 → None；privacy None → dirs None → 不命中。"""
+    _write(tmp_vault, "0-隐私/个人记忆.md", "私密记忆。\n")
+    privacy = _privacy_cfg(tmp_path, "[0-隐私]")
+    assert privacy.dirs == ("0-隐私",)
+    assert render_context_doc(tmp_vault, "0-隐私/个人记忆.md", "个人记忆", 4000,
+                              privacy.dirs) is None
+    # privacy None → dirs None → 不命中（同一文件照常渲染）
+    assert render_context_doc(tmp_vault, "0-隐私/个人记忆.md", "个人记忆", 4000,
+                              None) is not None
+
+
+def test_last_injected_dedup(tmp_vault: Path):
+    """前缀识别去重：相同 → 命中；变化 → 返回旧内容（≠新渲染）；无前缀 → None。"""
+    reminder = ContextDocsUserReminder("个人记忆", "个人记忆.md")
+    assert reminder.prefix == "[个人记忆]"
+    rendered = reminder.render(_stub_agent(tmp_vault), {})
+    assert rendered is not None
+
+    # 相同 → 命中（去重依据：last_injected == 新渲染 → 调用方跳过）
+    msgs = [{"role": "user", "content": rendered}]
+    assert reminder.last_injected(msgs) == rendered
+
+    # 变化 → 不命中（返回旧内容，与新渲染不同 → 调用方追加）
+    old = "[个人记忆]\n旧版记忆"
+    msgs = [{"role": "user", "content": old}]
+    assert reminder.last_injected(msgs) == old
+    assert reminder.last_injected(msgs) != rendered
+
+    # 反向扫取最近一条
+    newer = "[个人记忆]\n新版记忆"
+    msgs = [{"role": "user", "content": old}, {"role": "user", "content": newer}]
+    assert reminder.last_injected(msgs) == newer
+
+    # 无前缀行 → None（assistant 同前缀也不算）
+    msgs = [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": rendered},
+    ]
+    assert reminder.last_injected(msgs) is None
+
+
+def test_reminder_render_reads_agent_spec(tmp_vault: Path, tmp_path: Path):
+    """render() 从 agent.spec 取 vault_dir/read_doc_max_chars/privacy；
+    privacy None → dirs None → 不命中。"""
+    reminder = ContextDocsUserReminder("个人记忆", "个人记忆.md")
+    out = reminder.render(_stub_agent(tmp_vault), {})
+    assert out is not None and out.startswith("[个人记忆]\n")
+
+    # spec.read_doc_max_chars 生效
+    _write(tmp_vault, "长文.md", "z" * 50)
+    long_reminder = ContextDocsUserReminder("长文", "长文.md")
+    out = long_reminder.render(_stub_agent(tmp_vault, read_doc_max_chars=10), {})
+    assert out == "[长文]\n" + "z" * 10 + "\n…（截断）"
+
+    # privacy 命中 → None（PrivacyConfig.dirs 经 spec 流入）
+    _write(tmp_vault, "0-隐私/个人记忆.md", "私密记忆。\n")
+    privacy = _privacy_cfg(tmp_path, "[0-隐私]")
+    secret_reminder = ContextDocsUserReminder("个人记忆", "0-隐私/个人记忆.md")
+    assert secret_reminder.render(_stub_agent(tmp_vault, privacy=privacy), {}) is None
