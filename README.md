@@ -103,7 +103,7 @@ pip install -e ".[all]"         # 开发机：server+dev+mcp 全量
 
 ### 2. 配置
 
-复制 `config.example.yaml` 为 `config.yaml`，修改。服务端与客户端读同一份文件，各自只读自己那节（`server:` / `client:`），可选 `ai:`、`background_agents:`、`notifications:`。
+服务端读 `config.yaml`（复制 `config.example.yaml` 修改）；客户端/CLI 读机器级 `~/.config/md-repo/client.yaml`（模板 `client.yaml.example`，扁平顶层键、无 `client:` 外壳）。可选 `ai:`、`background_agents:`、`notifications:`。
 
 ```yaml
 # 服务端配置 (Win PC)
@@ -112,13 +112,6 @@ server:
   port: 9888
   vault_dir: ./vault
   log_level: INFO  # 可选: DEBUG / INFO / WARNING / ERROR / CRITICAL
-
-# 客户端配置 (Mac)
-client:
-  server_url: http://192.168.1.100:9888
-  vault_dir: ./vault
-  device_name: mac
-  poll_interval: 300
 
 # AI 配置 (可选) — 支持 tool calling（agent 工具调用）
 ai:
@@ -130,6 +123,18 @@ ai:
   temperature: 0.7
   # tools: [read_doc, search_docs, propose]  # 可选：工具白名单；缺省 = 全部工具（propose = 提案族别名，亦可写具体 propose_*）
 ```
+
+客户端配置在机器级 `~/.config/md-repo/client.yaml`（扁平、无 `client:` 外壳；模板 `client.yaml.example`）：
+
+```yaml
+# ~/.config/md-repo/client.yaml — 客户端 (Mac)
+server_url: http://192.168.1.100:9888
+vault_dir: /Users/me/md-vault   # 机器级配置须绝对路径（不接受相对）
+device_name: mac
+poll_interval: 300
+```
+
+仓库初始化用 `md-archive init [PATH]` 生成归档 manifest 并注册进 client.yaml（详见 `client/README.md`）。
 
 ### 3. 启动服务端
 
@@ -145,7 +150,7 @@ python -m server.main config.yaml
 ### 4. 启动客户端（可选）
 
 ```bash
-python -m client.main config.yaml
+python -m client.main          # 缺省读机器级 ~/.config/md-repo/client.yaml
 # → 每 poll_interval 秒轮询同步
 ```
 
