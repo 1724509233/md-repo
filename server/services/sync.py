@@ -137,6 +137,9 @@ def derive_deleted_hashes(rows: list[dict]) -> dict[str, str]:
     path's content now lives; a delete row marks every path whose content
     ended up at the deleted path — the path itself plus all move-aliases
     (a client-held pre-move copy of a moved-then-deleted file is caught).
+    A move row with a NON-EMPTY pre_hash also marks its SOURCE path stale
+    (pure-move coverage, spec 2026-12-05 §2.2); an empty pre_hash is
+    conservatively skipped (§3.4 — the windowed move rule still guards).
 
     Value "" = deleted with no recorded pre-hash (external delete) — still
     a stale-copy signal for the compare deletion gate. Later delete rows
@@ -156,6 +159,16 @@ def derive_deleted_hashes(rows: list[dict]) -> dict[str, str]:
             for k in [k for k, v in loc.items() if v == f]:
                 loc[k] = p
             loc[f] = p
+            # Pure-move coverage (spec 2026-12-05 §2.2): mark the SOURCE path
+            # stale so the all-time gate catches a client's pre-move copy even
+            # after the windowed move rule's window expires. Only when the row
+            # carries a pre_hash — empty pre_hash cannot distinguish a stale
+            # copy from a genuine rebuild, so skip conservatively (§3.4; the
+            # windowed move rule still guards). A later delete row for the
+            # destination overwrites this entry (seq ASC, latest wins).
+            h = r.get("pre_hash") or ""
+            if h:
+                out[f] = h
         elif op == "delete":
             h = r.get("pre_hash") or ""
             for k in [k for k, v in loc.items() if v == p]:

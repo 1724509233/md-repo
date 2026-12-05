@@ -168,7 +168,7 @@ def apply_change(
             if from_path:
                 delete_file(conn, from_path)
             log_change(conn, path, action, from_path=from_path, source=source,
-                       new_hash=digest, batch_id=batch_id)
+                       new_hash=digest, batch_id=batch_id, pre_hash=old_hash)
             # A move-after-edit produces two records (move + update): the move
             # captures the path change, the update captures the content change.
             # Semantically complete; a single call performs no duplicate index
