@@ -379,6 +379,13 @@ def _show_config(config) -> int:
 
 
 def cli_main(argv: list[str] | None = None) -> int:
+    # Windows GBK 控制台打不出 ✓ 等 Unicode 字符会 UnicodeEncodeError 崩溃；
+    # 保留控制台原生编码、不可编字符降级为 ?（不强制 UTF-8——那会让 GBK 控制台中文全乱码）。
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(errors="replace")
+        except (AttributeError, OSError):
+            pass
     parser = argparse.ArgumentParser(
         prog="md-archive",
         description="把 git 仓库里的 markdown 文档单向归档进知识库（vault）："
