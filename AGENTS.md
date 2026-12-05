@@ -9,7 +9,13 @@ Windows 上碰 CDP 前先读 `docs/superpowers/notes/2026-10-13-agent-browser-cd
 ## Commands
 
 ```bash
-pip install -e ".[dev]"          # install (do this first)
+# 安装按角色（依赖已拆分：core=httpx+pyyaml 客户端底座；[server] 服务器重依赖）
+pip install -e .                # 客户端机（sync + md-archive）
+pip install -e ".[server]"      # 服务器机
+pip install -e ".[all]"         # 开发机（server+dev+mcp 全量）
+# 一键脚本（装依赖+注册PATH+注入archive配置+活体验证token配对）：
+#   Windows: ./scripts/install.ps1 -Role server|client|dev
+#   Unix:    ./scripts/install.sh -r server|client|dev
 pytest tests/ -v                 # run all tests
 pytest tests/test_api.py::test_health -v  # single test
 python -m server.main config.yaml   # start server (default port 9888)

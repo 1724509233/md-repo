@@ -86,8 +86,19 @@ flowchart TB
 
 ### 1. 安装
 
+按角色安装（依赖已拆分——客户端只需 `httpx`+`pyyaml`，服务器重依赖在 `[server]` extra）：
+
 ```bash
-pip install -e ".[dev]"
+pip install -e .                # 客户端机：sync 轮询 + md-archive CLI
+pip install -e ".[server]"      # 服务器机：FastAPI + 归档 API
+pip install -e ".[all]"         # 开发机：server+dev+mcp 全量
+```
+
+或用一键安装脚本（自动装依赖、注册 PATH、注入 archive 配置、活体验证 token 配对）：
+
+```bash
+./scripts/install.ps1 -Role client   # Windows
+./scripts/install.sh -r client       # macOS / Linux
 ```
 
 ### 2. 配置
@@ -362,7 +373,8 @@ pytest tests/ -v          # 跑全部测试
 
 ## 待办
 
-- [ ] 拆分 server / client 为独立发布的包（当前 `pip install md-sync` 一并安装两者，client 用户被迫带上 fastapi/openai 等 server 依赖）
+- [x] 拆分 server / client 依赖：core 瘦身为客户端底座（httpx+pyyaml），服务器重依赖移入 `[server]` extra，客户端机 `pip install -e .` 不再被迫装 fastapi/openai；配套 `scripts/install.{ps1,sh}` 角色安装器（装依赖+注册PATH+注入archive配置+token配对活体验证）
+- [ ] （演进位）拆成 md-sync-client / md-sync-server 两个独立 wheel 包——单包+extras 已解依赖耦合，拆包为未来
 
 ## 设计约束
 
