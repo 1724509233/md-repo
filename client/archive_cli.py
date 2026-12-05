@@ -43,7 +43,7 @@ from .archive import (
     normalize_text,
     validate_targets,
 )
-from .config import load_client_config
+from .config import load_client_config, resolve_config_path
 
 LOG = logging.getLogger("md-archive")
 
@@ -392,8 +392,8 @@ def cli_main(argv: list[str] | None = None) -> int:
                     "仓库是唯一权威，知识库只是归档副本。默认只读检查，"
                     "写入需 --all 确认；--offline 为服务器不可达时的灾备直写。",
         epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-c", "--config", default="config.yaml",
-                        help="配置文件路径（全局入口默认仓库根 config.yaml；显式指定则覆盖）")
+    parser.add_argument("-c", "--config", default=None,
+                        help="配置文件路径（缺省走解析器，机器级 ~/.config/md-repo/client.yaml 优先）")
     parser.add_argument("--target", metavar="NAME",
                         help="只处理指定仓库（名字见 --show；缺省自动选定）")
     parser.add_argument("--server", metavar="URL",
@@ -435,7 +435,7 @@ def cli_main(argv: list[str] | None = None) -> int:
         LOG.warning("--yes 仅在 --all/--offline 写批次时生效，本次无作用")
 
     try:
-        config = load_client_config(args.config)
+        config = load_client_config(resolve_config_path(args.config))
     except Exception as e:
         print(f"md-archive: config error: {e}", file=sys.stderr)
         return EXIT_ERROR
