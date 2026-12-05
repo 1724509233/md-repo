@@ -274,6 +274,19 @@ def test_derive_delete_after_alias_occupied_pins_alias_hash() -> None:
     assert derive_deleted_hashes(rows) == {"Y.md": "h1", "X.md": "h1"}
 
 
+def test_derive_recreated_after_move_then_delete_marks_source() -> None:
+    # 复活事故回归钉（2026-12-05）：X 被归档（move X→Y）后**在原路径重建**，
+    # 随后在 X 删除——Y 从未被删。delete 行必须标记 X 本身，尽管 loc[X]=Y
+    # （X 曾被移走）。旧 `if p not in loc` 守卫会跳过它 → 客户端的重建副本
+    # 漏过删除门当成「普通新文件」→ to_push → 重推复活。区别于
+    # test_derive_delete_after_alias_occupied（那个是 Y 先被删、别名槽已占）。
+    rows = [
+        {"op": "move", "path": "Y.md", "old_path": "X.md", "pre_hash": ""},
+        {"op": "delete", "path": "X.md", "old_path": "", "pre_hash": "h2"},
+    ]
+    assert derive_deleted_hashes(rows) == {"X.md": "h2"}
+
+
 # ── 删除门（F2）：deleted_hashes 全量地图，窗口无关 ──
 
 

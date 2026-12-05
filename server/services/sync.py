@@ -150,6 +150,13 @@ def derive_deleted_hashes(rows: list[dict]) -> dict[str, str]:
     """
     loc: dict[str, str] = {}
     out: dict[str, str] = {}
+    # Paths whose ``out`` entry was pinned by the ALIAS loop (a move-chain
+    # ancestor whose content now lives at a deleted path). Those entries are
+    # sticky: a later direct delete of the same path must not clobber them
+    # (test_derive_delete_after_alias_occupied_pins_alias_hash). Direct-delete
+    # entries are NOT pinned — successive deletes of one path stay last-wins
+    # (test_derive_latest_delete_wins).
+    alias_pinned: set[str] = set()
     for r in rows:
         op, p = r["op"], r["path"]
         if op == "move":
@@ -173,6 +180,18 @@ def derive_deleted_hashes(rows: list[dict]) -> dict[str, str]:
             h = r.get("pre_hash") or ""
             for k in [k for k, v in loc.items() if v == p]:
                 out[k] = h
-            if p not in loc:
+                alias_pinned.add(k)
+            # Mark the deleted path itself. The old `if p not in loc` guard was
+            # too coarse: it skipped ANY path that had ever been moved away —
+            # but a delete row at p means p physically existed, i.e. it was
+            # RE-CREATED after the move. When nothing else had marked p, the
+            # client's re-created copy fell through the gate as an "ordinary new
+            # file" → to_push → revival (observed 2026-12-05: archived-then-
+            # recreated-then-deleted notes re-pushed by the client). Mark p
+            # unless an alias-delete already pinned it (sticky); successive
+            # direct deletes stay last-wins. The gate's server-alive check and
+            # genuine-rewrite check (local != pre_hash → to_push) still protect
+            # live/rebuilt paths.
+            if p not in alias_pinned:
                 out[p] = h
     return out
