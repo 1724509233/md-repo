@@ -6,13 +6,13 @@ import threading
 from pathlib import Path
 
 from .archive import archive_settings, run_archive_loop
-from .config import load_client_config
+from .config import load_client_config, resolve_config_path
 from .sync import run_polling_loop
 
 
 def main(argv: list[str] | None = None) -> None:
     argv = argv if argv is not None else sys.argv[1:]
-    config_path = argv[0] if argv else "config.yaml"
+    config_path = resolve_config_path(argv[0] if argv else None)
 
     config = load_client_config(config_path)
     (config.vault_dir / ".sync").mkdir(parents=True, exist_ok=True)

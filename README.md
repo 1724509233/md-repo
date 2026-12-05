@@ -86,13 +86,24 @@ flowchart TB
 
 ### 1. 安装
 
+按角色安装（依赖已拆分——客户端只需 `httpx`+`pyyaml`，服务器重依赖在 `[server]` extra）：
+
 ```bash
-pip install -e ".[dev]"
+pip install -e .                # 客户端机：sync 轮询 + md-archive CLI
+pip install -e ".[server]"      # 服务器机：FastAPI + 归档 API
+pip install -e ".[all]"         # 开发机：server+dev+mcp 全量
+```
+
+或用一键安装脚本（自动装依赖、注册 PATH、注入 archive 配置、活体验证 token 配对）：
+
+```bash
+./scripts/install.ps1 -Role client   # Windows
+./scripts/install.sh -r client       # macOS / Linux
 ```
 
 ### 2. 配置
 
-复制 `config.example.yaml` 为 `config.yaml`，修改。服务端与客户端读同一份文件，各自只读自己那节（`server:` / `client:`），可选 `ai:`、`background_agents:`、`notifications:`。
+服务端读 `config.yaml`（复制 `config.example.yaml` 修改）；客户端/CLI 读机器级 `~/.config/md-repo/client.yaml`（模板 `client.yaml.example`，扁平顶层键、无 `client:` 外壳）。可选 `ai:`、`background_agents:`、`notifications:`。
 
 ```yaml
 # 服务端配置 (Win PC)
@@ -101,13 +112,6 @@ server:
   port: 9888
   vault_dir: ./vault
   log_level: INFO  # 可选: DEBUG / INFO / WARNING / ERROR / CRITICAL
-
-# 客户端配置 (Mac)
-client:
-  server_url: http://192.168.1.100:9888
-  vault_dir: ./vault
-  device_name: mac
-  poll_interval: 300
 
 # AI 配置 (可选) — 支持 tool calling（agent 工具调用）
 ai:
@@ -119,6 +123,18 @@ ai:
   temperature: 0.7
   # tools: [read_doc, search_docs, propose]  # 可选：工具白名单；缺省 = 全部工具（propose = 提案族别名，亦可写具体 propose_*）
 ```
+
+客户端配置在机器级 `~/.config/md-repo/client.yaml`（扁平、无 `client:` 外壳；模板 `client.yaml.example`）：
+
+```yaml
+# ~/.config/md-repo/client.yaml — 客户端 (Mac)
+server_url: http://192.168.1.100:9888
+vault_dir: /Users/me/md-vault   # 机器级配置须绝对路径（不接受相对）
+device_name: mac
+poll_interval: 300
+```
+
+仓库初始化用 `md-archive init [PATH]` 生成归档 manifest 并注册进 client.yaml（详见 `client/README.md`）。
 
 ### 3. 启动服务端
 
@@ -134,7 +150,7 @@ python -m server.main config.yaml
 ### 4. 启动客户端（可选）
 
 ```bash
-python -m client.main config.yaml
+python -m client.main          # 缺省读机器级 ~/.config/md-repo/client.yaml
 # → 每 poll_interval 秒轮询同步
 ```
 
@@ -362,7 +378,8 @@ pytest tests/ -v          # 跑全部测试
 
 ## 待办
 
-- [ ] 拆分 server / client 为独立发布的包（当前 `pip install md-sync` 一并安装两者，client 用户被迫带上 fastapi/openai 等 server 依赖）
+- [x] 拆分 server / client 依赖：core 瘦身为客户端底座（httpx+pyyaml），服务器重依赖移入 `[server]` extra，客户端机 `pip install -e .` 不再被迫装 fastapi/openai；配套 `scripts/install.{ps1,sh}` 角色安装器（装依赖+注册PATH+注入archive配置+token配对活体验证）
+- [ ] （演进位）拆成 md-sync-client / md-sync-server 两个独立 wheel 包——单包+extras 已解依赖耦合，拆包为未来
 
 ## 设计约束
 

@@ -27,6 +27,7 @@ from .archive import (
     APPLY_TIMEOUT,
     DEFAULT_INTERVAL_MINUTES,
     HEARTBEAT_TIMEOUT,
+    MANIFEST_NAME,
     PLAN_TIMEOUT,
     ArchiveError,
     ArchiveSettings,
@@ -43,7 +44,15 @@ from .archive import (
     normalize_text,
     validate_targets,
 )
-from .config import load_client_config
+from .archive_init import (
+    MISSING_REPOS_GUIDE,
+    build_manifest,
+    register_repo,
+    scan_auto,
+    scan_common,
+    skeleton_manifest,
+)
+from .config import load_client_config, resolve_config_path
 
 LOG = logging.getLogger("md-archive")
 
@@ -69,6 +78,7 @@ _EPILOG = """\
   md-archive --all               归档（按风险分级确认后执行；--yes 跳批次确认）
   md-archive --offline --all     灾备：服务器不可达时本地检查 + 直写 vault
   md-archive --show              看配置（哪些仓库、各自归档到哪里）
+  md-archive init [PATH]         初始化新仓库归档配置（扫描/骨架 + 注册 + manifest）
 
 退出码：0=无事/成功 · 3=错误 · 10=有待归档未执行（参数用法错误恒为 2）
 """
@@ -81,6 +91,19 @@ _BARE_WORD_HINTS = {
     "all": "--all", "archive": "--all", "sync": "--all", "run": "--all",
     "apply": "--all",
 }
+
+#: init 旗标白名单（P2-c，自维护）：只接受这些 dest；其余 dest 被显式置位
+#: → usage 2。遍历 ``parser._actions`` 自省——将来加旗标自动覆盖
+#: （``--status``/``--stale`` 共享 ``dest="stale"`` 亦自动覆盖）。
+_INIT_ALLOWED_DESTS = {"config", "name", "yes", "help"}
+
+#: 扫不到时的 manifest 格式示例（§3.3 步骤 4：不写半截无效 manifest）。
+_MANIFEST_EXAMPLE = """\
+name: my-project
+mappings:
+  - {src: docs, dst: 1-项目/my-project/docs}
+exclude: []
+"""
 
 
 # ── 判定链（§3.5 三哈希三角；--offline 灾备本地执行） ────────────────────
@@ -350,7 +373,9 @@ def _show_config(config) -> int:
     section = getattr(config, "archive", None)
     print(f"server_url: {getattr(config, 'server_url', '?')}")
     if not isinstance(section, dict) or not section:
-        print("client.archive: <未配置>（归档关闭）")
+        # 扁平 client.yaml 语义：archive 是 client.yaml 顶层节（无 client: 外壳）。
+        print("archive: <未配置>（归档关闭；配置在 client.yaml 顶层 archive: 节，"
+              "可用 md-archive init 初始化仓库）")
         return 0
     print(f"enabled: {bool(section.get('enabled'))}（仅控制自动定时归档；手动命令不受影响）")
     print(f"interval_minutes: {section.get('interval_minutes', DEFAULT_INTERVAL_MINUTES)}")
@@ -375,18 +400,183 @@ def _show_config(config) -> int:
     return 0
 
 
+# ── init 真命令（spec §3；CLI I/O 编排——纯逻辑在 client/archive_init.py） ──
+
+
+def _init_choose_mode() -> int | None:
+    """菜单选方式（1/2/3）。EOF → None（调用方中止 exit 3，fail-safe：
+    不写）；非法输入 → 重问，上限 3 次后 None（§3.3 步骤 5）。"""
+    print("请选择初始化方式：")
+    print("  1) 自动扫描：顶层目录子树含 .md 者成为映射")
+    print("  2) 轻量扫描：匹配常用文档目录名（docs/doc/wiki/manual/手册/文档/说明）")
+    print("  3) 基础示例：生成骨架，自己填映射")
+    for _ in range(3):
+        try:
+            raw = input("方式 [1/2/3]：").strip()
+        except EOFError:
+            return None
+        if raw in ("1", "2", "3"):
+            return int(raw)
+        print("输入无效，请输入 1/2/3")
+    return None
+
+
+def _init_confirm_write() -> bool | None:
+    """写入确认。EOF → None（中止，fail-safe：不写）。P2-g：N 分支会写
+    骨架 + 改全局 client.yaml，提示语须预告。"""
+    try:
+        raw = input("写入？[y/N]（N = 改生成基础骨架，仍会注册并修改 client.yaml）：")
+    except EOFError:
+        return None
+    return raw.strip().lower() in ("y", "yes")
+
+
+def _init_write(repo: Path, cfg_path: Path, name: str, mappings: list[dict],
+                *, skeleton: bool) -> int:
+    """写序铁律（D11）：先注册（原子）、后写 manifest。注册成功而 manifest
+    写失败 → 该 repo 被优雅跳过（load_manifest 返回 None）+ 重跑 init 自愈；
+    报错明确报哪步成哪步没成。"""
+    try:
+        register_repo(cfg_path, repo)
+    except Exception as e:
+        print(f"md-archive: init 失败——注册未成功：{e}", file=sys.stderr)
+        return EXIT_ERROR
+    text = yaml.safe_dump(build_manifest(name, mappings),
+                          allow_unicode=True, sort_keys=False)
+    if skeleton:
+        # P2-9：骨架头部注释点明分区惯例（safe_dump 不发注释，手工前置）。
+        text = ("# 骨架 manifest（md-archive init 生成）：1-项目/ 是本 vault 的\n"
+                "# 分区惯例，分区不同请手改 dst。请自行填写 mappings：\n"
+                "# src = 仓库内路径（相对仓库根），dst = vault 内路径。\n" + text)
+    try:
+        (repo / MANIFEST_NAME).write_text(text, encoding="utf-8")
+    except OSError as e:
+        print(f"md-archive: init 失败——注册已成功（{cfg_path}），"
+              f"manifest 写入未成功：{e}", file=sys.stderr)
+        print("该仓库暂会被优雅跳过；重跑 md-archive init 可自愈", file=sys.stderr)
+        return EXIT_ERROR
+    return EXIT_OK
+
+
+def _run_init(config, cfg_path: Path, args, path_token: str | None) -> int:
+    """``md-archive init`` 编排：守卫全部前置（动第一个字节之前，§3.3 步骤
+    1）→ 菜单选方式 → 扫描/骨架 → 确认 → 先注册后写 manifest。纯本地零网络。
+    """
+    repo = Path(path_token or Path.cwd()).expanduser().resolve()
+    # 守卫①：PATH 是目录。
+    if not repo.is_dir():
+        print(f"md-archive: init 失败——路径不是目录：{repo}", file=sys.stderr)
+        return EXIT_ERROR
+    # 守卫②：manifest 不存在（已存在不覆盖，§3.6）。
+    if (repo / MANIFEST_NAME).exists():
+        print(f"md-archive: {MANIFEST_NAME} 已存在——如需重建请先删除/改名",
+              file=sys.stderr)
+        return EXIT_ERROR
+    # 守卫③⑥：client.yaml 可解析 + 扁平形态（旧 client: 外壳 → 先迁移，P2-6）。
+    try:
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+        print(f"md-archive: init 失败——配置解析不成功：{e}", file=sys.stderr)
+        return EXIT_ERROR
+    if isinstance(data, dict) and isinstance(data.get("client"), dict):
+        print("md-archive: init 失败——旧 client: 外壳配置，请先迁移"
+              "（把 client: 节内键移到顶层，参照 ~/.config/md-repo/client.yaml）",
+              file=sys.stderr)
+        return EXIT_ERROR
+    # 守卫④：archive.repos 节存在（缺节 → 引导，P2-k 内容定死）。
+    archive = data.get("archive") if isinstance(data, dict) else None
+    repos = archive.get("repos") if isinstance(archive, dict) else None
+    if (not isinstance(archive, dict) or "repos" not in archive
+            or not (repos is None or isinstance(repos, list))):
+        print("md-archive: init 失败——缺 archive.repos 节。"
+              "请先在 client.yaml 添加（可直接粘贴）：\n" + MISSING_REPOS_GUIDE,
+              file=sys.stderr)
+        return EXIT_ERROR
+    # 守卫⑤：name 不撞（P2-8：重名会让 validate_targets 双双拒绝）。
+    name = (args.name or repo.name).strip()
+    if not name:
+        print("md-archive: init 失败——name 为空（请用 --name 指定）", file=sys.stderr)
+        return EXIT_ERROR
+    for raw in repos or []:
+        existing = load_manifest(Path(os.path.expanduser(str(raw))))
+        if existing is not None and existing["name"] == name:
+            print(f"md-archive: init 失败——name '{name}' 与已注册仓库撞名"
+                  "（重名会被双双拒绝）；请改目录名或用 --name 指定其他名字",
+                  file=sys.stderr)
+            return EXIT_ERROR
+    # 菜单选方式（EOF → 中止 exit 3，fail-safe：绝不因没人应答而写）。
+    mode = _init_choose_mode()
+    if mode is None:
+        print("md-archive: init 中止——非交互环境请加 --yes 显式确认",
+              file=sys.stderr)
+        return EXIT_ERROR
+    if mode == 3:
+        # 方式 3：骨架 → 注册（先）→ 写 manifest（后）→ 提示填映射（不再多问）。
+        rc = _init_write(repo, cfg_path, name,
+                         skeleton_manifest(name)["mappings"], skeleton=True)
+        if rc == EXIT_OK:
+            print(f"初始化完成：骨架已写入 {repo / MANIFEST_NAME}，请自己填映射")
+            print(f"已注册：{cfg_path}")
+        return rc
+    # 方式 1/2：扫描 → 预览 → 确认 → 写。
+    mappings = scan_auto(repo, name) if mode == 1 else scan_common(repo, name)
+    if not mappings:
+        # 扫不到 → 不写半截无效 manifest（想要骨架改用方式 3）。
+        print("md-archive: 未检测到可归档目录", file=sys.stderr)
+        print("manifest 格式示例：\n" + _MANIFEST_EXAMPLE
+              + "（想要骨架请改用方式 3）", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"name: {name}")
+    for m in mappings:
+        print(f"  {m['src']}  →  {m['dst']}")
+    print("exclude: []")
+    # P2-j：dst 分区提示。
+    print("提示：1-项目/ 是本 vault 分区惯例，分区不同请手改 dst")
+    if not args.yes:
+        ans = _init_confirm_write()
+        if ans is None:
+            print("md-archive: init 中止——非交互环境请加 --yes 显式确认",
+                  file=sys.stderr)
+            return EXIT_ERROR
+        if not ans:
+            # N → 改写基础骨架 + 注册（= 方式 3 产物，不重跑）。
+            rc = _init_write(repo, cfg_path, name,
+                             skeleton_manifest(name)["mappings"], skeleton=True)
+            if rc == EXIT_OK:
+                print(f"已生成骨架，请自己填映射：{repo / MANIFEST_NAME}")
+            return rc
+    rc = _init_write(repo, cfg_path, name, mappings, skeleton=False)
+    if rc == EXIT_OK:
+        print(f"初始化完成：manifest 已写入 {repo / MANIFEST_NAME}，"
+              f"已注册：{cfg_path}")
+        # P2-i：推荐的下一步要联网，挨着说清。
+        print("下一步：md-archive --status 预览归档状态（需联网） / "
+              "md-archive --all 执行归档（需联网）")
+    return rc
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────
 
 
 def cli_main(argv: list[str] | None = None) -> int:
+    # Windows GBK 控制台打不出 ✓ 等 Unicode 字符会 UnicodeEncodeError 崩溃；
+    # 保留控制台原生编码、不可编字符降级为 ?（不强制 UTF-8——那会让 GBK 控制台中文全乱码）。
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(errors="replace")
+        except (AttributeError, OSError):
+            pass
     parser = argparse.ArgumentParser(
         prog="md-archive",
         description="把 git 仓库里的 markdown 文档单向归档进知识库（vault）："
                     "仓库是唯一权威，知识库只是归档副本。默认只读检查，"
-                    "写入需 --all 确认；--offline 为服务器不可达时的灾备直写。",
+                    "写入需 --all 确认；--offline 为服务器不可达时的灾备直写。"
+                    "新仓库用 md-archive init 初始化归档配置。",
         epilog=_EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-c", "--config", default="config.yaml",
-                        help="配置文件路径（全局入口默认仓库根 config.yaml；显式指定则覆盖）")
+    parser.add_argument("-c", "--config", default=None,
+                        help="配置文件路径（缺省走解析器，机器级 ~/.config/md-repo/client.yaml 优先）")
+    parser.add_argument("--name", metavar="NAME", default=None,
+                        help="manifest 名字（仅 init 用；缺省取目标目录 basename）")
     parser.add_argument("--target", metavar="NAME",
                         help="只处理指定仓库（名字见 --show；缺省自动选定）")
     parser.add_argument("--server", metavar="URL",
@@ -410,28 +600,73 @@ def cli_main(argv: list[str] | None = None) -> int:
                         help="打印归档配置（仓库清单/归档映射/开关状态），零网络零写入")
     # 裸词误用不再只吐 usage：按词给建议（Did-you-mean），退出码仍 2。
     args, extras = parser.parse_known_args(argv)
-    if extras:
+
+    # init 真命令（§3.1/D14）：extras[0] 归一（.lower().lstrip("-")）== "init"
+    # 触发真执行；废弃的 --init 亦宽容分发。不进 _BARE_WORD_HINTS。
+    is_init = bool(extras) and extras[0].lower().lstrip("-") == "init"
+    path_token: str | None = None
+    if extras and not is_init:
         for word in extras:
-            hint = _BARE_WORD_HINTS.get(word.lower().lstrip("-"))
+            norm = word.lower().lstrip("-")
+            hint = _BARE_WORD_HINTS.get(norm)
             if hint:
                 print(f"md-archive: 不认识参数 '{word}'；是不是想用 {hint}？",
+                      file=sys.stderr)
+            elif norm == "init":
+                # r3-P2-e：init 不在首位（如 md-archive foo init）——不得说
+                # 「命令都用 --旗标形式」（说反话）。
+                print(f"md-archive: '{word}'——init 是命令不是旗标，"
+                      "且必须紧跟 md-archive（如 md-archive init [PATH]）",
                       file=sys.stderr)
             else:
                 print(f"md-archive: 未识别的参数 '{word}'；命令都用 --旗标形式，见 --help",
                       file=sys.stderr)
         return EXIT_USAGE
 
+    if is_init:
+        # extras[1:]：至多一个 token 作 PATH，且不得以 - 开头（§3.1）。
+        rest = extras[1:]
+        if len(rest) > 1 or (rest and rest[0].startswith("-")):
+            print("md-archive: init 至多接一个路径参数；路径含空格请加引号",
+                  file=sys.stderr)
+            return EXIT_USAGE
+        path_token = rest[0] if rest else None
+        # 旗标白名单（P2-c，自维护）：parser._actions 自省——init 只接受
+        # -c/--config、--name、--yes；其余 dest 被显式置位 → usage 2。
+        for action in parser._actions:
+            if action.dest in _INIT_ALLOWED_DESTS:
+                continue
+            if getattr(args, action.dest, None):
+                flag = (action.option_strings[0] if action.option_strings
+                        else action.dest)
+                print(f"md-archive: init 不支持 {flag}"
+                      "（init 只接受 -c/--config、--name、--yes）",
+                      file=sys.stderr)
+                return EXIT_USAGE
+    elif args.name:
+        # --name 单独用（无 init）→ usage 2。
+        print("md-archive: --name 仅与 init 搭配使用"
+              "（如 md-archive init [PATH] --name NAME）", file=sys.stderr)
+        return EXIT_USAGE
+
     logging.basicConfig(level=logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
 
-    if args.yes and not args.all:
+    if args.yes and not args.all and not is_init:
+        # P2-3：init 的 --yes 是配套跳确认，合法——不吃误导告警。
         LOG.warning("--yes 仅在 --all/--offline 写批次时生效，本次无作用")
 
     try:
-        config = load_client_config(args.config)
+        cfg_path = resolve_config_path(args.config)
+        config = load_client_config(cfg_path)
     except Exception as e:
         print(f"md-archive: config error: {e}", file=sys.stderr)
         return EXIT_ERROR
+
+    # init 执行落点（§3.3 步骤 0）：load_client_config 之后、archive_settings
+    # 门控与 target 选定之前——新机器（client.yaml 还没 archive 节）也能进 init。
+    if is_init:
+        return _run_init(config, cfg_path, args, path_token)
 
     if args.show:
         return _show_config(config)

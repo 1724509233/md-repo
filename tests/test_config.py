@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from client.config import load_client_config
+from client.config import load_client_config, resolve_config_path
 from server.config import load_background_agents, load_server_config
 
 
@@ -115,6 +115,160 @@ def test_load_client_config(tmp_path: Path) -> None:
 def test_load_client_config_missing_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_client_config(str(tmp_path / "nope.yaml"))
+
+
+# ── resolve_config_path: 五档查找链（spec 2026-12-05 §1.2 / D5）──────────
+# 测试一律走缝：MD_REPO_HOME 指 tmp 子目录（conftest autouse 已兜底，
+# 这里显式再设一遍以自足）；零真实 home 触碰。
+
+def test_resolve_explicit_wins(tmp_path: Path, monkeypatch) -> None:
+    # explicit 路径存在 → 直接返回，无视机器级/cwd
+    machine = tmp_path / "machine-home"
+    machine.mkdir()
+    (machine / "client.yaml").write_text("server_url: http://m\n", encoding="utf-8")
+    monkeypatch.setenv("MD_REPO_HOME", str(machine))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "client.yaml").write_text("server_url: http://cwd\n", encoding="utf-8")
+    explicit = tmp_path / "custom.yaml"
+    explicit.write_text("server_url: http://explicit\n", encoding="utf-8")
+    assert resolve_config_path(str(explicit)) == explicit
+
+
+def test_resolve_md_repo_config_env(tmp_path: Path, monkeypatch) -> None:
+    # MD_REPO_CONFIG 直指文件 → 仅次于 explicit，压过机器级
+    machine = tmp_path / "machine-home"
+    machine.mkdir()
+    (machine / "client.yaml").write_text("server_url: http://m\n", encoding="utf-8")
+    monkeypatch.setenv("MD_REPO_HOME", str(machine))
+    env_cfg = tmp_path / "env.yaml"
+    env_cfg.write_text("server_url: http://env\n", encoding="utf-8")
+    monkeypatch.setenv("MD_REPO_CONFIG", str(env_cfg))
+    assert resolve_config_path(None) == env_cfg
+    # explicit 仍压过 env
+    explicit = tmp_path / "explicit.yaml"
+    explicit.write_text("server_url: http://e\n", encoding="utf-8")
+    assert resolve_config_path(str(explicit)) == explicit
+
+
+def test_resolve_machine_level_default(tmp_path: Path, monkeypatch) -> None:
+    # MD_REPO_HOME→tmp子目录；放入 client.yaml → 命中机器级（压过 cwd）
+    machine = tmp_path / "machine-home"
+    machine.mkdir()
+    cfg = machine / "client.yaml"
+    cfg.write_text("server_url: http://m\n", encoding="utf-8")
+    monkeypatch.setenv("MD_REPO_HOME", str(machine))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "client.yaml").write_text("server_url: http://cwd\n", encoding="utf-8")
+    assert resolve_config_path(None) == cfg
+
+
+def test_resolve_cwd_client_yaml_fallback(tmp_path: Path, monkeypatch) -> None:
+    # 机器级无、cwd 有 client.yaml → 命中 cwd
+    monkeypatch.setenv("MD_REPO_HOME", str(tmp_path / "machine-home"))  # 不存在
+    monkeypatch.chdir(tmp_path)
+    cfg = tmp_path / "client.yaml"
+    cfg.write_text("server_url: http://cwd\n", encoding="utf-8")
+    assert resolve_config_path(None) == cfg
+
+
+def test_resolve_cwd_config_yaml_legacy(tmp_path: Path, monkeypatch, capsys) -> None:
+    # 机器级/cwd client.yaml 皆无、cwd 有 config.yaml → 命中 + 打迁移提示
+    monkeypatch.setenv("MD_REPO_HOME", str(tmp_path / "machine-home"))
+    monkeypatch.chdir(tmp_path)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("client:\n  server_url: http://legacy\n", encoding="utf-8")
+    assert resolve_config_path(None) == cfg
+    out = capsys.readouterr().out
+    assert "迁移" in out and "client.yaml" in out
+
+
+def test_resolve_all_miss_raises(tmp_path: Path, monkeypatch) -> None:
+    # 全 miss → 报错消息列出找过的全部路径
+    monkeypatch.setenv("MD_REPO_HOME", str(tmp_path / "machine-home"))
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FileNotFoundError) as exc:
+        resolve_config_path(None)
+    msg = str(exc.value)
+    assert str(tmp_path / "machine-home" / "client.yaml") in msg
+    assert str(tmp_path / "client.yaml") in msg
+    assert str(tmp_path / "config.yaml") in msg
+
+
+# ── load_client_config: 扁平 + 旧外壳兼容 + D13（spec §1.3）───────────────
+
+def test_load_client_config_flat(tmp_path: Path) -> None:
+    # 顶层扁平键（无 client: 外壳）→ 读对全部键；签名收 Path
+    cfg_file = tmp_path / "client.yaml"
+    cfg_file.write_text(
+        "server_url: http://192.168.1.100:9888/\n"
+        f"vault_dir: {(tmp_path / 'vault').as_posix()}\n"
+        "device_name: mac\n"
+        "poll_interval: 600\n"
+        "archive:\n"
+        "  enabled: true\n",
+        encoding="utf-8",
+    )
+    cfg = load_client_config(cfg_file)
+    assert cfg.server_url == "http://192.168.1.100:9888"  # 尾斜杠剥掉
+    assert cfg.vault_dir == (tmp_path / "vault").resolve()
+    assert cfg.device_name == "mac"
+    assert cfg.poll_interval == 600
+    assert cfg.archive == {"enabled": True}
+
+
+def test_load_client_config_legacy_client_section(tmp_path: Path) -> None:
+    # 顶层是 client: mapping → 从其内读（兼容支；:97 旧钉的强化版）
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        "client:\n"
+        "  server_url: http://legacy.test\n"
+        f"  vault_dir: {(tmp_path / 'vault').as_posix()}\n"
+        "  device_name: old\n"
+        "  poll_interval: 120\n",
+        encoding="utf-8",
+    )
+    cfg = load_client_config(str(cfg_file))
+    assert cfg.server_url == "http://legacy.test"
+    assert cfg.vault_dir == (tmp_path / "vault").resolve()
+    assert cfg.device_name == "old"
+    assert cfg.poll_interval == 120
+    assert cfg.archive is None
+
+
+def test_load_client_config_machine_relative_vault_dir_raises(
+        tmp_path: Path, monkeypatch) -> None:
+    # 机器级来源 + 相对 vault_dir → 报错（D13：不静默漂移到 ~/.config）
+    machine = tmp_path / "machine-home"
+    machine.mkdir()
+    monkeypatch.setenv("MD_REPO_HOME", str(machine))
+    cfg_file = machine / "client.yaml"
+    cfg_file.write_text(
+        "server_url: http://m\n"
+        "vault_dir: ./vault\n"
+        "device_name: d\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="vault_dir"):
+        load_client_config(cfg_file)
+
+
+def test_load_client_config_no_client_surface_message(tmp_path: Path) -> None:
+    # 文件压根无 client 面（如已删 client: 节的服务端 config.yaml）
+    # → 报错消息区分形态（spec §1.3 r2-P2-a，非笼统 missing 'client'）
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        "server:\n"
+        "  host: 0.0.0.0\n"
+        "  port: 9888\n"
+        "  vault_dir: ./vault\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError) as exc:
+        load_client_config(cfg_file)
+    assert str(exc.value) == (
+        "config.yaml 是服务端配置（无 client 节）；"
+        "client 配置请放 ~/.config/md-repo/client.yaml"
+    )
 
 
 # ── background agent trigger source + escalation parsing ─────────────────

@@ -793,7 +793,8 @@ def test_cli_help_epilog_examples_and_exit_codes(tmp_path, capsys):
     assert "--dry-run" not in out
     assert "示例" in out and "灾备" in out
     assert "10=有待归档未执行" in out  # 退出码表
-    assert "config.yaml" in out        # -c 措辞在帮助里
+    # -c 措辞在帮助里：缺省走解析器，机器级 client.yaml 优先（分家后不再默认 config.yaml）
+    assert "缺省走解析器" in out and "~/.config/md-repo/client.yaml" in out
 
 
 def test_cli_hidden_flags_still_work(tmp_path, monkeypatch, capsys):
