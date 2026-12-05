@@ -1,5 +1,7 @@
 # 路径守卫盘符洞 + 降级检索扫描面（审查 F5/F13）实施计划
 
+> **已完成（2026-12-05 补记）：** 全部任务落地并入 main——`4d65d6d`（Task 1 盘符守卫）、`faeb5fa`（Task 2 边界钉）、`aa385e3`（Task 3 扫描面补齐）；Task 4 全量回归通过（当时 4 个既有基线失败，现已全绿）。实现严于计划一处：守卫正则由 `^[A-Za-z]:($|/)` 加严为 `^[A-Za-z]:`，连 `C:foo` 盘符相对形式一并拒绝（Windows 上解析到 C 盘当前目录，同样能逃 vault），测试名相应为 `drive_qualified`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 关闭审查仅剩的 P1——Windows 盘符绝对路径（`C:/…`）绕过 `safe_rel_path` 与 `_check_md_path`，使 web 路由在 Windows 服务端可读写 vault 之外任意路径；顺带补齐两个扫描面缺失的 `.trash`/`.obsidian` 排除（F13：降级检索可搜出已删文档；list_files 漏 `.obsidian`）。
@@ -39,7 +41,7 @@
 - Consumes: 无。
 - Produces: `safe_rel_path(raw) -> Path | None`——新增拒绝条件「反斜杠归一后匹配 `^[A-Za-z]:($|/)`」（UNC 前导 `//` 已被既有 `startswith("/")` 覆盖）；`_check_md_path(v)` / `_check_optional_path(v)` 对同一模式抛 `ValueError("path outside vault: …")`。所有 web 路由与 agent 工具调用点签名不变。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_trash.py` 的 safe_rel_path 段（:357 起）追加：
 
@@ -70,12 +72,12 @@ def test_check_md_path_rejects_drive_absolute():
 
 （`tests/test_agent.py` 若未导入 `pytest` 则补 import。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_trash.py::test_safe_rel_path_rejects_drive_absolute_paths tests/test_agent.py::test_check_md_path_rejects_drive_absolute -v`
 Expected: FAIL——`assert Path('C:/Users/x/evil.md') is None`（守卫放行了盘符路径）；agent 用例 `DID NOT RAISE`
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `server/vault/fs/vault_ops.py`——文件头补 `import re`；`safe_rel_path` 在 `raw.replace("\\", "/")` 与 `startswith("/")` 检查之间插入：
 
@@ -93,12 +95,12 @@ Expected: FAIL——`assert Path('C:/Users/x/evil.md') is None`（守卫放行�
 
 `_check_optional_path` 在 `..` 检查后插入同款（措辞一致）。
 
-- [ ] **Step 4: 跑测试确认通过 + 守卫面回归**
+- [x] **Step 4: 跑测试确认通过 + 守卫面回归**
 
 Run: `.venv/bin/python -m pytest tests/test_trash.py tests/test_agent.py tests/test_api.py -q`
 Expected: 全部 PASS（web 路由 400 化的盘符路径、agent 验证器、既有 safe_rel_path 用例互不干扰）
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add server/vault/fs/vault_ops.py server/agent/tools/tool.py tests/test_trash.py tests/test_agent.py
@@ -114,7 +116,7 @@ git commit -m "fix(guard): reject Windows drive-absolute paths in safe_rel_path 
 - Consumes: Task 1 的 `safe_rel_path` 行为。
 - Produces: 无（纯测试钉子——把守卫钉在 HTTP 边界，防止未来有人绕过 `_safe_rel_path` 直写）。
 
-- [ ] **Step 1: 写测试**（本测试在 Task 1 落地后即绿，属边界回归钉；若想先看红，可在 Task 1 的 commit 前运行确认 200/201 而非 400）
+- [x] **Step 1: 写测试**（本测试在 Task 1 落地后即绿，属边界回归钉；若想先看红，可在 Task 1 的 commit 前运行确认 200/201 而非 400）
 
 ```python
 def test_upload_and_get_reject_drive_absolute_path(client) -> None:
@@ -125,12 +127,12 @@ def test_upload_and_get_reject_drive_absolute_path(client) -> None:
     assert r.status_code == 400
 ```
 
-- [ ] **Step 2: 跑测试确认通过**
+- [x] **Step 2: 跑测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_api.py -k drive -v`
 Expected: PASS（Task 1 已落地；此测试的价值是把守卫钉在路由边界，防止守卫被绕过或移除而无测试报警）
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add tests/test_api.py
@@ -148,7 +150,7 @@ git commit -m "test(api): pin drive-absolute rejection at the web boundary (revi
 - Consumes: 无。
 - Produces: `_legacy_rag_search` 与 `ListFilesTool` 的扫描面排除集合与其余 vault 扫描面一致（`.sync`/`.obsidian`/`.trash` 全段匹配）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 `tests/test_ai.py` 追加：
 
@@ -193,23 +195,23 @@ def test_list_files_excludes_obsidian(vault_dir):
 
 （若 `tests/test_list_files_case.py` 已有构造 ToolContext/args 的现成惯例，按该惯例改写夹具构造，断言保持不变。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_ai.py -k legacy tests/test_list_files_case.py -q`
 Expected: FAIL——`_legacy_rag_search` 命中 `.trash/.../leaked.md`；list_files 输出含 `.obsidian/...`
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `server/ai/search.py:114`：`if ".sync" in md_file.parts:` → `if ".sync" in md_file.parts or ".obsidian" in md_file.parts or ".trash" in md_file.parts: continue`
 
 `server/agent/tools/list_files.py:76-79`：过滤器补 `and ".obsidian" not in f.parts`。
 
-- [ ] **Step 4: 跑测试确认通过 + 扫描面回归**
+- [x] **Step 4: 跑测试确认通过 + 扫描面回归**
 
 Run: `.venv/bin/python -m pytest tests/test_ai.py tests/test_list_files_case.py tests/test_agent.py tests/test_api.py -q`
 Expected: 全部 PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add server/ai/search.py server/agent/tools/list_files.py tests/test_ai.py tests/test_list_files_case.py
@@ -218,8 +220,8 @@ git commit -m "fix(scan): legacy rag fallback + list_files exclude .trash/.obsid
 
 ### Task 4: 全量回归
 
-- [ ] **Step 1**: Run `.venv/bin/python -m pytest tests/ -q` — Expected: 仅 4 个既有基线失败（3 时间炸弹 + 1 机器状态，审查 F14，见路线图 Plan 5），零新增失败。
-- [ ] **Step 2**: Commit（如有遗漏文件）并推送分支。
+- [x] **Step 1**: Run `.venv/bin/python -m pytest tests/ -q` — Expected: 仅 4 个既有基线失败（3 时间炸弹 + 1 机器状态，审查 F14，见路线图 Plan 5），零新增失败。
+- [x] **Step 2**: Commit（如有遗漏文件）并推送分支。
 
 ## Self-Review 记录
 
