@@ -1,5 +1,7 @@
 # 审查后续修复路线图（F5–F15）
 
+> **收口（2026-12-05 补记）：** F5–F15 已全部完成并入 main（详见状态表）；F16 已修（`bda42d0`）、F17 未修（积压）；终审遗留 #2/#3 仍待决策。五份可执行计划均已收口（checkbox 勾选 + 完成注记），详见各计划文件头。
+
 > 状态基线：2026-11-16 全量审查产出 F1–F15；**F1–F4 已完成**（分支 `fix/sync-lane-baseline-resurrection`，commits 41ac81b..16a59a8，终审 Critical 已修，1078 passed / 4 既有基线失败）。本文件把剩余发现拆成三份计划 + 一份积压，**Plan 2（F5/F13）已写成可执行计划**：`2026-11-17-path-guard-and-scan-surfaces.md`。执行惯例沿用同步 lane 计划：分支上 TDD、文件集不相交时可并行委派、终审派全新子代理。
 
 ## 状态表
@@ -10,17 +12,19 @@
 | F2 200 行窗口复活 | P1 | ✅ b8bad36/b2caa8f | 同步 lane 计划 |
 | F3 move→delete 复合复活 | P1 | ✅ b8bad36/b2caa8f | 同步 lane 计划 |
 | F4 drill 清空 change_log | P2 | ✅ 951c13e | 同步 lane 计划 |
-| **F5 盘符路径逃逸** | **P1** | 📋 计划已写 | **Plan 2（可执行）** |
-| F13 降级检索扫 .trash | P2 | 📋 计划已写 | **Plan 2（可执行）** |
-| F6 upload/save register 后置 | P2 | 📋 大纲 | Plan 3 |
-| F9 rename 失败不回滚引用改写 | P2 | 📋 大纲 | Plan 3 |
-| F10 非 UTF-8 往返损坏 | P2 | 📋 大纲 | Plan 3 |
-| F11 用户正文非原子写 | P2 | 📋 大纲 | Plan 3 |
-| F12 trash 回滚 rmtree 销毁唯一副本 | P2 | 📋 大纲 | Plan 3 |
-| F7 rollback create 记账错误 + skip 压制 | P2 | 📋 大纲 | Plan 4 |
-| F8 move 回滚不逆转 refs/relatedness | P2 | 📋 大纲 | Plan 4 |
-| F14 4 个基线失败测试 | P3 | 📋 大纲 | Plan 5 |
-| F15 杂项（6 项） | P3 | 📋 大纲/待决策 | Plan 5 |
+| **F5 盘符路径逃逸** | **P1** | ✅ 4d65d6d/faeb5fa | Plan 2（收口 f2197ab） |
+| F13 降级检索扫 .trash | P2 | ✅ aa385e3 | Plan 2（收口 f2197ab） |
+| F6 upload/save register 后置 | P2 | ✅ 49ebde0 | Plan 3 |
+| F9 rename 失败不回滚引用改写 | P2 | ✅ 2c5dae4 | Plan 3 |
+| F10 非 UTF-8 往返损坏 | P2 | ✅ 41c5013/2c5dae4 | Plan 3 |
+| F11 用户正文非原子写 | P2 | ✅ 527aa1c/41c5013/2c5dae4 | Plan 3 |
+| F12 trash 回滚 rmtree 销毁唯一副本 | P2 | ✅ 3bff42f | Plan 3 |
+| F7 rollback create 记账错误 + skip 压制 | P2 | ✅ 1c0f6d6 | Plan 4 |
+| F8 move 回滚不逆转 refs/relatedness | P2 | ✅ 1c0f6d6 | Plan 4 |
+| F14 4 个基线失败测试 | P3 | ✅ 4e94862 | Plan 5 |
+| F15 杂项（6 项） | P3 | ✅ 01a1eb0/a4484cb/bbc6868/5f26f4a/1d68c69 | Plan 5（事件循环阻塞仍按原议挂设计卡） |
+| F16 MCP get_related_docs 无路径校验 | P2 | ✅ bda42d0 | 终审新增积压 |
+| F17 list_files `dir` 含 `..` 兜底 | P2 | ❌ 未修 | 终审新增积压 |
 
 ## 建议执行顺序
 

@@ -1,5 +1,7 @@
 # 预览块落位触发重构 实施计划
 
+> **已完成（2026-12-05 补记）：** 三任务全部落地并入 main——`3ba7790`（T1 触发基座）、`b52768c`（T2 ✎ 按钮 + 选中视觉）、`68f6b50`+`2b159e4`+`9d79fb2`（T3 hover 瞬时预览 + 验收修复）；载于 merge `31f5b48`（merge 消息不含「预览」字样，按关键词搜索易漏）。`9d79fb2` 为验收修复：previewHtmlEl/ebtnEl 未从 setup return 致模板 ref 未绑——人工验收确实抓到 bug。`test_ui.py`+`test_web_ui_audit.py` 92 钉全绿。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 预览单击不再落位源码编辑；桌面 = hover/单击选中块 + ✎ 或双击落位，移动 = 轻触选中 + 点 ✎，长按/双击完整归还原生。
@@ -44,7 +46,7 @@
 - Consumes: 既有 `landOn(l1,l2)`、`landCell(td)`、`previewEl` ref、`props.mode`——全部不改。
 - Produces: `onPreviewPointerDown(e)` / `onPreviewPointerUp(e)` / `onPreviewDblClick(e)`；状态 `landingSel`（`ref(null)`，值 `{ el, isCell }`）；`applyBlockSel(el)` / `clearBlockSel()`（`classList` 挂/摘 `.md-sel-block`，sticky 与 hover 共用）；常量 `TAP_MAX_MS/TAP_MAX_DX/TOUCH_MOUSE_GUARD_MS`、`lastTouchAt`。Task 2/3 消费这些名字。
 
-- [ ] **Step 1: 迁移并新增失败测试**
+- [x] **Step 1: 迁移并新增失败测试**
 
 `tests/test_ui.py` 将 F1 钉的 regex 目标从 `onPreviewMouseUp` 改为 `onPreviewDblClick`（断言形状不变：`landCell` 前必须有 `isCollapsed` 判定——dblclick 只兜空选区场景，同守卫生效）。新增（放 `tests/test_web_ui_audit.py`）：
 
@@ -66,12 +68,12 @@ def test_preview_landing_trigger_pins():
     assert m and "isCollapsed" in m.group(1)[: m.group(1).index("landOn")]
 ```
 
-- [ ] **Step 2: 跑测试确认 RED**
+- [x] **Step 2: 跑测试确认 RED**
 
 Run: `.venv/bin/pytest tests/test_ui.py tests/test_web_ui_audit.py -q`
 Expected: FAIL（旧函数仍在 / 新钉缺失）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 在 `EditorPane.js`：
 1. 删 `onPreviewMouseUp`，新增三 handler（同文件同区、常量置 handler 前）：
@@ -83,12 +85,12 @@ Expected: FAIL（旧函数仍在 / 新钉缺失）
 
 本任务不建 ✎ 按钮、不加 CSS（`.md-sel-block` 暂空规则即可——outline 视觉在 Task 2）。
 
-- [ ] **Step 4: GREEN + 语法门**
+- [x] **Step 4: GREEN + 语法门**
 
 Run: `.venv/bin/pytest tests/test_ui.py tests/test_web_ui_audit.py -q > /tmp/t1.log 2>&1; echo exit=$?` 与 `node --input-type=module --check < server/templates/js/components/EditorPane.js`
 Expected: exit=0；check 无输出
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add server/templates/js/components/EditorPane.js tests/test_ui.py tests/test_web_ui_audit.py
@@ -106,7 +108,7 @@ git commit -m "feat(ui): preview pointerup split + dblclick + sticky block selec
 - Consumes: Task 1 的 `landingSel`、`applyBlockSel/clearBlockSel`、exempt 中的 `#block-edit-btn`；`landOn/landCell`。
 - Produces: `positionEditBtn(el)`、`onEditBtnClick()`、模板 `#block-edit-btn`；`style.css` 两规则。Task 3 hover 复用 `positionEditBtn`。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
 
 ```python
 def test_block_edit_btn_and_sel_visual():
@@ -122,9 +124,9 @@ def test_block_edit_btn_and_sel_visual():
 
 注①：`#preview` 的 `position: relative` 写在 `style.css` 的 `#preview` 规则里（Tailwind 类途径会让上式 split 断言口径不稳，定案走 css）。
 
-- [ ] **Step 2: RED** — 同 Task 1 Step 2 口径。
+- [x] **Step 2: RED** — 同 Task 1 Step 2 口径。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 1. **模板拆双层**（定案）：`v-html` 每次替换会抹掉 `previewEl` 内静态子节点，而 ✎ 又必须在内容流内随滚动 → `<div id="preview" ref="previewEl"><div ref="previewHtmlEl" v-html="renderedHtml"></div><button id="block-edit-btn" @click="onEditBtnClick" aria-label="编辑此块">✎</button></div>`。`style.css` 给 `#preview { position: relative; }`。委托/映射的 `previewEl.value.querySelectorAll('[data-src-line]')` 等引用天然穿过中间层，不改。
 2. `positionEditBtn(el)`：`top = el.offsetTop - 30`、`right = stage.clientWidth - el.offsetLeft - el.offsetWidth + 4`（px，直写 style）；命中 `.code-block` 时 right 让位复制钮（`right += 复制钮宽+8`）。`applyBlockSel` 末尾调用。
@@ -132,9 +134,9 @@ def test_block_edit_btn_and_sel_visual():
 4. 显现态：`ebtnOn = ref(false)`，`applyBlockSel` 置 true、`clearBlockSel` 置 false；按钮 class `on` 切 `opacity:1; pointer-events:auto`（隐藏态 `opacity:0; pointer-events:none`，transition 150ms；`@media (prefers-reduced-motion: reduce)` 去 transition）。
 5. CSS：`.md-sel-block { outline: 2px solid var(--brass); outline-offset: 2px; border-radius: 4px; }`；`#block-edit-btn { position: absolute; z-index: 5; width: 32px; height: 32px; … }`（承 `.code-copy-btn` 血统：`--paper` 底 `--line` 边框 `--ink-soft` 色）。
 
-- [ ] **Step 4: GREEN + node check**（同前口径）
+- [x] **Step 4: GREEN + node check**（同前口径）
 
-- [ ] **Step 5: Commit** `git add -u && git commit -m "feat(ui): floating block-edit button + selection outline (spec 2026-11-17)"`
+- [x] **Step 5: Commit** `git add -u && git commit -m "feat(ui): floating block-edit button + selection outline (spec 2026-11-17)"`
 
 ### Task 3: 桌面 hover 瞬时预览 + 全量收口
 
@@ -146,7 +148,7 @@ def test_block_edit_btn_and_sel_visual():
 - Consumes: Task 1 `landingSel/applyBlockSel/clearBlockSel`、Task 2 `positionEditBtn`、`ebtnOn`。
 - Produces: 无下游。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
 
 ```python
 def test_hover_preview_desktop_only():
@@ -158,19 +160,19 @@ def test_hover_preview_desktop_only():
     assert m2 and "landingSel" in m2.group(1)         # sticky 优先：已有 sticky 不移动 ✎
 ```
 
-- [ ] **Step 2: RED**（同前）
+- [x] **Step 2: RED**（同前）
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `onPreviewHoverIn(e)`：旗标（touch 屏蔽）+ exempt → `landingSel` 存在则 return（sticky 优先）→ 命中映射块：`applyBlockSel(el)` + `ebtnOn=true`，记 `hoverEl`。`onPreviewHoverOut()`：`setTimeout(() => { if (!hoverEl || !hoverEl.matches(':hover')) { if (!landingSel) clearBlockSel(); } }, 120)`；`onPreviewHoverIn` 进入时 clearTimeout。`mouseout` 目标为 `#block-edit-btn` 时取消收起（`relatedTarget` 判定）。hover 不写 `landingSel`。
 
-- [ ] **Step 4: 全量测试 + 语法门**
+- [x] **Step 4: 全量测试 + 语法门**
 
 Run: `.venv/bin/pytest tests/ -q > /tmp/full.log 2>&1; echo exit=$?; tail -1 /tmp/full.log`
 Expected: exit=0，全量绿
 
-- [ ] **Step 5: Commit** `git commit -am "feat(ui): desktop hover preview of block-edit affordance (spec 2026-11-17)"`
+- [x] **Step 5: Commit** `git commit -am "feat(ui): desktop hover preview of block-edit affordance (spec 2026-11-17)"`
 
-- [ ] **Step 6: 呈报人工验收清单（浏览器面板不能替）**
+- [x] **Step 6: 呈报人工验收清单（浏览器面板不能替）**
 
 向用户呈 spec §6 人工清单：桌面四路径（hover ✎/单击选中/双击直达/框选）、**Android 长按选词回归（华为双内核）**、iOS 双击选词、✎ 随滚动贴块、代码块双钮并排、豁免区不进选中。按本仓规则：**布局/交互未经用户浏览器目检不得视为完成**，全部过后方可合分支。

@@ -1,5 +1,7 @@
 # Web UI P1 修复 Implementation Plan
 
+> **已完成（2026-12-05 补记）：** 12 项 P1 + 2 项 P0 残留全部落地并入 main（merge `31f5b48` 承载 10 任务提交 + 终审 `ce724bb`）；`test_web_ui_audit.py` 74 钉全绿。五处计划偏离均非缺口：MemoryConsole 退役（同类错误改经 toast 播报）、T5 menuitem 未加 `tabindex="-1"`（方向键导航/焦点归还已实现）、T7 main padding 过渡保留为用户批准例外、T8 toast 样式内联隔离 diff、T10 目录行保留 `div[role=button]` 手动 Enter/Space（功能等价）。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 修复 2026-11-17 Web Interface Guidelines 深度审查中的全部 12 项 P1（外加与其同文件同改动的 2 项 P0 残留）。
@@ -42,7 +44,7 @@
 
 **定型决策：** aria-label 值 = 该按钮现有 `title` 文案逐字（9 处均有 title）；无 title 的先补 title 再同值补 aria-label。不改任何视觉/行为。
 
-- [ ] **Step 1: 写失败测试**（`tests/test_web_ui_audit.py` 开头）
+- [x] **Step 1: 写失败测试**（`tests/test_web_ui_audit.py` 开头）
 
 ```python
 import re, pathlib
@@ -62,10 +64,10 @@ def test_icon_only_buttons_have_aria_label():
     assert bad == {}
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `pytest tests/test_web_ui_audit.py -v`，Expected: FAIL，报告 9 处（FileTree/SearchPanel/DocRelated/MemoryConsole/MonitorPage/app/AIChatPanel）
-- [ ] **Step 3: 按定型决策给 9 处补 `aria-label`**（与 title 同值；AIChatPanel 反馈两钮无 title → 补 title+aria-label「有用」「没用」）
-- [ ] **Step 4: 复跑测试确认通过 + 语法门** — `pytest tests/test_web_ui_audit.py -v` Expected: PASS；`for f in server/templates/js/app.js server/templates/js/components/*.js; do node --input-type=module --check < $f; done`
-- [ ] **Step 5: Commit** — `git add tests/test_web_ui_audit.py server/templates/js && git commit -m "fix(a11y): aria-label for all icon-only buttons (P1-1)"`
+- [x] **Step 2: 跑测试确认失败** — `pytest tests/test_web_ui_audit.py -v`，Expected: FAIL，报告 9 处（FileTree/SearchPanel/DocRelated/MemoryConsole/MonitorPage/app/AIChatPanel）
+- [x] **Step 3: 按定型决策给 9 处补 `aria-label`**（与 title 同值；AIChatPanel 反馈两钮无 title → 补 title+aria-label「有用」「没用」）
+- [x] **Step 4: 复跑测试确认通过 + 语法门** — `pytest tests/test_web_ui_audit.py -v` Expected: PASS；`for f in server/templates/js/app.js server/templates/js/components/*.js; do node --input-type=module --check < $f; done`
+- [x] **Step 5: Commit** — `git add tests/test_web_ui_audit.py server/templates/js && git commit -m "fix(a11y): aria-label for all icon-only buttons (P1-1)"`
 
 ---
 
@@ -79,7 +81,7 @@ def test_icon_only_buttons_have_aria_label():
 
 **定型决策（Review Focus #3）：** `#ai-messages` 用 `role="log"`（新条目被朗读、流式 token 不刷屏），**不加 aria-live**；播报统一挂状态行（「思考中/就绪」）`aria-live="polite"`，状态行内的动画三点 `<span aria-hidden="true">`。其余容器 aria-live="polite"；ConflictBanner 与 MemoryConsole actionError 用 `role="alert"`（assertive：数据丢失警告）。
 
-- [ ] **Step 1: 写失败测试**（表驱动，逐项钉位置）
+- [x] **Step 1: 写失败测试**（表驱动，逐项钉位置）
 
 ```python
 def test_async_regions_announced():
@@ -93,10 +95,10 @@ def test_async_regions_announced():
     assert 'aria-live="polite"' in t["MonitorPage.js"]     # 回滚状态行
 ```
 
-- [ ] **Step 2: 跑测试确认失败** — `pytest tests/test_web_ui_audit.py::test_async_regions_announced -v` Expected: FAIL
-- [ ] **Step 3: 按定型决策给 6 个文件加属性**（只加属性，不动布局与逻辑）
-- [ ] **Step 4: 复跑测试 + 语法门** Expected: PASS
-- [ ] **Step 5: Commit** — `git commit -am "fix(a11y): aria-live/role=alert/role=log for async regions (P1-2, P0-3)"`
+- [x] **Step 2: 跑测试确认失败** — `pytest tests/test_web_ui_audit.py::test_async_regions_announced -v` Expected: FAIL
+- [x] **Step 3: 按定型决策给 6 个文件加属性**（只加属性，不动布局与逻辑）
+- [x] **Step 4: 复跑测试 + 语法门** Expected: PASS
+- [x] **Step 5: Commit** — `git commit -am "fix(a11y): aria-live/role=alert/role=log for async regions (P1-2, P0-3)"`
 
 ---
 
@@ -108,7 +110,7 @@ def test_async_regions_announced():
 
 **Interfaces:** 无依赖，可最先/并行执行。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_hover_only_controls_visible_on_focus():
@@ -117,10 +119,10 @@ def test_hover_only_controls_visible_on_focus():
     assert ".code-block:focus-within .code-copy-btn" in css
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 追加两条规则**：`.tree-more:focus-visible { opacity: 1; }`；`.code-block:focus-within .code-copy-btn { opacity: 1; }`（focus-within 使 Tab 进入代码块区域即可发现复制钮，不依赖 hover）
-- [ ] **Step 4: 复跑测试** Expected: PASS
-- [ ] **Step 5: Commit** — `git commit -am "fix(a11y): hover-only row actions and code-copy visible on keyboard focus (P0-2, P1-10)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 追加两条规则**：`.tree-more:focus-visible { opacity: 1; }`；`.code-block:focus-within .code-copy-btn { opacity: 1; }`（focus-within 使 Tab 进入代码块区域即可发现复制钮，不依赖 hover）
+- [x] **Step 4: 复跑测试** Expected: PASS
+- [x] **Step 5: Commit** — `git commit -am "fix(a11y): hover-only row actions and code-copy visible on keyboard focus (P0-2, P1-10)"`
 
 ---
 
@@ -134,7 +136,7 @@ def test_hover_only_controls_visible_on_focus():
 
 **定型决策（Review Focus #2）：** 标准两行式——`e.preventDefault(); e.returnValue = ''`（浏览器忽略自定义文案，不写文案）。只挂一个监听器，判 dirty 在 handler 内（不动态摘挂）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_beforeunload_guard_on_dirty():
@@ -144,11 +146,11 @@ def test_beforeunload_guard_on_dirty():
     assert "state.dirty" in body and "returnValue" in body
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 在 createApp 的 mounted 里注册定型 handler**
-- [ ] **Step 4: 复跑测试 + `node --check`** Expected: PASS
-- [ ] **Step 5: 浏览器手测（本机起服务，用户或执行者任一）**：编辑不保存 → 刷新弹确认；预览态 → 刷新不弹。Expected: 两条均符
-- [ ] **Step 6: Commit** — `git commit -am "fix(ui): warn on unload with unsaved edits (P1-3)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 在 createApp 的 mounted 里注册定型 handler**
+- [x] **Step 4: 复跑测试 + `node --check`** Expected: PASS
+- [x] **Step 5: 浏览器手测（本机起服务，用户或执行者任一）**：编辑不保存 → 刷新弹确认；预览态 → 刷新不弹。Expected: 两条均符
+- [x] **Step 6: Commit** — `git commit -am "fix(ui): warn on unload with unsaved edits (P1-3)"`
 
 ---
 
@@ -164,7 +166,7 @@ def test_beforeunload_guard_on_dirty():
 
 **定型决策：** app.js 的 document keydown 只关 **app 持有的浮层**，按优先级一次关一层：`notifOpen → moreMenuOpen → state.relOpen → state.tocOpen → state.aiOpen → memoryOpen → monitoring → searchDrawerOpen`（各 toggle 已存在，直接调用）。组件自有浮层（FileTree 右键菜单、SearchPanel popover）由各自 Escape 关闭（互不同时开启，允许一次全关）。Escape 键判定用 `e.key === 'Escape'`（无代码点问题）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_escape_and_menu_semantics():
@@ -178,11 +180,11 @@ def test_escape_and_menu_semantics():
     assert "initMenuNav" in t["TopBar.js"] and "initMenuNav" in t["FileTree.js"]
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 实现 `initMenuNav` 后逐文件接线**（优先级链按定型决策；各菜单项补 `role="menuitem"` 与 `tabindex="-1"`）
-- [ ] **Step 4: 复跑测试 + 语法门** Expected: PASS
-- [ ] **Step 5: 浏览器手测**：开通知下拉+右键菜单叠层，连按两次 Escape 逐层关；三菜单内方向键移动焦点可 Enter 触发。Expected: 均符（Review Focus #5 的对应目检）
-- [ ] **Step 6: Commit** — `git commit -am "fix(a11y): Escape closes overlays by layer; menus get role+arrow navigation (P1-5)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 实现 `initMenuNav` 后逐文件接线**（优先级链按定型决策；各菜单项补 `role="menuitem"` 与 `tabindex="-1"`）
+- [x] **Step 4: 复跑测试 + 语法门** Expected: PASS
+- [x] **Step 5: 浏览器手测**：开通知下拉+右键菜单叠层，连按两次 Escape 逐层关；三菜单内方向键移动焦点可 Enter 触发。Expected: 均符（Review Focus #5 的对应目检）
+- [x] **Step 6: Commit** — `git commit -am "fix(a11y): Escape closes overlays by layer; menus get role+arrow navigation (P1-5)"`
 
 ---
 
@@ -197,7 +199,7 @@ def test_escape_and_menu_semantics():
 
 **定型决策：** 格式 `#doc/<encodeURIComponent(path)>?mode=edit`；state→URL 用 `history.replaceState`（不产历史垃圾，但前进/后退仍需 hashchange 监听兜底 back/forward）；boot 时先 parseHash 再初始 loadDocs。FileTree 文件行改 `<a :href="docHash(path)" @click.prevent="openDoc(path)">`（保留 openDoc 直调防首帧竞态；href 使 Cmd/中键新标签可用）。SearchPanel 结果卡维持现状（键盘可达由方向键链保证；`<a>` 化列入 P2）。
 
-- [ ] **Step 1: 写失败测试**（含 Review Focus #1 的往返钉测）
+- [x] **Step 1: 写失败测试**（含 Review Focus #1 的往返钉测）
 
 ```python
 def test_hash_state_sync_wired():
@@ -210,11 +212,11 @@ def test_file_tree_rows_are_links():
     assert 'docHash(' in ft and ":href" in ft
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 实现两个纯函数 + mounted 里 hashchange + watch([currentPath, previewMode]) replaceState；FileTree 文件行 `<a>` 化（`tree-file` 类与全部现有事件原样保留，tabindex 移除——原生可聚焦）**
-- [ ] **Step 4: 复跑测试 + 语法门** Expected: PASS
-- [ ] **Step 5: 浏览器手测**：`#/doc/中文 路径.md` 直链新标签打开命中；预览/编辑切换地址栏 `?mode=edit` 跟随；后退键回到上一篇文档。Expected: 均符
-- [ ] **Step 6: Commit** — `git commit -am "feat(ui): document + mode in URL hash, file rows become real links (P1-4)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 实现两个纯函数 + mounted 里 hashchange + watch([currentPath, previewMode]) replaceState；FileTree 文件行 `<a>` 化（`tree-file` 类与全部现有事件原样保留，tabindex 移除——原生可聚焦）**
+- [x] **Step 4: 复跑测试 + 语法门** Expected: PASS
+- [x] **Step 5: 浏览器手测**：`#/doc/中文 路径.md` 直链新标签打开命中；预览/编辑切换地址栏 `?mode=edit` 跟随；后退键回到上一篇文档。Expected: 均符
+- [x] **Step 6: Commit** — `git commit -am "feat(ui): document + mode in URL hash, file rows become real links (P1-4)"`
 
 ---
 
@@ -233,7 +235,7 @@ def test_file_tree_rows_are_links():
 - safe-area：移动端 fixed 全出血层（`#ai-panel` 移动态、`.search-drawer`、`.rel-sheet`、rail）追加 `padding-bottom: env(safe-area-inset-bottom)`（用 padding 不用 bottom——不动既有几何）。
 - MobileSheet 滚动穿透：`.backdrop` 无独立类（模板 :114 `fixed inset-0`）→ 给 backdrop 元素与抽屉容器加 overscroll 已由上条覆盖，穿透根因是 body 可滚：`touchmove` preventDefault 已有 handle 区逻辑之外**不加**——改为 backdrop `@touchmove.prevent` 模板一行。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_compositor_only_transitions():
@@ -246,11 +248,11 @@ def test_overscroll_and_safe_area():
     assert "env(safe-area-inset-bottom)" in css
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 按定型决策改 style.css 8 处 + MobileSheet 模板一行**；同步更新各区块头注释（AGENTS.md 动效路径约束）
-- [ ] **Step 4: 复跑测试** Expected: PASS
-- [ ] **Step 5: 用户浏览器目检（硬门，AGENTS.md 规则 3）**：桌面 AI 面板滑入/滑出丝滑无跳变、主区不留空隙；移动端搜索抽屉（含拖高度+下滑关闭回归）、关联侧栏 sheet、AI 面板移动态、右缘 AI 竖钮；iPhone 或模拟器看底部横条区不被按钮压住。Expected: 用户明确回复“可以”
-- [ ] **Step 6: Commit** — `git commit -am "fix(ui): panel/drawer animations to transform; overscroll + safe-area (P1-6, P1-7)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 按定型决策改 style.css 8 处 + MobileSheet 模板一行**；同步更新各区块头注释（AGENTS.md 动效路径约束）
+- [x] **Step 4: 复跑测试** Expected: PASS
+- [x] **Step 5: 用户浏览器目检（硬门，AGENTS.md 规则 3）**：桌面 AI 面板滑入/滑出丝滑无跳变、主区不留空隙；移动端搜索抽屉（含拖高度+下滑关闭回归）、关联侧栏 sheet、AI 面板移动态、右缘 AI 竖钮；iPhone 或模拟器看底部横条区不被按钮压住。Expected: 用户明确回复“可以”
+- [x] **Step 6: Commit** — `git commit -am "fix(ui): panel/drawer animations to transform; overscroll + safe-area (P1-6, P1-7)"`
 
 ---
 
@@ -264,7 +266,7 @@ def test_overscroll_and_safe_area():
 **Interfaces:**
 - Produces: `export function showToast(message, kind = 'error')`——单例复用：`document.getElementById('app-toast') || createElement` 挂到 body 末尾，`role="alert"`，6s 自动消失，点击立即消失，同 id 再调**替换文本并重置计时**（Review Focus #4）；`message` 先经 `sanitize(msg.replace(/^(?:GET|POST|PUT|DELETE|PATCH) \/\S+ → /, ''))`（剥端点前缀，AGENTS.md 文案规范）。样式内联 `style.css` 新区块（黄铜边 + surface 底，右下角，`transform: translateX` 进出）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_no_blocking_alerts():
@@ -275,11 +277,11 @@ def test_toast_channel():
     assert 'role="alert"' in src and "app-toast" in src and "setTimeout" in src
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 实现 toast.js + 6 处 alert 调用替换**（FileTree:264 的提示文案保留原句——它是规则说明不是错误）
-- [ ] **Step 4: 复跑测试 + 语法门** Expected: PASS
-- [ ] **Step 5: 浏览器手测**：断网后保存 → 右下角出现一枚 toast、6s 消失、连错 3 次仍只一枚且文案更新、文案无 `PUT /api/` 字样。Expected: 均符
-- [ ] **Step 6: Commit** — `git commit -am "fix(ui): replace blocking alerts with single non-stacking toast (P1-12)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 实现 toast.js + 6 处 alert 调用替换**（FileTree:264 的提示文案保留原句——它是规则说明不是错误）
+- [x] **Step 4: 复跑测试 + 语法门** Expected: PASS
+- [x] **Step 5: 浏览器手测**：断网后保存 → 右下角出现一枚 toast、6s 消失、连错 3 次仍只一枚且文案更新、文案无 `PUT /api/` 字样。Expected: 均符
+- [x] **Step 6: Commit** — `git commit -am "fix(ui): replace blocking alerts with single non-stacking toast (P1-12)"`
 
 ---
 
@@ -293,7 +295,7 @@ def test_toast_channel():
 
 **定型决策：** key 回退 `p.relpath + '|' + (p.created || p.id || i)`（v-for 补 `, i`）；防护用可选链 `!l2Data.docs?.length`；气泡加 `break-words whitespace-pre-wrap`；目录名 span 加 `flex-1 min-w-0 truncate`（对齐 :116 文件行既有模式）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_robustness_microfixes():
@@ -304,10 +306,10 @@ def test_robustness_microfixes():
     assert "truncate" in ft.split('class="font-medium"', 1)[1][:100]
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 四处按定型决策各改一行**
-- [ ] **Step 4: 复跑测试 + 语法门** Expected: PASS
-- [ ] **Step 5: Commit** — `git commit -am "fix(ui): key fallback, docs guard, bubble and tree-name overflow (P1-9, P1-11)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 四处按定型决策各改一行**
+- [x] **Step 4: 复跑测试 + 语法门** Expected: PASS
+- [x] **Step 5: Commit** — `git commit -am "fix(ui): key fallback, docs guard, bubble and tree-name overflow (P1-9, P1-11)"`
 
 ---
 
@@ -325,7 +327,7 @@ def test_robustness_microfixes():
 - 桌面键盘移动文件：`FileTree.js:616` 「移动」菜单项**去掉 `lg:hidden`**（桌面右键/操作菜单出现「移动到…」= 拖拽的键盘/点击等价路径，功能已存在）。
 - markdown 软链：`<a class="md-softlink" href="#doc/<encodeURIComponent(r.path)>" data-vault-path=...>`（hash 导航由 Task 6 的 hashchange 原生接管，vaultLinks.js 现有 click 拦截保留但不再必需——**保留不动**，防老浏览器 hash 差异）；死链：无 href 保持不可聚焦，补 `aria-disabled="true"`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 def test_keyboard_reachability_cluster():
@@ -339,17 +341,17 @@ def test_keyboard_reachability_cluster():
     assert "href=\"#" in md and "md-softlink" in md
 ```
 
-- [ ] **Step 2: 跑测试确认失败** Expected: FAIL
-- [ ] **Step 3: 按定型决策改三处**（`docHash` 已在 vaultLinks.js——补 markdown.js 的 import 并用于软链 href）
-- [ ] **Step 4: 复跑测试 + 语法门** Expected: PASS
-- [ ] **Step 5: 浏览器手测**：Tab 聚焦目录 Enter/Space 均可展开收起且 SR 可读展开态；预览区内 wikilink Tab+Enter 可跳转；桌面右键菜单含「移动到…」。Expected: 均符
-- [ ] **Step 6: Commit** — `git commit -am "fix(a11y): tree rows as buttons/links with expanded state, softlinks focusable via hash, desktop move path (P1-8)"`
+- [x] **Step 2: 跑测试确认失败** Expected: FAIL
+- [x] **Step 3: 按定型决策改三处**（`docHash` 已在 vaultLinks.js——补 markdown.js 的 import 并用于软链 href）
+- [x] **Step 4: 复跑测试 + 语法门** Expected: PASS
+- [x] **Step 5: 浏览器手测**：Tab 聚焦目录 Enter/Space 均可展开收起且 SR 可读展开态；预览区内 wikilink Tab+Enter 可跳转；桌面右键菜单含「移动到…」。Expected: 均符
+- [x] **Step 6: Commit** — `git commit -am "fix(a11y): tree rows as buttons/links with expanded state, softlinks focusable via hash, desktop move path (P1-8)"`
 
 ---
 
 ## 收尾（全任务后）
 
-- [ ] 全量回归：`pytest tests/ -q`（后端 42+ 测试文件不受影响，须全绿）
-- [ ] `node --check` 全 JS 一遍
-- [ ] 勾选 `issues/2026-11-17-web-ui-guidelines-audit.md` 中对应 P1/P0 条目并附 commit 号
-- [ ] 整分支 review（新子代理，只读 diff，对照本计划与 issue 清单）
+- [x] 全量回归：`pytest tests/ -q`（后端 42+ 测试文件不受影响，须全绿）
+- [x] `node --check` 全 JS 一遍
+- [x] 勾选 `issues/2026-11-17-web-ui-guidelines-audit.md` 中对应 P1/P0 条目并附 commit 号
+- [x] 整分支 review（新子代理，只读 diff，对照本计划与 issue 清单）

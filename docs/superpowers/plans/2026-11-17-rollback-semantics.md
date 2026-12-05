@@ -1,5 +1,7 @@
 # 回滚语义修复（审查 F7/F8）实施计划
 
+> **已完成（2026-12-05 补记）：** 两任务落地并入 main——`1c0f6d6`（F7 按 op 分派记账 + F8 move 回滚逆转 refs/relatedness）、终审 `5ce550f`（F-1/F-2）、merge `d6c2ed4`。两处更严偏离：delete 记账加 `pre_hash=post_hash`（同步门要求每个删除入口 book pre_hash）；move 回滚给 `update_references_batch` 传 `src_paths=_referrers(...)`（G1 级 referrer 查找兜底）。snapshots 模块已迁址 `server/services/snapshots.py`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 人工回滚（block ⑦）的账本记账与副作用对齐真实写语义——按 snapshot op 分派记账 op（create→delete、move→restore+delete 双行），move 回滚逆转 move 时的引用改写与 relatedness 路径改写。
@@ -38,7 +40,7 @@
 - Consumes: `snap_mod.by_call(ledger_conn, call_id)`（已有查询，返回含 op/new_path 的行）。
 - Produces: 路由记账语义——`create`→`record(path,"deleted","web")`；`move`→`record(path,"restore","web")` + `record(new_path,"deleted","web")`；`delete`/`update`→`record(path,"restore","web")`（不变）。仅 `result["ok"]` 时记账（部分失败不记，现状保持）。
 
-- [ ] **Step 1: 写失败测试**（追加到 `tests/test_deletion_rollback.py`，夹具/断言风格跟随该文件既有 rollback-route 测试）
+- [x] **Step 1: 写失败测试**（追加到 `tests/test_deletion_rollback.py`，夹具/断言风格跟随该文件既有 rollback-route 测试）
 
 ```python
 def test_rollback_route_books_delete_for_create_op(client, vault_dir, db_conn, ledger_conn):
@@ -90,12 +92,12 @@ def test_rollback_route_books_move_pair(client, vault_dir, db_conn, ledger_conn)
 
 （`simulate_consumer` 的确切签名以 conftest / 既有测试调用为准——如参数序不同按既有惯例适配，断言语义不变。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_deletion_rollback.py -k "books_delete_for_create or books_move_pair" -v`
 Expected: FAIL——create 用例断言 `("notes/created.md","delete","web") in rows` 失败（现状零行或 restore 行）；move 用例缺 `("notes/b.md","delete")` 行
 
-- [ ] **Step 3: 实现**（路由成功分支替换）：
+- [x] **Step 3: 实现**（路由成功分支替换）：
 
 ```python
         if result["ok"]:
@@ -116,12 +118,12 @@ Expected: FAIL——create 用例断言 `("notes/created.md","delete","web") in 
                     ledger.record(ctx.db_conn, ctx.vault_dir, s["path"], "restore", "web")
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_deletion_rollback.py tests/test_snapshots.py -q`
 Expected: 全部 PASS（含既有 `test_rollback_route_books_restore_op_not_created`）
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add server/routes/memory.py tests/test_deletion_rollback.py
@@ -138,7 +140,7 @@ git commit -m "fix(rollback): per-op ledger dispatch — create→delete, move�
 - Consumes: `update_references_batch(conn, vault_dir, moves=[(old,new)])`（现签名，refs.py）；`relatedness.rewrite_paths(conn, from_path, to_path)`；模块句柄 `get_index_conn()`/`get_ledger_conn()`（None-safe，同 G1 块口径）。
 - Produces: move-op 回滚成功后，referrer 正文 `[[new]]→[[old]]`、relatedness 行路径 new→old。
 
-- [ ] **Step 1: 写失败测试**（追加；模块句柄注册方式跟随该文件既有测试——若 conftest 已注册则省略显式 init）
+- [x] **Step 1: 写失败测试**（追加；模块句柄注册方式跟随该文件既有测试——若 conftest 已注册则省略显式 init）
 
 ```python
 def test_rollback_move_reverses_refs_and_relatedness(vault_dir, db_conn, ledger_conn):
@@ -175,12 +177,12 @@ def test_rollback_move_reverses_refs_and_relatedness(vault_dir, db_conn, ledger_
         "SELECT source FROM relatedness").fetchone()["source"] == "notes/a.md"
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_deletion_rollback.py::test_rollback_move_reverses_refs_and_relatedness -v`
 Expected: FAIL——referrer 正文仍是 `[[notes/b.md]]`（refs 未逆转）
 
-- [ ] **Step 3: 实现**（rollback 内 G1 块之后追加）：
+- [x] **Step 3: 实现**（rollback 内 G1 块之后追加）：
 
 ```python
     # F8 (review 2026-11-16): a move's rollback reverses the move-time side
@@ -203,12 +205,12 @@ Expected: FAIL——referrer 正文仍是 `[[notes/b.md]]`（refs 未逆转）
                 rewrite_paths(handle_ledger_conn, s["new_path"], s["path"])
 ```
 
-- [ ] **Step 4: 跑测试确认通过 + 零回归**
+- [x] **Step 4: 跑测试确认通过 + 零回归**
 
 Run: `.venv/bin/python -m pytest tests/test_deletion_rollback.py tests/test_snapshots.py tests/test_snapshots_degraded.py -q`
 Expected: 全部 PASS
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add server/snapshots.py tests/test_deletion_rollback.py

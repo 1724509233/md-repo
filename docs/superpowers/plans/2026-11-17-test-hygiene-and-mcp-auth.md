@@ -1,5 +1,7 @@
 # 测试卫生 + MCP 写通道认证（审查 F14/F15 + 用户决策）实施计划
 
+> **已完成（2026-12-05 补记）：** 6 Task 全部落地并入 main（merge `4796bee`）——`4e94862`（T1/F14 结构断言）、`01a1eb0`（T2/F15a 删 deleted_hash_map）、`a4484cb`（T3/F15c 锁释放验 pid）、`bbc6868`（T4/F15d float 防御 + F15b agent_cache TTL）、`1d68c69`（T5/MCP 写通道认证）、`5f26f4a`（T6/客户端排 .obsidian）。两处路径偏离：snapshots/sync_lock 已分别迁址 `server/services/`、`server/core/`（后续重组）。本计划为任务段式，无 checkbox。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 基线恢复全绿（F14 时间炸弹/机器状态断言改结构性）；F15 杂项清理（死代码、agent_cache TTL、锁 pid 校验、float 防御）；执行两项用户决策——**客户端排除 `.obsidian`**、**MCP 写通道恢复但需身份认证**（env token vs config token，对「No auth」约束的显式例外）。

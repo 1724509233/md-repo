@@ -1,5 +1,7 @@
 # 写面纪律统一（审查 F6/F9/F10/F11/F12）实施计划
 
+> **已完成（2026-12-05 补记）：** 5 任务全部落地并入 main——`49ebde0`（T1/F6 register-before-write）、`41c5013`（T2/F10a+F11a strict decode + 原子写）、`3bff42f`（T3/F12 trash 回滚保 batch）、`2c5dae4`（T4/F9+F10b+F11b refs prepare/apply 拆分）、`527aa1c`（T5/F11c 客户端原子写）。三处偏离均更严：trash 迁址 `server/services/trash.py`；`update_references_batch` 增 `src_paths` 参数（回滚 F-1 扩展）；move 记账改 `update_refs=False` 逐文件 record。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 收编所有用户正文写面到同一纪律：register-before-write（F6）、原子写 tmp+os.replace（F11）、编码保真 strict-decode（F10）、引用改写延后到 rename 全部成功后落盘 + 失败可弃（F9）、trash 入站回滚绝不销毁唯一副本（F12）。
@@ -40,7 +42,7 @@
 - Consumes: `ledger.register(rel, "web", vault_dir)`（现签名）。
 - Produces: 两端点顺序为 `read content → mkdir(parents) → register → write`。digest/返回值不变。
 
-- [ ] **Step 1: 写失败测试**（追加到 `tests/test_api.py`）
+- [x] **Step 1: 写失败测试**（追加到 `tests/test_api.py`）
 
 ```python
 def test_upload_and_save_register_before_write(client, vault_dir, monkeypatch) -> None:
@@ -70,19 +72,19 @@ def test_upload_and_save_register_before_write(client, vault_dir, monkeypatch) -
     assert calls == ["order/new.md", "order/saved.md"]
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_api.py::test_upload_and_save_register_before_write -v`
 Expected: FAIL——upload 的 spy 断言触发（register 时文件已存在）
 
-- [ ] **Step 3: 实现**：upload_doc 与 save_doc 内把 `ledger.register(...)` 移到 `file_path.write_bytes(content)` 之前（mkdir 之后）。
+- [x] **Step 3: 实现**：upload_doc 与 save_doc 内把 `ledger.register(...)` 移到 `file_path.write_bytes(content)` 之前（mkdir 之后）。
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_api.py -q`
 Expected: 全部 PASS（含既有 upload/save/registry 测试）
 
-- [ ] **Step 5: Commit** `fix(console): register before write in upload_doc/save_doc (review F6)`
+- [x] **Step 5: Commit** `fix(console): register before write in upload_doc/save_doc (review F6)`
 
 ### Task 2: edit_file 编码保真 + 原子写（F10a/F11a）
 
@@ -93,7 +95,7 @@ Expected: 全部 PASS（含既有 upload/save/registry 测试）
 **Interfaces:**
 - Produces: `edit_file(vault_dir, path, old, new) -> str`——非 UTF-8 文件 → `Error: {path} is not valid UTF-8 — cannot edit safely (re-encode the file first)`，文件逐字节不变；成功路径经 `atomic_write_bytes`。edit_doc 工具与 MCP `_mcp_edit` 自动受益（零改动）。
 
-- [ ] **Step 1: 写失败测试**（新建 `tests/test_edit_file.py`）
+- [x] **Step 1: 写失败测试**（新建 `tests/test_edit_file.py`）
 
 ```python
 """edit_file: strict-decode fidelity + atomic write (review F10/F11)."""
@@ -122,12 +124,12 @@ def test_edit_file_atomic_no_tmp_stray(tmp_path):
     assert strays == []
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_edit_file.py -v`
 Expected: 第 1 例 FAIL（现状 errors="replace" 把 GBK 解成 U+FFFD 并成功替换，文件被重编码损坏）；第 2 例的 stray 断言 FAIL（write_bytes 非原子）
 
-- [ ] **Step 3: 实现**：edit_file 的读段改 strict——
+- [x] **Step 3: 实现**：edit_file 的读段改 strict——
 
 ```python
     try:
@@ -141,12 +143,12 @@ Expected: 第 1 例 FAIL（现状 errors="replace" 把 GBK 解成 U+FFFD 并成�
 
 写段 `fp.write_bytes(new_content.encode("utf-8"))` → `atomic_write_bytes(fp, new_content.encode("utf-8"))`。
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_edit_file.py tests/test_agent.py -q`
 Expected: 全部 PASS（edit_doc 工具既有用例零回归）
 
-- [ ] **Step 5: Commit** `fix(vault-ops): edit_file strict UTF-8 decode + atomic write (review F10/F11)`
+- [x] **Step 5: Commit** `fix(vault-ops): edit_file strict UTF-8 decode + atomic write (review F10/F11)`
 
 ### Task 3: trash 入站回滚非破坏（F12）
 
@@ -157,7 +159,7 @@ Expected: 全部 PASS（edit_doc 工具既有用例零回归）
 **Interfaces:**
 - Produces: 任一 rename-back 失败 → **保留 batch 目录**，抛 `TrashError("move to trash failed: …; rollback incomplete — batch kept at <bdir>")`；全部 rename-back 成功才 rmtree（现状）。
 
-- [ ] **Step 1: 写失败测试**（追加到 `tests/test_trash.py`；monkeypatch Path.rename 的 fake 需先存 `real_rename = Path.rename`）
+- [x] **Step 1: 写失败测试**（追加到 `tests/test_trash.py`；monkeypatch Path.rename 的 fake 需先存 `real_rename = Path.rename`）
 
 ```python
 def test_move_to_trash_double_failure_keeps_batch(vault_dir, db_conn, monkeypatch):
@@ -204,12 +206,12 @@ def test_move_to_trash_double_failure_keeps_batch(vault_dir, db_conn, monkeypatc
 
 （断言「two.md 仍在原位」可追加：`(vault_dir / "notes" / "two.md").is_file()`。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_trash.py::test_move_to_trash_double_failure_keeps_batch -v`
 Expected: FAIL——旧代码 rmtree 后 batches == 0（副本被销毁）
 
-- [ ] **Step 3: 实现**（except 块重写）：
+- [x] **Step 3: 实现**（except 块重写）：
 
 ```python
     except (OSError, TrashError) as e:
@@ -231,12 +233,12 @@ Expected: FAIL——旧代码 rmtree 后 batches == 0（副本被销毁）
         raise TrashError(f"move to trash failed: {e}") from e
 ```
 
-- [ ] **Step 4: 跑测试确认通过**
+- [x] **Step 4: 跑测试确认通过**
 
 Run: `.venv/bin/python -m pytest tests/test_trash.py -q`
 Expected: 全部 PASS
 
-- [ ] **Step 5: Commit** `fix(trash): partial-failure rollback keeps the batch instead of destroying the only copies (review F12)`
+- [x] **Step 5: Commit** `fix(trash): partial-failure rollback keeps the batch instead of destroying the only copies (review F12)`
 
 ### Task 4: refs prepare/apply 拆分 + 解码跳过 + 原子写（F9/F10b/F11b）
 
@@ -252,7 +254,7 @@ Expected: 全部 PASS
   - `update_references_batch(conn, vault_dir, moves, pre_rename=False)` 保留为兼容包装（prepare + apply 无 redirect；pre_rename=False 的现行为 = apply 前已 rename，唯一性判定照旧——file_ops/_update_references/回滚调用点零变更）；
   - remove_dead_links 的写回改 `atomic_write_bytes`，decode 失败跳过该文件。
 
-- [ ] **Step 1: 写失败测试**（新建 `tests/test_refs_discipline.py`）
+- [x] **Step 1: 写失败测试**（新建 `tests/test_refs_discipline.py`）
 
 ```python
 """refs: prepare/apply split — rename-failure leaves referrers untouched
@@ -324,23 +326,23 @@ def test_prepare_skips_non_utf8_referrer(vault_dir, db_conn):
 
 （refs 的 referrer 查找走 edges 表——vault_dir/db_conn 夹具下 graph 需已建：若夹具不建 graph，测试改走 `update_references_batch` 的 fallback 全扫描路径或在 seed 后对两个文件 `graph_extract_file`；以实现时实际为准，断言语义不变。）
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `.venv/bin/python -m pytest tests/test_refs_discipline.py -v`
 Expected: FAIL——`ImportError: cannot import name 'prepare_reference_updates'`
 
-- [ ] **Step 3: 实现**：把 update_references_batch 的主体（patterns 构建 + referrer 收集 + 逐文件读改写）拆为 prepare（返回 [(rel, new_bytes)]，decode 失败跳过）+ apply（redirect 解析 + atomic_write_bytes）；兼容包装组合两者；remove_dead_links 同口径（strict decode 跳过 + atomic 写回）。
+- [x] **Step 3: 实现**：把 update_references_batch 的主体（patterns 构建 + referrer 收集 + 逐文件读改写）拆为 prepare（返回 [(rel, new_bytes)]，decode 失败跳过）+ apply（redirect 解析 + atomic_write_bytes）；兼容包装组合两者；remove_dead_links 同口径（strict decode 跳过 + atomic 写回）。
 
-- [ ] **Step 4: 调用点改造**：
+- [x] **Step 4: 调用点改造**：
   - `console.py move`：`prepared = prepare_reference_updates(db_conn, vault_dir, moves)`（替代 update_references_batch(pre_rename=True)）→ rename → 失败即 500（自然零残留）→ 成功后 `apply_reference_updates(vault_dir, prepared, redirect={src: dst for moves})`（放在 per-file record 循环之后）。
   - `move_docs.py`：同样 prepare → rename 循环（失败路径现有 discard + raise，refs 零残留）→ 全部成功后 apply（redirect= moves dict）。
 
-- [ ] **Step 5: 跑测试确认通过 + 回归面**
+- [x] **Step 5: 跑测试确认通过 + 回归面**
 
 Run: `.venv/bin/python -m pytest tests/test_refs_discipline.py tests/test_move_detect.py tests/test_trash.py tests/test_agent.py tests/test_db.py -q`
 Expected: 全部 PASS（apply_change 的 move-refs 用例经兼容包装零回归）
 
-- [ ] **Step 6: Commit** `refactor(refs): prepare/apply split — rename-failure leaves referrers untouched, decode skip, atomic writes (review F9/F10/F11)`
+- [x] **Step 6: Commit** `refactor(refs): prepare/apply split — rename-failure leaves referrers untouched, decode skip, atomic writes (review F9/F10/F11)`
 
 ### Task 5: 客户端原子写（F11c）
 
@@ -351,7 +353,7 @@ Expected: 全部 PASS（apply_change 的 move-refs 用例经兼容包装零回�
 **Interfaces:**
 - Produces: 模块级 `_atomic_write(fp: Path, data: bytes) -> None`（同目录点前缀 tmp + `os.replace`，失败清理 tmp 并 raise）；三处 `write_bytes` 换用。
 
-- [ ] **Step 1: 写失败测试**（追加）
+- [x] **Step 1: 写失败测试**（追加）
 
 ```python
 def test_atomic_write_no_stray_on_replace_failure(tmp_path, monkeypatch):
@@ -376,10 +378,10 @@ def test_atomic_write_no_stray_on_replace_failure(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [fp]        # tmp 已清理
 ```
 
-- [ ] **Step 2: 跑测试确认失败**——`ImportError/AttributeError: _atomic_write`
-- [ ] **Step 3: 实现**（tmp 命名 `.{name}.writing-tmp`，与服务端惯例一致）
-- [ ] **Step 4: 跑测试确认通过**：`.venv/bin/python -m pytest tests/test_client_sync.py -q`
-- [ ] **Step 5: Commit** `fix(client): atomic writes for pulls and conflict copies (review F11)`
+- [x] **Step 2: 跑测试确认失败**——`ImportError/AttributeError: _atomic_write`
+- [x] **Step 3: 实现**（tmp 命名 `.{name}.writing-tmp`，与服务端惯例一致）
+- [x] **Step 4: 跑测试确认通过**：`.venv/bin/python -m pytest tests/test_client_sync.py -q`
+- [x] **Step 5: Commit** `fix(client): atomic writes for pulls and conflict copies (review F11)`
 
 ## Self-Review 记录
 
