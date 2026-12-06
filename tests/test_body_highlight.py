@@ -1,7 +1,7 @@
 """搜索正文高亮（spec 2026-11-24 §4，T-FE2 lane）静态钉家族 + node 探针。
 
 覆盖四面：
-  ① bodyHighlight.js —— node 探针（导出形状/空词元短路/非法 root 防呆）+ 静态结构钉
+  ① bodyHighlight.js —— node 探针（导出形状/空词元短路/非法 root 防呆/词元边界守卫 backlog #17）+ 静态结构钉
      （DOM 行为 node 不可直跑，浏览器目检归主会话）；
   ② app.js 生命周期 —— state 初值/pick 落账字面 + 三处清零点字面 + 一次性令牌；
   ③ EditorPane 挂点顺序 —— postProcessPreview 与 writeSrcLineMapping 之间；另有跟落账
@@ -74,6 +74,52 @@ def test_body_highlight_node_probe_shape():
         "if(cs.some(c=>c.type==='span'))bad('壳未除');"
         "if(norm===0)bad('normalize 未调(相邻文本合并缺,textContent 兜底比对前提破)');"
         "}).catch(e=>{console.error(e);process.exit(1)})"
+    ) % mod
+    _run_node(js)
+
+
+def test_body_highlight_boundary_guard_probe():
+    """backlog #17 边界守卫 node 探针（fake DOM 直跑 highlightDocTerms 命中面）：
+    纯 ASCII/数字词元只按完整词元命中——`2026-11` 不再误触 `2026-11-11` 内部
+    （连字符计作词元字符）；空格分隔照常命中；CJK/混合词元不守卫，子串口径不变。"""
+    bh = TPL / "js/utils/bodyHighlight.js"
+    assert bh.exists(), "bodyHighlight.js 未建"
+    mod = bh.as_uri()
+    js = (
+        # NodeFilter 全局桩：模块函数体内裸引用 NodeFilter（node 无 DOM 全局）
+        "globalThis.NodeFilter={SHOW_TEXT:4,FILTER_ACCEPT:1,FILTER_REJECT:2};"
+        "import(%r).then(m=>{"
+        "const bad=(w)=>{console.error(w);process.exit(1)};"
+        "const eq=(a,b,w)=>{if(a!==b){console.error(w,'|got:',JSON.stringify(a));process.exit(1)}};"
+        # fake DOM 最小面：文本节点 + 元素容器（matches 恒 false → 免疫面零，直达命中面）
+        "const mkText=(v)=>({nodeValue:v,parentNode:null,parentElement:null});"
+        "const mkEl=(tag)=>({tagName:String(tag).toUpperCase(),className:'',textContent:'',children:[],parentNode:null,parentElement:null,"
+        "matches:()=>false,"
+        "appendChild(c){c.parentNode=this;this.children.push(c);return c},"
+        "replaceChild(f,n){const i=this.children.indexOf(n);if(i<0)bad('replaceChild: node not in children');"
+        "this.children.splice(i,1,...f.children);f.children.forEach(c=>{c.parentNode=this});n.parentNode=null}});"
+        "const mkDoc=(root)=>({"
+        "createTreeWalker:(r)=>{const nodes=[];"
+        "(function walk(el){for(const c of el.children){if(c.tagName===undefined)nodes.push(c);else walk(c)}})(r);"
+        "let i=-1;return{get currentNode(){return nodes[i]},nextNode(){i++;return nodes[i]||null}}},"
+        "createDocumentFragment:()=>({children:[],appendChild(c){c.parentNode=this;this.children.push(c);return c}}),"
+        "createTextNode:(v)=>mkText(v),"
+        "createElement:(t)=>mkEl(t)"
+        "});"
+        "const run=(text,terms)=>{"
+        "const root=mkEl('div');root.ownerDocument=mkDoc(root);root.appendChild(mkText(text));"
+        "if(typeof m.highlightDocTerms(root,terms)!=='function')bad('清除函数缺位');"
+        "return root.children};"
+        "const shape=(chs)=>chs.map(c=>c.tagName==='SPAN'?('span:'+c.className+':'+c.textContent):(c.nodeValue)).join('|');"
+        # ① 纯 ASCII 词元边界：2026-11 在 2026-11-11 内部 → 零命中（连字符作词元字符）
+        "eq(shape(run('date 2026-11-11 end',['2026-11'])),'date 2026-11-11 end','ascii longer-token no fire');"
+        # ② 空格分隔 → 照常命中
+        "eq(shape(run('date 2026-11 end',['2026-11'])),'date |span:doc-hit:2026-11| end','ascii space-delimited fires');"
+        # ③ CJK 词元不守卫：子串命中口径不变
+        "eq(shape(run('\u8bb0\u5fc6\u4f53',['\u8bb0\u5fc6'])),'span:doc-hit:\u8bb0\u5fc6|\u4f53','cjk substring still fires');"
+        # ④ 混合词元（含 CJK）不守卫：更稳口径
+        "eq(shape(run('foo\u5427baz',['foo\u5427'])),'span:doc-hit:foo\u5427|baz','mixed term no guard');"
+        "process.exit(0)})"
     ) % mod
     _run_node(js)
 

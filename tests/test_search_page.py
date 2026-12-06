@@ -578,7 +578,8 @@ def test_s7_meta_line_untouched_reverse_pin():
 def test_s8_render_inline_terms_probe():
     # spec §5 钉面：renderInline 词元表用例——长词优先（防短吞长：alternation 同位置按
     # 书写序试支，短词在前吞长词命中位）、输入序不变、调用方数组不被原地改（同引用共享面
-    # 安全）、正则元字符词元字面化、小写词元命大小写混排且 mark 保原文大小写。
+    # 安全）、正则元字符词元字面化、小写词元命大小写混排且 mark 保原文大小写、
+    # 纯 ASCII 词元边界守卫（backlog #17：长词元内部不误触；CJK/混合词元不守卫）。
     mod = (TPL / "js/utils/snippetRender.js").as_uri()
     js = (
         "import(%r).then(m=>{"
@@ -594,12 +595,22 @@ def test_s8_render_inline_terms_probe():
         # 正则元字符词元字面化：点不配任意字符、括号不成组（词元表场景 escapeRe 不许回归）
         "eq(m.renderInline('a.c and abc',['a.c']),'<mark class=\"hit-first\">a.c</mark> and abc','dot literal');"
         "eq(m.renderInline('re(x) plain',['re(x)']),'<mark class=\"hit-first\">re(x)</mark> plain','parens literal');"
-        # 小写词元命中大小写混排文本：全命中且 mark 内容保原文
+        # 小写词元命中大小写混排文本：全命中且 mark 内容保原文；
+        # 边界守卫（backlog #17）：FIXED 内 FIX 非完整词元，不再误触
         "eq(m.renderInline('Fix FIXED fix',['fix']),"
-        "'<mark class=\"hit-first\">Fix</mark> <mark class=\"hit\">FIX</mark>ED <mark class=\"hit\">fix</mark>','case-insensitive keep-case');"
+        "'<mark class=\"hit-first\">Fix</mark> FIXED <mark class=\"hit\">fix</mark>','case-insensitive keep-case + boundary');"
         # CJK 混长词元表（双字+单字同表）：首处分层与全词命中位皆按排序后 alternation
         "h=m.renderInline('\u641c\u7d22 \u9ad8\u4eae \u641c\u7d22\u9ad8\u4eae',['\u641c\u7d22','\u641c\u7d22\u9ad8\u4eae','\u9ad8\u4eae','\u4eae']);"
         "eq(h,'<mark class=\"hit-first\">\u641c\u7d22</mark> <mark class=\"hit\">\u9ad8\u4eae</mark> <mark class=\"hit\">\u641c\u7d22\u9ad8\u4eae</mark>','cjk mixed lengths');"
+        # --- 词元边界守卫（backlog #17）：纯 ASCII 词元只按完整词元命中 ---
+        "eq(m.renderInline('date 2026-11-11 end',['2026-11']),'date 2026-11-11 end','ascii: longer token no fire');"
+        "eq(m.renderInline('date 2026-11 end',['2026-11']),'date <mark class=\"hit-first\">2026-11</mark> end','ascii: space-delimited fires');"
+        "eq(m.renderInline('a foo_bar b',['foo']),'a foo_bar b','underscore counts as token char');"
+        "eq(m.renderInline('`2026-11-11` and `2026-11`',['2026-11']),"
+        "'<code>2026-11-11</code> and <code><mark class=\"hit-first\">2026-11</mark></code>','guard flows into code sub-pass');"
+        # CJK/混合词元不加守卫：子串命中即正确口径
+        "eq(m.renderInline('\u8bb0\u5fc6\u4f53',['\u8bb0\u5fc6']),'<mark class=\"hit-first\">\u8bb0\u5fc6</mark>\u4f53','cjk substring still fires');"
+        "eq(m.renderInline('foo\u5427baz',['foo\u5427']),'<mark class=\"hit-first\">foo\u5427</mark>baz','mixed term no guard');"
         # 代码/粗体内命中进 mark（R1 翻转）：code 内星号仍字面、首处 hit-first 跨子趟守恒、
         # 子趟 lastIndex 不复位即漏第二处（reT 跨调用复用面钉）
         "eq(m.renderInline('\u4ec5\u5199\u4e86`\u4e22\u94fe/\u65ad\u94fe`',["

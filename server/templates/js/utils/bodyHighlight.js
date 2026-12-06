@@ -13,6 +13,15 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+// 词元边界守卫（backlog #17，与 snippetRender.js guardRe 同口径）：纯 ASCII/数字词元（不含 CJK）
+// 只按完整词元命中——连字符/下划线计作词元字符，`2026-11` 不再误触 `2026-11-11` 内部；
+// CJK 无词边界，子串命中即正确口径，不加守卫（含 CJK 的混合词元一律按 CJK 处理，更稳）。
+const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/
+function guardRe(t) {
+  const e = escapeRe(t)
+  return CJK_RE.test(t) ? e : '(?<![0-9A-Za-z_-])' + e + '(?![0-9A-Za-z_-])'
+}
+
 /** 解包 root 内全部 .doc-hit：子节点上浮、壳移除、normalize 合并相邻文本——
  *  DOM 复原到渲染原形（heading 跳转 textContent 兜底比对逐字不变的前提，spec §4 时序条）。 */
 export function clearDocHits(root) {
@@ -37,7 +46,7 @@ export function highlightDocTerms(root, terms) {
   if (!list.length) return () => {}   // 空/非法词元 → 零操作（短路先于任何 root/DOM 访问）
   const ownerDoc = (root && root.ownerDocument) || (typeof document !== 'undefined' ? document : null)
   if (!ownerDoc || !root || typeof ownerDoc.createTreeWalker !== 'function') return () => {}   // root 非法（探针/降级面）→ 零操作
-  const re = new RegExp(list.map(escapeRe).join('|'), 'gi')   // 元字符全转义，防词元注入正则
+  const re = new RegExp(list.map(guardRe).join('|'), 'gi')   // 元字符全转义 + 纯 ASCII 词元加词元边界守卫（防词元注入/子串误触）
   // 免疫面：祖先链命中即整枝跳过（TreeWalker filter 对元素的 REJECT 不进子树；
   // 文本节点走祖先自查——两者并置兜住全部形态，含既有 .doc-hit 幂等防重包）
   const SKIP = 'code,pre,.mermaid,.doc-hit'

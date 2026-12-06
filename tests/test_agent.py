@@ -502,6 +502,44 @@ def test_execute_list_files(tmp_path: Path):
     assert ".sync" not in result
 
 
+def test_execute_list_files_depth_and_cap(tmp_path: Path):
+    """max_depth 按 base 以下路径分量计数；max_results 排序后截断并附注
+    （backlog #16 scoped-down：仅参数面，输出仍为扁平排序路径列表）。"""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    (vault / "notes" / "deep" / "deeper").mkdir(parents=True)
+    (vault / "top.md").write_bytes(b"t")
+    (vault / "notes" / "a.md").write_bytes(b"a")
+    (vault / "notes" / "deep" / "b.md").write_bytes(b"b")
+    (vault / "notes" / "deep" / "deeper" / "c.md").write_bytes(b"c")
+    ctx = ToolContext(vault_dir=vault)
+
+    # max_depth=1（dir=notes）：仅 notes 直属文件
+    result = execute_tool("list_files", {"dir": "notes", "max_depth": 1}, ctx)
+    assert result == "notes/a.md"
+
+    # max_depth=2：+ 一层子目录；deeper/ 被排除
+    result = execute_tool("list_files", {"dir": "notes", "max_depth": 2}, ctx)
+    assert result == "notes/a.md\nnotes/deep/b.md"
+
+    # max_depth 缺省 = 不限深（向后兼容）
+    result = execute_tool("list_files", {"dir": "notes"}, ctx)
+    assert result == "notes/a.md\nnotes/deep/b.md\nnotes/deep/deeper/c.md"
+
+    # max_results 截断：排序后取前 2，附截断注记；count 仍报全量
+    ctx.last_meta = None
+    result = execute_tool("list_files", {"dir": "notes", "max_results": 2}, ctx)
+    assert result == ("notes/a.md\nnotes/deep/b.md\n"
+                      "... (truncated: showing 2 of 3 files)")
+    assert ctx.last_meta == {"count": 3}
+
+    # max_results 大于总数 → 无注记（字节等价旧输出）
+    result = execute_tool("list_files", {"dir": "notes", "max_results": 50}, ctx)
+    assert result == "notes/a.md\nnotes/deep/b.md\nnotes/deep/deeper/c.md"
+
+
 def test_execute_search_docs(tmp_path: Path):
     from server.agent import execute_tool
 
@@ -841,6 +879,9 @@ def test_agent_loop_confirm_reject_by_id(tmp_path: Path):
 
     assert any('"type": "confirm_request"' in e for e in events)
     assert any('"rejected": true' in e for e in events)
+    # 人工拒绝路径文案钉（backlog #15）：与超时自动拒文案互斥
+    assert any('"type": "tool_result"' in e and '"rejected": true' in e
+               and "User rejected this operation." in e for e in events)
     assert not (vault / "r.md").exists()
 
 
@@ -1911,8 +1952,10 @@ async def _collect_chat(agent, on_line=None) -> list[str]:
 
 
 def test_confirm_timeout_auto_rejects(tmp_path: Path):
-    """无人应答 → confirm_timeout 后自动落 rejected，拒绝文本与既有逐字一致
-    （spec M2 ③），随后正常 done；pending_confirms 不残留（M2 ①）。"""
+    """无人应答 → confirm_timeout 后自动落 rejected，注入文案为超时专用
+    「Operation auto-rejected: …」（backlog #15：与人工拒绝区分；M2 ③ 的
+    rejected 旗标/单条 tool_result/done 收尾语义不变），随后正常 done；
+    pending_confirms 不残留（M2 ①）。"""
     agent, vault, mock_client = _timeout_confirm_agent(tmp_path, 0.05)
 
     async def main():
@@ -1924,7 +1967,10 @@ def test_confirm_timeout_auto_rejects(tmp_path: Path):
 
     assert any('"type": "confirm_request"' in e and "call_x" in e for e in events)
     assert any('"type": "tool_result"' in e and '"rejected": true' in e
-               and "User rejected this operation." in e for e in events)
+               and "Operation auto-rejected: no confirmation within" in e
+               for e in events)
+    # 超时路径绝不得吐人工拒绝文案（两路文案互斥 = #15 的区分本体）
+    assert not any("User rejected this operation." in e for e in events)
     assert any('"type": "done"' in e for e in events)
     assert agent.pending_confirms == {}
     assert not (vault / "x.md").exists()  # 超时≠批准

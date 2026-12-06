@@ -509,7 +509,8 @@ class LoopRuntime(Runtime):
                             continue
 
                     if tool is not None and tool.permission == "ask" and not spec.auto_approve:
-                        entry = {"event": asyncio.Event(), "approved": None}
+                        entry = {"event": asyncio.Event(), "approved": None,
+                                 "timed_out": False}
                         agent.pending_confirms[tc["id"]] = entry
                         yield Event("confirm_request", {
                             "id": tc["id"], "name": tc["name"], "args": args,
@@ -528,6 +529,7 @@ class LoopRuntime(Runtime):
                                     "confirm timeout on %s (%.0fs), auto-rejecting",
                                     tc["id"], spec.confirm_timeout)
                                 entry["approved"] = False
+                                entry["timed_out"] = True
                             else:
                                 # M2 ②：确认与超时同帧落定——确认已裁决，
                                 # 弃超时权重用已落定值（绝不双发 tool_result）。
@@ -541,7 +543,13 @@ class LoopRuntime(Runtime):
                             agent.pending_confirms.pop(tc["id"], None)
                         logger.info("user confirmed/rejected %s, approved=%s", tc["id"], entry["approved"])
                         if not entry["approved"]:
-                            result = "User rejected this operation."
+                            # 超时自动拒 vs 人工拒绝：注入文案区分（LLM 需要知道
+                            # 是「没人应答」还是「人主动拒」）；rejected 旗标语义不变。
+                            if entry.get("timed_out"):
+                                result = (f"Operation auto-rejected: no confirmation "
+                                          f"within {spec.confirm_timeout:.0f}s.")
+                            else:
+                                result = "User rejected this operation."
                             logger.warning("tool_call %s rejected by user", tc["name"])
                             agent.messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
                             yield Event("tool_result", {"id": tc["id"], "result": result, "rejected": True})

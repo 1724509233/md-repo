@@ -19,6 +19,16 @@ export function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+// 词元边界守卫（backlog #17）：纯 ASCII/数字词元（不含 CJK）只按完整词元命中——连字符/下划线
+// 计作词元字符，`2026-11` 不再误触 `2026-11-11` 内部；CJK 无词边界，子串命中即正确口径，
+// 不加守卫（含 CJK 的混合词元一律按 CJK 处理，更稳）。守卫只包转义后的词元本体，
+// 零宽断言不吃字符：主 regex 捕获组 mm[4] 与子趟 m2[0] 仍恒为词元原文。
+const CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/
+const guardRe = (t) => {
+  const e = escapeRe(t)
+  return CJK_RE.test(t) ? e : '(?<![0-9A-Za-z_-])' + e + '(?![0-9A-Za-z_-])'
+}
+
 // 首命中定位：terms 按调用方给定的优先级逐个试（整句在前、逐词在后——镜像旧 renderSnippet 语义）
 export function firstHitIndex(lower, terms) {
   for (const t of terms || []) {
@@ -55,7 +65,7 @@ export const TIER_LABEL = { strict: '精确', near: '邻近', relaxed: '宽松',
 export function renderInline(slice, terms) {
   const esc = (terms || []).filter(Boolean)
     .sort((a, b) => String(b).length - String(a).length)
-    .map(escapeRe)
+    .map(guardRe)
   const termAlt = esc.length ? esc.join('|') : '(?!\\u0000)'   // 无命中词 = 永不匹配占位（纯转义直落）
   const re = new RegExp('(`[^`\\n]+`)|(\\*\\*[^*\\n]+\\*\\*)|(^#{1,6}[ \\t]+)|(' + termAlt + ')', 'gmi')
   const reT = new RegExp(termAlt, 'gmi')

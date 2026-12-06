@@ -7,7 +7,7 @@
   "R2_interface_sql": [],
   "R4_lazy_conn": [
     "server/agent/reminders.py:90:get_index_conn",
-    "server/agent/runtime.py:597:get_ledger_conn",
+    "server/agent/runtime.py:605:get_ledger_conn",
     "server/mcp_server.py:124:get_ledger_conn",
     "server/mcp_server.py:163:get_ledger_conn",
     "server/mcp_server.py:267:get_index_conn",
