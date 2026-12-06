@@ -7,6 +7,7 @@
 const { ref, computed, inject, watch, nextTick, onBeforeUnmount } = Vue
 import { initMenuNav } from '../utils/menuNav.js'
 import { fmtHM, fmtMD, fmtRel } from '../utils/format.js'
+import { useSkeletonGate } from '../utils/skel.js'
 
 /* deleted_at = UTC ISO（YYYY-MM-DDTHH:MM:SSZ）→ 本地 Date（非法 → null） */
 function parseISO(s) {
@@ -49,10 +50,15 @@ function fileName(path) {
 export const TrashPanel = {
   name: 'TrashPanel',
   props: {
-    items: { type: Array, default: () => [] }  // GET /api/trash 的 items（batch 降序）
+    items: { type: Array, default: () => [] },  // GET /api/trash 的 items（batch 降序）
+    loaded: { type: Boolean, default: false }  // 首次 loadTrash 成功落定（backlog #20）：假空态修复——「回收站是空的」只在此后成立
   },
   setup(props) {
     const trashAct = inject('trashAct')   // app.js 提供：api 调用 + 刷新 + alert 口径
+
+    // 骨架屏阈值门（backlog #20）：boot 期铺批次头+文件行骨架；首 200ms 门限窗什么都不渲染
+    // （空白优于谎报「回收站是空的」——假空态修复见模板 v-else-if="loaded"）
+    const skelOn = useSkeletonGate(() => !props.loaded)
 
     const totalCount = computed(() => props.items.reduce((n, b) => n + ((b.files || []).length), 0))
 
@@ -119,7 +125,7 @@ export const TrashPanel = {
     }
 
     return {
-      totalCount, emptyArmed, onEmptyClick,
+      totalCount, emptyArmed, onEmptyClick, skelOn,
       menu, menuEl, openMenu, closeMenu, doRestore, doPurge,
       fmtBatchTime, fmtSize, fmtSource, fileName
     }
@@ -144,6 +150,15 @@ export const TrashPanel = {
 
       <!-- 列表：按 batch 分组（deleted_at 降序，后端已排） -->
       <div class="flex-1 min-h-0 overflow-y-auto scroll-thin px-2 py-2 space-y-2 text-[13px]">
+        <!-- 骨架屏（backlog #20）：boot 期铺批次头 + 文件行；假空态修复——「回收站是空的」
+             挪进 v-else-if="loaded"：加载期谎报空桶比空白更糟，首 200ms 门限窗宁空白 -->
+        <div v-if="skelOn" class="trash-skel" aria-hidden="true">
+          <span class="sk-bar sk-faint sk-thin trash-skel-head" style="width:40%"></span>
+          <div class="trash-skel-row"><span class="sk-bar" style="width:28%"></span><span class="sk-bar sk-faint sk-thin" style="width:30%"></span><span class="sk-bar sk-faint sk-thin trash-skel-sz" style="width:24px"></span></div>
+          <div class="trash-skel-row"><span class="sk-bar" style="width:34%"></span><span class="sk-bar sk-faint sk-thin" style="width:26%"></span><span class="sk-bar sk-faint sk-thin trash-skel-sz" style="width:24px"></span></div>
+          <div class="trash-skel-row"><span class="sk-bar" style="width:24%"></span><span class="sk-bar sk-faint sk-thin" style="width:33%"></span><span class="sk-bar sk-faint sk-thin trash-skel-sz" style="width:24px"></span></div>
+        </div>
+        <template v-else-if="loaded">
         <!-- 空态（同 .q-empty 规格） -->
         <div v-if="!items.length" class="q-empty">
           <div class="ring"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></div>
@@ -178,6 +193,7 @@ export const TrashPanel = {
               </button>
             </div>
           </div>
+        </template>
         </template>
       </div>
 

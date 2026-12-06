@@ -939,6 +939,87 @@ pre code.hljs { background: transparent; padding: 0; }
 /* 预取占位 */
 .sp-prefetching { flex-shrink: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: .5rem .25rem; font-size: 12px; color: color-mix(in srgb, var(--ink-soft) 60%, transparent); font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; }
 
+/* ============ 骨架屏共享基元（backlog #20：sp-skel 配方泛化为全站语言）============
+   灰条 = --ink-soft 低透档三段渐变 + 400% 宽 background-position 扫描（sp-skel 同配方）；
+   层级 = 正文条 12px / 组头·段题条 14px 加深 / 文档标题条 22px / 次行细条 9px /
+   黄铜淡染条（首页 G4 链接 · 提案状态 pill 专用，全骨架唯一 brass 点缀）。
+   几何各面取自家真实行刻度（下方 *-skel 子块），内容替换零跳版；
+   显形经 200ms 阈值门（utils/skel.js）——快响应不闪灰条；
+   reduced-motion → 静态灰条（sp-skel 同纪律）。sp-skel 本体原地不动、零迁移。 */
+.sk-bar { display: block; height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--ink-soft) 10%, transparent) 25%,
+    color-mix(in srgb, var(--ink-soft) 22%, transparent) 37%,
+    color-mix(in srgb, var(--ink-soft) 10%, transparent) 63%);
+  background-size: 400% 100%; animation: sk-shine 1.4s ease infinite; }
+.sk-bar.sk-head { height: 14px;
+  background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--ink-soft) 16%, transparent) 25%,
+    color-mix(in srgb, var(--ink-soft) 30%, transparent) 37%,
+    color-mix(in srgb, var(--ink-soft) 16%, transparent) 63%); }
+.sk-bar.sk-faint { background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--ink-soft) 7%, transparent) 25%,
+    color-mix(in srgb, var(--ink-soft) 15%, transparent) 37%,
+    color-mix(in srgb, var(--ink-soft) 7%, transparent) 63%); }
+.sk-bar.sk-title { height: 22px; border-radius: 8px;
+  background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--ink-soft) 16%, transparent) 25%,
+    color-mix(in srgb, var(--ink-soft) 30%, transparent) 37%,
+    color-mix(in srgb, var(--ink-soft) 16%, transparent) 63%); }
+.sk-bar.sk-thin { height: 9px; border-radius: 5px; }
+.sk-bar.sk-brass { background-image: linear-gradient(90deg,
+    color-mix(in srgb, var(--brass) 13%, transparent) 25%,
+    color-mix(in srgb, var(--brass) 28%, transparent) 37%,
+    color-mix(in srgb, var(--brass) 13%, transparent) 63%); }
+@keyframes sk-shine { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .sk-bar { animation: none; } }
+
+/* ---- 文档打开骨架（EditorPane；两分支律：仅「无旧内容」支铺骨架，A→B 切换旧文保留）----
+   列宽继承 .doc-wrap（--col-measure 680px）；标题条下 brass 45% 细线呼应 #preview h1 底边；
+   段落组行距 14px ≈ 16px/1.75 行盒节奏，组间 22px——正文落地零跳版 */
+.doc-skel { padding: 24px 0; }
+.doc-skel .sk-title { width: 52%; }
+.doc-skel-rule { height: 1px; background: color-mix(in srgb, var(--brass) 45%, transparent); margin: 14px 0 22px; }
+.doc-skel-grp { margin-bottom: 22px; }
+.doc-skel-grp:last-child { margin-bottom: 0; }
+.doc-skel-grp .sk-bar { margin: 14px 0; }
+.doc-skel-grp .sk-bar:first-child { margin-top: 0; }
+.doc-skel-grp .sk-bar:last-child { margin-bottom: 0; }
+
+/* ---- 首页骨架（Home G2–G4；G1 纯前端合成恒真身，不骨架化）----
+   段容器直接复用 .hb-sec（46px/移动 38px 段距免费继承，零新增 @media）；
+   文件行照 .hb-file-row 基线节奏（gap 8 / padding 4 / radius 6），G4 盒复用 .hb-g4 卡面 */
+.hb-skel-grphead { margin-bottom: 10px; }
+.hb-skel-frow { display: flex; align-items: center; gap: 8px; padding: 4px; border-radius: 6px; }
+.hb-skel-tm { margin-left: auto; }
+.hb-skel-dayrow { display: flex; align-items: center; gap: 10px; padding: 4px; }
+.hb-skel-g4row { display: flex; align-items: center; gap: 10px; padding: 14px 18px; }
+.hb-skel-g4row + .hb-skel-g4row { border-top: 1px solid var(--line); }
+.hb-skel-g4lk { margin-left: auto; }
+
+/* ---- 文件树骨架（boot；兼修假空态——「无匹配文档」只在 loaded 后成立）----
+   行高 26px / 条 10px 照 .tree-row 刻度；缩进级 = 模板内联 padding-left */
+.tree-skel-row { display: flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 6px; }
+.tree-skel-row .sk-bar { height: 10px; border-radius: 5px; }
+
+/* ---- 回收站骨架（boot；兼修假空态——「回收站是空的」只在 loaded 后成立）----
+   行照 TrashPanel 文件行刻度（padding 6px 8px / radius 8） */
+.trash-skel-head { margin: 2px 0 10px; }
+.trash-skel-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; }
+.trash-skel-sz { margin-left: auto; }
+
+/* ---- 关联面板骨架（DocRelated；行照 .doc-row 刻度：padding 7px 8px / radius 7 / 名行+目录次行）---- */
+.rel-skel-row { padding: 7px 8px; border-radius: 7px; margin-bottom: 6px; }
+.rel-skel-row .sk-bar + .sk-bar { margin-top: 4px; }
+
+/* ---- 提案队列骨架（ProposalsPage；卡照 .pp-card 刻度：padding 9px 11px / radius 8 / surface 卡面）---- */
+.pp-skel-card { padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+.pp-skel-card + .pp-skel-card { margin-top: 8px; }
+.pp-skel-meta { display: flex; align-items: center; gap: 7px; }
+.pp-skel-tm { margin-left: auto; }
+.pp-skel-t1 { margin-top: 8px; }
+.pp-skel-t2 { margin-top: 5px; }
+
 /* ============ 移动端搜索抽屉（<1024px，spec §3.5：完全复用 #ai-panel 抽屉 CSS 规格）============ */
 @media (max-width: 1023px) {
   /* rail 48px 无标签；面板 260px overlay 贴左缘（left:0，打开时覆盖 rail——2026-10-19 用户确认） */

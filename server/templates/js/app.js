@@ -39,6 +39,7 @@ const state = reactive({
   sessionId: 'web-' + Date.now(),
   files: [],
   dirs: [],
+  docsLoaded: false,      // 首次 loadDocs 成功落定（304→null 亦算——树有旧值）：假空态修复旗（backlog #20），「无匹配文档」只在此后成立
   aiOpen: false,
   filePanelOpen: false,   // 移动端文件面板 overlay（<1024px，spec §3.5）
   searchDrawerOpen: false, // 移动端搜索抽屉（<1024px）
@@ -46,6 +47,7 @@ const state = reactive({
   tocOpen: false,       // 本文目录浮层（P4-3）
   conflict: null,       // { toolName, path } | null
   docContent: '',        // 当前文档内容
+  docLoading: false,     // openDoc fetch 在途（骨架屏源旗标，backlog #20）：EditorPane 经阈值门消费，与「有旧内容」合成两分支判据
   docMissing: false,     // 当前文档加载失败（404，目检轮 A）：锁编辑/保存/下载——保存 = PUT 重建幽灵文档
   notifOpen: false,
   notifications: [],
@@ -62,6 +64,7 @@ const state = reactive({
   settingsSavedSeq: 0,     // 保存成功信号（组件 200 后递增）——config 改动不产 change_log 行，树靠它即时刷新
   privacyDirs: [],        // /api/docs 顶层 privacy_dirs 回显（spec 2026-11-18 §2.5，display-only：首段匹配挂锁/弱色，真源=config.yaml）
   trashItems: [],         // 回收站 batch 列表（GET /api/trash，deleted_at 降序；P4-4）
+  trashLoaded: false,     // 首次 loadTrash 成功落定：假空态修复旗（backlog #20），「回收站是空的」只在此后成立
   rollbackCalls: [],      // 最近调用组（GET /api/memory/rollback-calls，最新在前；监控页⑦块，spec 2026-11-14）
   homeRefreshSeq: 0,      // 首页重取信号（++ 即 Home 重新拉数）：监控页退出时触发（spec 2026-11-22-home-butler-landing §6.3）
   drawer: null,           // 沉浸式壳 W1（plan 2026-11-22-immersive-shell）：桌面抽屉唯一源
@@ -266,6 +269,7 @@ function beatPresence() {
 async function loadDocs() {
   const data = await api.getDocs()
   if (data) { state.files = data.files; state.dirs = data.dirs; state.privacyDirs = data.privacy_dirs || [] }  // 304 → null，保持旧值
+  state.docsLoaded = true  // 首次成功即落定（304 亦算——树有旧值，假空态不得复活；backlog #20）
   // false = 304（行尚未消费入 DB）：需要条件推进游标的调用方不得推进
   return !!data
 }
@@ -310,11 +314,13 @@ async function openDoc(path, heading, fromLink) {
 
   // fetch 先行：成功后才播放动画
   let text
+  state.docLoading = true  // 骨架屏源旗标（backlog #20）：置真贯穿 fetch+page-turn，内容落地才收——EditorPane 经阈值门与「有旧内容」合成两分支
   try {
     text = await api.getDoc(path)
   } catch (e) {
     state.docMissing = true  // 404 → 锁编辑/保存/下载（目检轮 A；「加载失败」文案只读展示）
     state.docContent = '加载失败: ' + e.message
+    state.docLoading = false
     return 'proceed'  // 导航未被守卫中止（加载失败是另一回事）——hashchange 侧据此照落 previewMode
   }
 
@@ -325,6 +331,7 @@ async function openDoc(path, heading, fromLink) {
 
   state.docContent = text
   state.docMissing = false  // 成功加载复位（目检轮 A；外部删除分支 :222 一带维持现行为不动）
+  state.docLoading = false
 
   // 移动端：选中文件后关闭文件面板 overlay（spec §3.5）
   if (window.innerWidth < 1024) {
@@ -801,6 +808,7 @@ async function loadTrash() {
   try {
     const data = await api.trashList()
     state.trashItems = (data && data.items) || []
+    state.trashLoaded = true  // 首次成功落定：假空态修复旗（backlog #20）——「回收站是空的」只在此后成立
   } catch (e) { /* silent：保留旧列表 */ }
 }
 
@@ -1539,11 +1547,11 @@ export function createApp() {
             </div>
             <div class="flex-1 min-h-0 overflow-hidden">
               <FileTree ref="fileTreeRef" :files="state.files" :dirs="state.dirs" :current-path="state.currentPath"
-                :is-desktop="isDesktop" @select="onTreeSelect" />
+                :is-desktop="isDesktop" :loaded="state.docsLoaded" @select="onTreeSelect" />
             </div>
           </div>
           <div v-show="activePanel === 'trash'" class="panel-face">
-            <TrashPanel :items="state.trashItems" />
+            <TrashPanel :items="state.trashItems" :loaded="state.trashLoaded" />
           </div>
         </div>
 

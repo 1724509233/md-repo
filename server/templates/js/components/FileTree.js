@@ -8,6 +8,7 @@ import { api } from '../api.js'
 import { createSearchController, shapeSegments, countRows } from '../utils/search.js'
 import { isPrivacyScoped, isPrivacyDirHit } from '../utils/privacy.js'
 import { confirmMoveDoc, confirmDeleteDoc } from '../utils/docActions.js'
+import { useSkeletonGate } from '../utils/skel.js'
 
 const SEARCH_TOP_K = 8
 
@@ -151,12 +152,17 @@ export const FileTree = {
     dirs: { type: Array, default: () => [] },
     currentPath: { type: String, default: null },
     // spec 2026-11-23 §7（D6）：桌面=纯文件名筛选（RAG 下拉退役）；移动=现状逐字节不动
-    isDesktop: { type: Boolean, default: false }
+    isDesktop: { type: Boolean, default: false },
+    loaded: { type: Boolean, default: false }  // 首次 loadDocs 成功落定（backlog #20）：假空态修复——「无匹配文档」只在此后成立
   },
   emits: ['select'],
   setup(props, { emit }) {
     const searchQuery = ref('')
     const expandedDirs = ref(new Set())
+
+    // 骨架屏阈值门（backlog #20）：boot 期 loadDocs 未回——铺树行骨架；首 200ms 门限窗
+    // 什么都不渲染（空白优于谎报「无匹配文档」——假空态修复见模板 v-else-if="loaded"）
+    const skelOn = useSkeletonGate(() => !props.loaded)
 
     // 提供给递归子组件
     provide('treeState', { expandedDirs })
@@ -595,7 +601,7 @@ export const FileTree = {
     })
 
     return {
-      searchQuery, tree, toggleDir, selectFile,
+      searchQuery, tree, toggleDir, selectFile, skelOn,
       results, loading, activeIndex, searchOpen, shapedResults, pickResult, onKeydown, resultOptId,
       ICONS, menu, menuEl, editing, rootInput, closeMenu, startNew, startRename, confirmDelete, moveItem,
       onNavContextmenu, onRootInputKeydown, confirmRootInput,
@@ -668,20 +674,33 @@ export const FileTree = {
         @dragover="onNavDragOver($event)"
         @drop="onNavDrop($event)"
         @contextmenu.prevent="onNavContextmenu($event)">
-        <div v-if="!tree.files.length && !Object.keys(tree.dirs).length"
-          class="text-muted text-xs px-2 py-3 text-center">无匹配文档</div>
-        <TreeNode :node="tree" dir-path="" :current-path="currentPath"
-          @select="selectFile"
-          @toggle="toggleDir" />
-        <!-- 根目录新建：树流末行（Windows 资源管理器「新建文件夹」效果） -->
-        <div v-if="rootInput" class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg">
-          <span v-if="rootInput.mode === 'new-folder'" class="w-4 inline-flex" v-html="ICONS.folder"></span>
-          <input id="root-new-input" type="text"
-            class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
-            v-model="rootInput.name"
-            @keydown="onRootInputKeydown($event)"
-            @blur="confirmRootInput()">
+        <!-- 骨架屏（backlog #20）：boot 期铺树行（缩进级 = 内联 padding-left）；假空态修复——
+             「无匹配文档」挪进 v-else-if="loaded"：加载期谎报空树比空白更糟，首 200ms 门限窗宁空白 -->
+        <div v-if="skelOn" class="tree-skel" aria-hidden="true">
+          <div class="tree-skel-row"><span class="sk-bar" style="width:44%"></span></div>
+          <div class="tree-skel-row" style="padding-left:22px"><span class="sk-bar" style="width:58%"></span></div>
+          <div class="tree-skel-row" style="padding-left:22px"><span class="sk-bar" style="width:50%"></span></div>
+          <div class="tree-skel-row" style="padding-left:22px"><span class="sk-bar" style="width:64%"></span></div>
+          <div class="tree-skel-row"><span class="sk-bar" style="width:36%"></span></div>
+          <div class="tree-skel-row" style="padding-left:22px"><span class="sk-bar" style="width:56%"></span></div>
+          <div class="tree-skel-row" style="padding-left:36px"><span class="sk-bar sk-faint" style="width:42%"></span></div>
         </div>
+        <template v-else-if="loaded">
+          <div v-if="!tree.files.length && !Object.keys(tree.dirs).length"
+            class="text-muted text-xs px-2 py-3 text-center">无匹配文档</div>
+          <TreeNode :node="tree" dir-path="" :current-path="currentPath"
+            @select="selectFile"
+            @toggle="toggleDir" />
+          <!-- 根目录新建：树流末行（Windows 资源管理器「新建文件夹」效果） -->
+          <div v-if="rootInput" class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg">
+            <span v-if="rootInput.mode === 'new-folder'" class="w-4 inline-flex" v-html="ICONS.folder"></span>
+            <input id="root-new-input" type="text"
+              class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
+              v-model="rootInput.name"
+              @keydown="onRootInputKeydown($event)"
+              @blur="confirmRootInput()">
+          </div>
+        </template>
       </nav>
 
       <!-- 操作菜单浮层：Teleport 到 body —— 菜单是 fixed 顶层浮层，放在面板子树内会被

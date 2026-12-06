@@ -25,6 +25,16 @@ export const EditorPane = {
     // 当前编辑内容（本地响应式，避免 v-model 与外部 prop 冲突）
     const localContent = ref(props.content)
 
+    // 骨架屏（backlog #20）：两分支律——仅「无旧内容」支铺骨架（首页→文档 / 深链 #doc/ /
+    // goHome 后再开）；A→B 切换旧文保留原位（page-turn 接管替换语义），铺骨架反打断阅读。
+    // **不设 200ms 阈值门**（与其余五面的唯一分歧，经 page-turn 编排推演拍板）：文档的感知
+    // 窗口 = fetch + 450ms page-turn（桌面恒 ≥480ms），门限 200ms 会在 page-turn-out 已把
+    // 表面压到 ~9% 透明度后才显形 = 旗舰骨架在最常见的快 fetch 下反而不可见。故文档骨架
+    // 即刻显形：快 fetch 下随 page-turn 淡出（前 ~150ms 清晰在场），慢 fetch 下干净铺满
+    // fetch 窗再交给 page-turn。busy 含 mode：加载中途切编辑态即收（textarea 占位文案在场）。
+    const skelOn = computed(() =>
+      props.mode === 'preview' && !!state && state.docLoading && !localContent.value)
+
     // 外部 content 变化时同步到本地（非用户输入触发）
     watch(() => props.content, (newVal) => {
       localContent.value = newVal
@@ -478,10 +488,32 @@ export const EditorPane = {
       done()
     }
 
-    return { editorEl, previewEl, previewHtmlEl, ebtnEl, docWrapEl, localContent, renderedHtml, onInput, onPreviewClick, onPreviewPointerDown, onPreviewPointerUp, onPreviewDblClick, landingSel, clearBlockSel, onEditBtnClick, ebtnOn, onPreviewHoverIn, onPreviewHoverOut, triggerPageTurn, getScrollerEl }
+    return { editorEl, previewEl, previewHtmlEl, ebtnEl, docWrapEl, localContent, renderedHtml, skelOn, onInput, onPreviewClick, onPreviewPointerDown, onPreviewPointerUp, onPreviewDblClick, landingSel, clearBlockSel, onEditBtnClick, ebtnOn, onPreviewHoverIn, onPreviewHoverOut, triggerPageTurn, getScrollerEl }
   },
   template: `
-    <div ref="docWrapEl" class="doc-wrap max-w-[var(--col-measure)] mx-auto min-h-full flex flex-col">
+    <div ref="docWrapEl" class="doc-wrap max-w-[var(--col-measure)] mx-auto min-h-full flex flex-col" :aria-busy="skelOn">
+      <!-- 骨架屏（backlog #20）：标题条 + brass 细线 + 3 组段落灰条，与 680px 列 / 16px·1.75
+           行节奏同刻度——正文落地零跳版；置于 textarea 之前（#preview flex-1 空态会占满，
+           骨架须在前才落阅读起点）。两分支律见 setup skelOn 注 -->
+      <div v-show="skelOn" class="doc-skel" aria-hidden="true">
+        <span class="sk-bar sk-title"></span>
+        <div class="doc-skel-rule"></div>
+        <div class="doc-skel-grp">
+          <span class="sk-bar" style="width:96%"></span>
+          <span class="sk-bar" style="width:91%"></span>
+          <span class="sk-bar" style="width:84%"></span>
+        </div>
+        <div class="doc-skel-grp">
+          <span class="sk-bar" style="width:97%"></span>
+          <span class="sk-bar" style="width:88%"></span>
+          <span class="sk-bar" style="width:93%"></span>
+          <span class="sk-bar" style="width:58%"></span>
+        </div>
+        <div class="doc-skel-grp">
+          <span class="sk-bar" style="width:92%"></span>
+          <span class="sk-bar" style="width:76%"></span>
+        </div>
+      </div>
       <textarea id="editor" ref="editorEl"
         v-show="mode === 'edit'"
         :disabled="docMissing"
