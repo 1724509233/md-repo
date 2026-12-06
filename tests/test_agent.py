@@ -165,7 +165,7 @@ def test_execute_read_doc_offset_limit(tmp_path: Path):
     result = execute_tool(
         "read_doc", {"path": "notes/big.md", "offset": 2, "limit": 2}, ToolContext(vault_dir=vault))
     assert "lines 2-3 of 5" in result
-    assert "line2\nline3" in result
+    assert "2: line2\n3: line3" in result
     assert "line1" not in result
     assert "line4" not in result
 
@@ -173,7 +173,7 @@ def test_execute_read_doc_offset_limit(tmp_path: Path):
     result = execute_tool(
         "read_doc", {"path": "notes/big.md", "offset": 4}, ToolContext(vault_dir=vault))
     assert "lines 4-5 of 5" in result
-    assert "line4\nline5" in result
+    assert "4: line4\n5: line5" in result
 
     # Offset beyond file
     result = execute_tool(
@@ -222,7 +222,38 @@ def test_execute_read_doc_small_no_truncation(tmp_path: Path):
 
     result = execute_tool("read_doc", {"path": "notes/small.md"}, ToolContext(vault_dir=vault))
     assert "truncated" not in result
-    assert "hello\nworld" in result
+    assert "1: hello\n2: world" in result
+
+
+def test_execute_read_doc_numbered_format(tmp_path: Path):
+    """read_doc numbers every line with its ABSOLUTE line number (`N: ` prefix)."""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    notes = vault / "notes"
+    notes.mkdir(parents=True)
+    (notes / "big.md").write_bytes(b"line1\nline2\nline3\nline4\nline5\n")
+
+    # Full read: numbering starts at 1.
+    result = execute_tool("read_doc", {"path": "notes/big.md"}, ToolContext(vault_dir=vault))
+    assert "1: line1\n" in result
+    assert "5: line5" in result
+
+    # Offset-aware: a read at offset=3 numbers lines 3, 4, 5 (not 1, 2, 3).
+    result = execute_tool(
+        "read_doc", {"path": "notes/big.md", "offset": 3}, ToolContext(vault_dir=vault))
+    assert "3: line3\n4: line4\n5: line5" in result
+    assert "1: line1" not in result
+    assert "2: line2" not in result
+
+
+def test_edit_doc_description_teaches_prefix_stripping():
+    """edit_doc's schema tells the LLM to strip read_doc's `N: ` prefixes."""
+    from server.agent.tools.edit_doc import EditDocArgs
+
+    desc = EditDocArgs.model_fields["old_string"].description or ""
+    assert "1: " in desc  # explicit example, OpenChamber-style clarity
+    assert "raw" in desc.lower()
 
 
 def test_execute_read_doc_not_found(tmp_path: Path):

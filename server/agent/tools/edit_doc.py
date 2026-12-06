@@ -8,9 +8,9 @@ from .tool import DocTool, ToolContext, _check_md_path
 
 
 class EditDocArgs(BaseModel):
-    """Replace exact text in a document. The old_string must match exactly once in the file. Use this for small edits instead of rewriting the whole document."""
+    """Replace exact text in a document. The old_string must match exactly once in the file. Use this for small edits instead of rewriting the whole document. old_string must be the RAW file text: read_doc numbers its output lines as `N: ` — omit that line-number prefix when quoting content."""
     path: str = Field(description="Relative path")
-    old_string: str = Field(description="Exact text to find (must be unique in the file)")
+    old_string: str = Field(description="Exact RAW file text to find (must be unique in the file). Omit read_doc's line-number prefixes, such as `1: ` — match the file content, not the numbered display.")
     new_string: str = Field(description="Replacement text (empty string deletes the matched text)")
 
     @field_validator("path")
