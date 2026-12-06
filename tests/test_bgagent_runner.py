@@ -156,6 +156,22 @@ def test_spec_built_with_auto_approve_and_scope(tmp_path: Path):
     assert "当前时间：" in spec.system_prompt  # runner 注入运行开始时间（分钟精度）
 
 
+def test_trigger_message_neutral_wakeup_no_scope_leak(tmp_path: Path):
+    """issue 2026-12-06 建议 1：触发句去 target_dir 化——runner 只发中性
+    唤醒，任务入口由角色 prompt 定义；名义 scope 不得经触发句渗入模型上下文
+    （旧句「开始整理 {target_dir}/」把废弃 scope 插值成本轮唯一任务指令，
+    整轮叙事被带偏）。target_dir 仍是 write_scope/frontmatter 元数据。"""
+    _, cfg, vault, rt = _run(tmp_path)
+    user_msgs = [m["content"] for m in rt.agent.messages
+                 if m["role"] == "user"]
+    assert user_msgs, "the trigger message must reach the agent"
+    first = user_msgs[0]
+    assert cfg.target_dir.name not in first   # scope 不插值进触发句
+    assert "开始整理" not in first            # 旧句形态退役
+    # write_scope 不受影响（策略边界照旧）
+    assert rt.agent.spec.write_scope == cfg.target_dir
+
+
 def test_zero_op_run_still_writes_ok_report(tmp_path: Path):
     events = [Event("round", {"n": 1}),
               Event("token", {"text": "无需整理。"}),

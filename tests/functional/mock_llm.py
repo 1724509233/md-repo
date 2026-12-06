@@ -272,7 +272,7 @@ def _simulate(role: str) -> list[dict]:
               + "\n你是 sentinel（记忆哨兵）。" if role == "sentinel"
               else "你是 consolidator（记忆固化者）。")
     msgs = [{"role": "system", "content": system},
-            {"role": "user", "content": f"开始整理 suggestions/"}]
+            {"role": "user", "content": "开始本轮工作"}]
     # Canned tool results, one (tool_name, content) entry PER SCRIPT TURN
     # (lockstep with _script: the canned table must render faithfully for the
     # args that turn sends — e.g. the days=90 call gets 90d window headers).

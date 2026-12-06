@@ -76,6 +76,27 @@ def test_gate_with_propose_renders(tmp_path, db_conn, ledger_conn):
     assert "失败 #" in out and "boom" in out
 
 
+def test_proposal_section_synthetic_relpath_note(tmp_path, db_conn, ledger_conn):
+    """issue 2026-12-06 建议 2：失败/驳回段的 relpath 是合成寻址值
+    （proposals.py 头注：suggestions/YYYY-MM-DD_<type>_p<id>.md，v2a 零文件
+    落、从无实体文件）——段头注记钉死语义，杜绝模型把 suggestions/ 前缀
+    解读为「曾存在、后被消费/清理」的路径并虚构归因（12-06 轮实证）。"""
+    from server.services import proposals
+
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    rec = proposals.create(ledger_conn, vault, "summary", actor="role-x",
+                           run_id="r", source_refs=["a.md"], justification="j")
+    proposals.advance(ledger_conn, vault, rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault, rec["id"], "failed", actor="t",
+                      reject_reason="boom")
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert "合成寻址值" in out and "无实体文件" in out
+    # 注记在段头（先于失败行）
+    assert out.index("合成寻址值") < out.index("失败 #")
+
+
 # ── Rejected section (R5) ────────────────────────────────────────────────
 
 def test_rejected_section_alias_filter_newest_first_top5(tmp_path, db_conn, ledger_conn):

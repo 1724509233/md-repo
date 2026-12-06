@@ -93,6 +93,13 @@ def _build_proposal_section(ctx: RoleCtx) -> list[str] | None:
     lines: list[str] = []
     if open_counts or failed or rejected:
         lines.append("## 你的提案回读（未决积压 / 失败 / 驳回）")
+        # 合成值注记（issue 2026-12-06 bgagent-deprecated-target-dir-leak
+        # 建议 2）：relpath 是卡片寻址标识（proposals.py 头注：suggestions/
+        # YYYY-MM-DD_<type>_p<id>.md），v2a 零文件落、从无实体文件——不注记
+        # 则模型把 suggestions/ 前缀解读为「曾存在、后被消费/清理」的路径并
+        # 虚构归因（12-06 轮实证）。段头一句钉死语义。
+        lines.append("- 注：relpath 为合成寻址值，无实体文件（提案 = 账本记录，"
+                     "零文件落）；勿将路径解读为曾存在后被消费或清理。")
         if open_counts:
             states = " / ".join(f"{n} {s}" for s, n in open_counts.items())
             types = ", ".join(f"{n} {t}" for t, n in sorted(open_types.items()))
