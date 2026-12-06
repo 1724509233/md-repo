@@ -97,8 +97,12 @@ def load_alias_families(vault_dir: Path | str) -> tuple[frozenset[str], ...]:
         if isinstance(exc, FileNotFoundError):
             if not _warned_missing:
                 _warned_missing = True
-                logger.warning("aliases 词表缺失（按空表降级；登记请用此路径）: %s", path)
+                # POSIX 正典化（同 c485215 先例）：Path 对象在 Windows 渲染
+                # 反斜杠，「登记请用此路径」的契约形态是 vault 相对正典路径。
+                logger.warning("aliases 词表缺失（按空表降级；登记请用此路径）: %s",
+                               path.as_posix())
         else:
-            logger.warning("aliases 读取失败（按空表降级）: %s — %s", path, exc)
+            logger.warning("aliases 读取失败（按空表降级）: %s — %s",
+                           path.as_posix(), exc)
         return ()
     return tuple(parse_alias_families(text))
