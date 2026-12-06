@@ -54,8 +54,41 @@ def _update_references(conn: sqlite3.Connection, vault_dir: Path, old_path: str,
     return update_references_batch(conn, vault_dir, [(old_path, new_path)])
 
 
+def _link_pattern(target: str) -> re.Pattern:
+    """Compile one wikilink target spelling into a rewrite matcher.
+
+    Covers every Obsidian link shape around ``target`` (issue
+    2026-11-20 move-docs-dir-rename-ref-not-updated)::
+
+        [[target]]              [[target#anchor]]
+        [[target|alias]]        [[target\\|alias]]      (table-escaped pipe)
+        [[target#anchor|alias]]  [[target#anchor\\|alias]]
+
+    Groups: 1 = target, 2 = anchor (with ``#``), 3 = separator + alias
+    (with ``|`` or ``\\|``). The ``]]``/``#``/``|``/``\\`` boundary enforced
+    after the target keeps sibling names distinct: ``[[notes/a]]`` never
+    matches target ``notes/a.md`` and vice versa, so the extension-less and
+    with-extension spellings are mutually exclusive.
+    """
+    return re.compile(
+        r"\[\[(" + re.escape(target) + r")(#[^\]|]*)?([\\|][^\]]*)?\]\]"
+    )
+
+
 def _build_patterns(vault_dir: Path, moves: list[tuple[str, str]], pre_rename: bool) -> list[dict]:
-    """Pre-compile full-path + short-name patterns for each move.
+    """Pre-compile wikilink rewrite patterns for each move.
+
+    Each move contributes up to three target spellings (most specific
+    first, deduped by old target — root-level files collapse forms 2+3):
+
+    1. full path with extension: ``old.md`` → ``new.md``
+    2. full path without ext:    ``old``    → ``new``    (old ends in .md)
+    3. bare filename stem:       ``stem``   → ``new_stem`` (filename unique
+       in the vault AND stem changes — a directory rename keeps bare links
+       valid as-is, so they are deliberately NOT rewritten)
+
+    Every spelling goes through :func:`_link_pattern`, so anchor / alias /
+    table-escaped-pipe variants are preserved on rewrite.
 
     ``pre_rename=True`` — the renames have NOT happened yet: uniqueness is
     judged by :func:`_is_filename_unique` (live-file semantics).
@@ -65,7 +98,6 @@ def _build_patterns(vault_dir: Path, moves: list[tuple[str, str]], pre_rename: b
     """
     patterns = []
     for old_path, new_path in moves:
-        escaped_old = re.escape(old_path)
         old_stem = Path(old_path).stem
         new_stem = Path(new_path).stem
         if pre_rename:
@@ -78,15 +110,20 @@ def _build_patterns(vault_dir: Path, moves: list[tuple[str, str]], pre_rename: b
                 and ".trash" not in f.parts and f.is_file()
             )
             old_name_unique = count <= 1
-        patterns.append({
-            "full_re": re.compile(r"\[\[(" + escaped_old + r")(\|[^\]]+)?\]\]"),
-            "full_new": new_path,
-            "short_re": (
-                re.compile(r"\[\[(" + re.escape(old_stem) + r")(\|[^\]]+)?\]\]")
-                if old_name_unique and old_stem != new_stem else None
-            ),
-            "short_new": new_stem,
-        })
+
+        targets: list[tuple[str, str]] = [(old_path, new_path)]
+        seen = {old_path}
+        if old_path.endswith(".md"):
+            old_base = old_path[:-3]
+            new_base = new_path[:-3] if new_path.endswith(".md") else new_path
+            if old_base not in seen:
+                targets.append((old_base, new_base))
+                seen.add(old_base)
+        if old_name_unique and old_stem != new_stem and old_stem not in seen:
+            targets.append((old_stem, new_stem))
+
+        for old_t, new_t in targets:
+            patterns.append({"rx": _link_pattern(old_t), "new": new_t})
     return patterns
 
 
@@ -156,15 +193,12 @@ def prepare_reference_updates(
 
         original = content
         for p in patterns:
-            content = p["full_re"].sub(
-                lambda m, np=p["full_new"]: "[[" + np + (m.group(2) or "") + "]]",
+            # group 2 = anchor (with '#'), group 3 = separator+alias
+            # (with '|' or '\|') — both carried over verbatim.
+            content = p["rx"].sub(
+                lambda m, nt=p["new"]: "[[" + nt + (m.group(2) or "") + (m.group(3) or "") + "]]",
                 content,
             )
-            if p["short_re"]:
-                content = p["short_re"].sub(
-                    lambda m, ns=p["short_new"]: "[[" + ns + (m.group(2) or "") + "]]",
-                    content,
-                )
 
         if content != original:
             prepared.append((rel, content.encode("utf-8")))

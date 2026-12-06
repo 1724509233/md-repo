@@ -369,6 +369,53 @@ def test_execute_move_docs_updates_references(tmp_path: Path):
     assert "[[old]]" not in linker_content
 
 
+def test_move_docs_dir_rename_rewrites_all_variants(tmp_path: Path):
+    """Issue 2026-11-20 沙箱复现：目录改名（stem 不变）后 0/20 链接被改写。
+    正文断言覆盖 issue 要求的链接变体；裸名链接因 stem 未变仍有效，保持。"""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "disccussions").mkdir()
+    (vault / "disccussions" / "MOC.md").write_bytes(b"# MOC")
+    (vault / "ref.md").write_bytes(
+        b"1:[[disccussions/MOC.md]]\n"
+        b"2:[[disccussions/MOC|alias]]\n"
+        b"3:[[disccussions/MOC.md#sec]]\n"
+        b"4:[[disccussions/MOC.md\\|tbl]]\n"
+        b"5:[[MOC]]\n")
+
+    result = execute_tool(
+        "move_docs",
+        {"moves": [{"from_path": "disccussions/MOC.md",
+                    "to_path": "discussions/MOC.md"}]},
+        ToolContext(vault_dir=vault))
+    assert "Updated references in 1 file(s)" in result
+    text = (vault / "ref.md").read_bytes().decode()
+    assert "[[discussions/MOC.md]]" in text
+    assert "[[discussions/MOC|alias]]" in text
+    assert "[[discussions/MOC.md#sec]]" in text
+    assert "[[discussions/MOC.md\\|tbl]]" in text
+    assert "[[MOC]]" in text  # 目录改名不改 stem，裸名链接依旧解析
+    assert "disccussions" not in text
+
+
+def test_move_docs_reports_zero_ref_updates(tmp_path: Path):
+    """建议 1（可见事件）：无引用可改时也必须报告 refs_updated=0——
+    静默与「pass 没跑」不可区分正是 22 条死链无人察觉的成因。"""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "lonely.md").write_bytes(b"x")
+
+    result = execute_tool(
+        "move_docs",
+        {"moves": [{"from_path": "lonely.md", "to_path": "sub/lonely.md"}]},
+        ToolContext(vault_dir=vault))
+    assert "Updated references in 0 file(s)" in result
+
+
 def test_execute_move_docs_missing_source(tmp_path: Path):
     from server.agent import execute_tool
 
