@@ -22,9 +22,10 @@
 #     propose = 提案工具族别名（装配期展开为 5 个 propose_*））
 #   - prompt 文件必须存在（相对 config 文件目录）
 #   - **target_dir 互斥**：任意两个非 executor agent 的 target_dir 不得互为
-#     祖先/相等（Path.is_relative_to 对相等路径返回 True）；例外：两 scope 都
-#     落在提案区 suggestions/ 内可互叠（2026-10-24，immutable 提案 drop zone），
-#     本模板 consolidator/sentinel 同用 suggestions/（与生产一致）。
+#     祖先/相等（Path.is_relative_to 对相等路径返回 True）；例外：机器区 index/
+#     是共享写者面（执行器 + 报告通道共享，ADR-0004），双 scope 均在其中可互叠；
+#     本模板 consolidator/sentinel 同用 index/（与生产一致——提案 = 账本记录零
+#     文件落，target_dir 为名义 scope）。
 #   - alias 全局唯一；report_dir 不得互叠（executor 豁免两项检查）
 #
 # 端口纪律：9889（避开生产 9888）；mock LLM 127.0.0.1:11435（tests/functional/mock_llm.py）。
@@ -45,7 +46,7 @@ background_agents:
     alias: sentinel
     enabled: true
     cron: "0 9 * * 1"                 # 每周心跳（deadline floor；功能测试用 run_once 直跑，不依赖 cron）
-    target_dir: suggestions
+    target_dir: index                  # 名义 scope（纯只读角色，无写工具；与生产口径一致）
     prompt: server/prompts/sentinel.md
     report_dir: .reports/sentinel
     max_rounds: 30
@@ -68,17 +69,14 @@ background_agents:
       temperature: 0.0
 
   # ── consolidator（记忆固化者）───────────────────────────────────────────
-  # target_dir：与 sentinel 同用 suggestions/（2026-10-24 提案区豁免后合法，
-  # 与生产 config.yaml 一致）：提案一次性 + 唯一命名 + 状态机保护，共享无
-  # 互覆盖风险。唯一写动作 = 提案工具族（propose_*，创建账本记录）；suggestions/ 的
-  # 直接写/移动/删除一律被拒（SuggestionsGate）。
-  # 历史：v1 mock 剧本用 write_doc 写提案文件（suggestions/ 在 scope 内 ✓）；
-  # v2 改走 propose 通道（write_doc 进 suggestions/ 已被拒）。
+  # target_dir：index（机器区 = 共享写者面豁免，与生产一致）：提案 = 账本记录、
+  # 零文件落，唯一写动作 = 提案工具族（propose_*，创建账本记录）。
+  # 历史：v1 mock 剧本用 write_doc 写提案文件；v2 起改走 propose 通道（零文件落）。
   - name: "碎片整理（功能测试）"
     alias: consolidator
     enabled: true
     cron: "0 2 * * *"
-    target_dir: suggestions           # 提案区豁免，与 sentinel 共享（见上方注释）
+    target_dir: index                  # 机器区 = 共享写者面豁免，与 sentinel 共享（见上方注释）
     prompt: server/prompts/consolidator.md
     report_dir: .reports/consolidator
     max_rounds: 30

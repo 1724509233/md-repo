@@ -128,31 +128,31 @@ export const ProposalsPage = {
         (!q || String(p.short_title || '').toLowerCase().includes(q)))
     })
 
-    const mini = computed(() => !!state.ppRel)
+    const mini = computed(() => !!state.ppId)
     const selected = computed(() =>
-      items.value.find((p) => p.relpath === state.ppRel) || null)
+      items.value.find((p) => p.id === state.ppId) || null)
 
     function select(p) {
       if (!p) return
       // 再点当前焦点迷你卡 = 滑回 320（toggle 语义，spec S2 笔记②）
-      if (p.relpath === state.ppRel) { emit('pick', null); return }
-      emit('pick', p.relpath)          // 深链与旗标由 app 单点写（hash 纪律同 doc 面）
+      if (p.id === state.ppId) { emit('pick', null); return }
+      emit('pick', p.id)             // 深链与旗标由 app 单点写（hash 纪律同 doc 面）
     }
 
     function step(dir) {
       const list = items.value
       if (!list.length) return
-      const i = list.findIndex((p) => p.relpath === state.ppRel)
+      const i = list.findIndex((p) => p.id === state.ppId)
       const next = list[Math.min(list.length - 1, Math.max(0, i < 0 ? 0 : i + dir))]
-      if (next.relpath === state.ppRel) {
-        const el = document.querySelector('.pp-mt[data-rel="' + CSS.escape(next.relpath) + '"], .pp-card[data-rel="' + CSS.escape(next.relpath) + '"]')
+      if (next.id === state.ppId) {
+        const el = document.querySelector('.pp-mt[data-id="' + next.id + '"], .pp-card[data-id="' + next.id + '"]')
         if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest' }) }
         return
       }
       select(next)
       // 选中卡可见性：滚动就近，不劫持视口；焦点走 preventScroll 键盘铁律
       nextTick(() => {
-        const el = document.querySelector('.pp-mt[data-rel="' + CSS.escape(next.relpath) + '"], .pp-card[data-rel="' + CSS.escape(next.relpath) + '"]')
+        const el = document.querySelector('.pp-mt[data-id="' + next.id + '"], .pp-card[data-id="' + next.id + '"]')
         if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest' }) }
       })
     }
@@ -175,28 +175,28 @@ export const ProposalsPage = {
 
     /* ── 详情面：getProposal 按需读；换卡即清轨迹（懒加载重取） ── */
     const detail = ref(null)
-    async function loadDetail(rel) {
-      if (!rel) return
+    async function loadDetail(id) {
+      if (!id) return
       try {
-        const rec = await api.getProposal(rel)
-        if (state.ppRel === rel) detail.value = rec      // 换卡竞速：过期响应丢
+        const rec = await api.getProposal(id)
+        if (state.ppId === id) detail.value = rec      // 换卡竞速：过期响应丢
       } catch (e) {
         // 记录已不在（他人裁决/清理）——详情落空态，队列刷新自会摘卡
-        if (state.ppRel === rel && state.view === 'proposals') refresh()
+        if (state.ppId === id && state.view === 'proposals') refresh()
       }
     }
-    /* ── 轨迹折叠段：点击开合（懒拉一次；收起不清已取数）。声明先于 ppRel watch——
+    /* ── 轨迹折叠段：点击开合（懒拉一次；收起不清已取数）。声明先于 ppId watch——
        后者 immediate 即触，引用后置声明的 ref 会撞 TDZ（Vue 吞错不上抛=静默残废家族） ── */
     const trail = ref([])
     const trailPrimed = ref(false)
     const trailLoading = ref(false)
     async function toggleTrail() {
       state.ppTrail = !state.ppTrail
-      if (!state.ppTrail || trailPrimed.value || !state.ppRel) return
+      if (!state.ppTrail || trailPrimed.value || !state.ppId) return
       trailPrimed.value = true
       trailLoading.value = true
       try {
-        const d = await api.getProposalTrail(state.ppRel)
+        const d = await api.getProposalTrail(state.ppId)
         trail.value = ((d && d.trail) || []).slice().reverse()   // 端点最新在前 → 展示时间正序
       } catch (e) {
         trailPrimed.value = false                                 // 失败允许再点开重试
@@ -205,7 +205,7 @@ export const ProposalsPage = {
       }
     }
     /* ── 来源三层（spec §5）：source_state 直显 + L1 hover 卡 + L2 整文档列 + L3 ⌘click ──
-       声明先于 ppRel watch（TDZ 家族同律：watch 内要复位来源态）。 */
+       声明先于 ppId watch（TDZ 家族同律：watch 内要复位来源态）。 */
     const srcWide = ref(window.innerWidth >= 1280)          // ≥1280 in-flow 列；1024–1279 浮层
     const srcWideMq = window.matchMedia('(min-width: 1280px)')
     const activeSrcIdx = ref(-1)
@@ -382,8 +382,8 @@ export const ProposalsPage = {
         ppCancel()
       })
     }
-    /* 幽灵面 = 切换帧前的旧队列快照（绝对定位 out-of-flow，旧宽只排版一次）；摘 data-rel
-       防 step() 的 [data-rel] 查询命中克隆（文档序本已居后，双保险）。
+    /* 幽灵面 = 切换帧前的旧队列快照（绝对定位 out-of-flow，旧宽只排版一次）；摘 data-id
+       防 step() 的 [data-id] 查询命中克隆（文档序本已居后，双保险）。
        注意：本函数族内禁写 `return {`——test_template_calls_are_returned 用最后一个
        `return {` 定位 setup 返回表，中途出现会截错表（本函数首版就踩过，勿回潮）。 */
     function ppGhost(oldW) {
@@ -392,7 +392,7 @@ export const ProposalsPage = {
       const g = q.cloneNode(true)
       g.removeAttribute('id')
       g.querySelectorAll('[id]').forEach((n) => n.removeAttribute('id'))
-      g.querySelectorAll('[data-rel]').forEach((n) => n.removeAttribute('data-rel'))
+      g.querySelectorAll('[data-id]').forEach((n) => n.removeAttribute('data-id'))
       g.classList.add('pp-ghost')
       g.setAttribute('aria-hidden', 'true')
       g.style.width = oldW + 'px'
@@ -480,14 +480,14 @@ export const ProposalsPage = {
       document.removeEventListener('click', onSrcDocClick)
       clearTimeout(l1ShowT); clearTimeout(l1HideT)
     })
-    watch(() => state.ppRel, async (rel) => {
+    watch(() => state.ppId, async (id) => {
       detail.value = null
       state.ppTrail = false
       trail.value = []
       trailPrimed.value = false
       srcExtras.value = []
       closeSrc()
-      loadDetail(rel)
+      loadDetail(id)
     }, { immediate: true })
 
     const justText = computed(() => (detail.value && (detail.value.justification || '')).trim())
@@ -602,14 +602,14 @@ export const ProposalsPage = {
        它在「当前筛选不含新状态」时会把焦点甩到列表第一条） ── */
     const busy = ref(false)
     async function adopt() {
-      const rel = state.ppRel
-      if (!rel || busy.value) return
+      const id = state.ppId
+      if (!id || busy.value) return
       busy.value = true
       try {
-        await api.adoptProposal(rel)
+        await api.adoptProposal(id)
         showToast('已采纳 · 执行器即将处理', 'success')
         await refresh()
-        if (state.ppRel === rel) loadDetail(rel)   // 焦点未移也要刷新详情（胶囊按钮随状态收口）
+        if (state.ppId === id) loadDetail(id)   // 焦点未移也要刷新详情（胶囊按钮随状态收口）
       } catch (e) {
         showToast('采纳没成功，请再试一次')
       } finally {
@@ -620,23 +620,23 @@ export const ProposalsPage = {
     /* 驳回：唯一提交通路 = 「确认驳回」钮（IME 红线：textarea 不挂任何回车语义） */
     const rsnTa = ref(null)
     const rejectReason = ref('')
-    watch(() => state.ppReject, (rel) => {
-      if (rel) nextTick(() => { if (rsnTa.value) rsnTa.value.focus({ preventScroll: true }) })
+    watch(() => state.ppReject, (id) => {
+      if (id) nextTick(() => { if (rsnTa.value) rsnTa.value.focus({ preventScroll: true }) })
       else rejectReason.value = ''
     })
-    function openReject() { if (state.ppRel && !busy.value) state.ppReject = state.ppRel }
+    function openReject() { if (state.ppId && !busy.value) state.ppReject = state.ppId }
     function cancelReject() { state.ppReject = null }
     async function confirmReject() {
-      const rel = state.ppReject
+      const id = state.ppReject
       const reason = rejectReason.value.trim()
-      if (!rel || !reason || busy.value) return
+      if (!id || !reason || busy.value) return
       busy.value = true
       try {
-        await api.rejectProposal(rel, reason)
+        await api.rejectProposal(id, reason)
         state.ppReject = null
         showToast('已驳回 · 理由已入轨迹', 'success')
         await refresh()
-        if (state.ppRel === rel) loadDetail(rel)   // 同 adopt：焦点未移也要刷新详情
+        if (state.ppId === id) loadDetail(id)   // 同 adopt：焦点未移也要刷新详情
       } catch (e) {
         showToast('驳回没成功，请再试一次')
       } finally {
@@ -681,7 +681,7 @@ export const ProposalsPage = {
     }
   },
   template: `
-  <div class="pp-cols" :class="{ open: !!state.ppRel }" ref="ppCols">
+  <div class="pp-cols" :class="{ open: !!state.ppId }" ref="ppCols">
     <aside class="pp-queue" :class="{ mini }" ref="ppQueue">
       <!-- 同语队头（让位设计 2026-11-27）：行恒渲染保两态等高（首卡顶零偏移）；钮区 !mini 才现，
            mini 态整行 = 回列表热区（» 钮 .stop 防双触发；backToList 走 pick 空值单写面，旗标归 app） -->
@@ -779,9 +779,9 @@ export const ProposalsPage = {
         <p v-else-if="loading" class="pp-quiet" role="status">正在载入…</p>
         <p v-else-if="loadError" class="pp-quiet pp-err" role="alert">{{ loadError }}</p>
         <p v-else-if="!items.length" class="pp-quiet">暂无提案</p>
-        <button v-if="!mini" v-for="p in items" :key="p.relpath" type="button"
-          class="pp-card" :class="{ sel: p.relpath === state.ppRel }"
-          :data-rel="p.relpath" :title="p.short_title + ' · ' + p.actor"
+        <button v-if="!mini" v-for="p in items" :key="p.id" type="button"
+          class="pp-card" :class="{ sel: p.id === state.ppId }"
+          :data-id="p.id" :title="p.short_title + ' · ' + p.actor"
           @click="select(p)">
           <span class="pp-fmeta">
             <span class="pp-tchip"><span v-html="iconOf(p)"></span>{{ zhOf(p) }}</span>
@@ -792,9 +792,9 @@ export const ProposalsPage = {
           <span class="pp-card-title">{{ p.short_title }}</span>
         </button>
         <!-- 迷你卡（详情开态）：图标 + 状态点 + 短标题单行 + 时间小字；hover title 全名 -->
-        <button v-if="mini" v-for="p in items" :key="p.relpath" type="button"
-          class="pp-mt" :class="{ on: p.relpath === state.ppRel }"
-          :data-rel="p.relpath"
+        <button v-if="mini" v-for="p in items" :key="p.id" type="button"
+          class="pp-mt" :class="{ on: p.id === state.ppId }"
+          :data-id="p.id"
           :title="p.short_title + ' · ' + zhOf(p) + ' · ' + p.actor + ' · ' + (STATUS_LABEL[p.status] || p.status)"
           @click="select(p)">
           <span class="pp-mtop"><span class="pp-mic" v-html="iconOf(p)"></span><span class="pp-mdot" :class="dotOf(p)"></span></span>
@@ -806,7 +806,7 @@ export const ProposalsPage = {
     </aside>
 
     <section class="pp-detail" ref="ppDetail">
-      <p v-if="!state.ppRel" class="pp-empty">从左侧挑一条提案，详情在这里展开</p>
+      <p v-if="!state.ppId" class="pp-empty">从左侧挑一条提案，详情在这里展开</p>
       <template v-else>
         <!-- 移动堆栈返回钮（≤1023 显形，S8）：复位 = 清选中（app 侧同步 hash） -->
         <button type="button" class="pp-back" @click="backToList"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>提案列表</button>
@@ -918,7 +918,7 @@ export const ProposalsPage = {
               <div class="pp-tl" v-for="r in trail" :key="r.seq">
                 <span class="pp-tseq">{{ r.seq }}</span>
                 <span class="pp-top">{{ r.op }}</span>
-                <span class="pp-tmsg">{{ r.source }} · {{ r.path }}<template v-if="trailTime(r)"> · {{ trailTime(r) }}</template></span>
+                <span class="pp-tmsg">{{ r.source }} · {{ r.path || '—' }}<template v-if="trailTime(r)"> · {{ trailTime(r) }}</template></span>
               </div>
             </div>
           </div>

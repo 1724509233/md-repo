@@ -19,10 +19,9 @@ Design notes (verified against the code this mirrors):
 - Proposal records follow ``server/services/proposals.py`` (v2a): the state source is
   the ``proposals`` table in ``<vault>/.sync/ledger.db`` (the four
   authoritative-state tables moved there in the 2026-10-31 ledger-file
-  split); the card relpath
-  ``suggestions/YYYY-MM-DD_<type>_p<id>.md`` (date = creation date,
-  backfilled by --days-ago; ``id`` = the record PK) is a synthetic card
-  identifier — D25: the channel lands no file. The seed inserts the record
+  split). Cards are addressed by their numeric ``id`` (the record PK —
+  spec 2026-12-07: the synthetic relpath card layer is retired; D25: the
+  channel lands no file). The seed inserts the record
   via ``create()`` then drives it to --status through legal ``advance()``
   transitions only (see ``_DRIVE_PATHS``); every step books a
   proposal_transitions row.
@@ -113,8 +112,7 @@ def cmd_proposals(args: argparse.Namespace, vault: Path) -> None:
         now=created.timestamp())
     for step in _DRIVE_PATHS[args.status]:
         rec = P.advance(conn, vault, rec["id"], step, actor=args.actor)
-    print(f"seeded proposal record #{rec['id']} → {rec['relpath']} "
-          f"(status={rec['status']})")
+    print(f"seeded proposal record #{rec['id']} (status={rec['status']})")
 
 
 # ── recall ────────────────────────────────────────────────────────────────
@@ -187,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--actor", required=True, help="acting role, e.g. sentinel/consolidator/human")
     p.add_argument("--days-ago", type=float, default=0.0,
                    help="backfill the creation date by N days (float ok)")
-    p.add_argument("--title", default="seed proposal", help="title (also derives the slug)")
+    p.add_argument("--title", default="seed proposal", help="title (seeded as the record's justification)")
     p.add_argument("--payload-json", default=None,
                    help="payload as a JSON object (entity_index: {entity, attrs}; "
                         "relatedness: {target}; summary: {form, body, assertions?}; "

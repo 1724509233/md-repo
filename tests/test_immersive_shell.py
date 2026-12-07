@@ -348,7 +348,7 @@ def test_mobile_flags_untouched():
 
 
 def test_peek_feed_pure():
-    # Task 7 peekFeed node 行为钉：四模板逐字（proposals N=proposal_paths 长度；kind 标记无 paths 回落「有提案…」——
+    # Task 7 peekFeed node 行为钉：四模板逐字（proposals N=proposal_ids 长度；kind 标记无载荷回落「有提案…」——
     # 2026-11-25 命名纪律：文案统一「提案」）/
     # 普通通知不入栈（要事优先——预览稿场景 8 算式：4 条通知（普通 1 剔除）+ 回复 2 → cap3、more2）/
     # ts 降序 + 跨源 id 去重 / 无 summary 回落 name / 41 字截 40+省略号 / dedupeAppend 同 id 幂等 + cap 挤旧。
@@ -356,7 +356,7 @@ def test_peek_feed_pure():
     js = r"""
 import(%r).then(m=>{
   const dq=(a,b,w)=>{if(a!==b){console.error(w,'got:',JSON.stringify(a),'want:',JSON.stringify(b));process.exit(1)}};
-  const nProp={id:11,name:'记忆整理',status:'ok',summary:'',ts:100,proposal_paths:'["a","b","c"]'};
+  const nProp={id:11,name:'记忆整理',status:'ok',summary:'',ts:100,proposal_ids:'[101,102,103]'};
   const nConflict={id:12,name:'同步',status:'conflict',summary:'',ts:90};
   const nFail={id:13,name:'周报生成',status:'error',summary:'boom',ts:80};
   const nPlain={id:14,name:'实体索引',status:'ok',summary:'quiet run',ts:70};
@@ -364,7 +364,7 @@ import(%r).then(m=>{
                  {id:'run-r2',kind:'reply',text:'理好了。',dest:'chat',ts:75}];
   // 四模板逐字
   dq(m.peekText(nProp),'提案有 3 条，等您拿主意。','proposals N');
-  dq(m.peekText({id:1,name:'记忆整理',status:'ok',kind:'review',proposal_paths:''}),'有提案，等您拿主意。','proposals N-less');
+  dq(m.peekText({id:1,name:'记忆整理',status:'ok',kind:'review',proposal_ids:''}),'有提案，等您拿主意。','proposals N-less');
   dq(m.peekText(nConflict),'有处冲突，两版都留着，您看下。','conflict');
   dq(m.peekText(nFail),'周报生成 自己碰了个钉，要看吗。','failed');
   // 回落链 summary→name + 40 字截断

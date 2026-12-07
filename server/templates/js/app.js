@@ -73,10 +73,11 @@ const state = reactive({
                           //  桌面 mwrap 重塑宽抽屉；移动旗标另路不动）
   view: 'home',           // 沉浸式检索页（spec 2026-11-23 §3/§9）：主区页态 home|doc|search|proposals（search 桌面专属旗标——
                           //  移动三补挡住一切置位路径；proposals 双端皆页态，spec 2026-11-25 §2）；显示优先级 monitoring > search > doc > home 由模板门实现
-  ppRel: null,            // 提案页选中记录（spec 2026-11-25：#prop/{enc(relpath)} 深链单源，app 单点写）
+  ppId: null,             // 提案页选中记录（spec 2026-11-25：#prop/<id> 深链单源，app 单点写；
+                          //  id 寻址——spec 2026-12-07：relpath 合成寻址层退役，数字主键即卡片地址）
   ppFilter: false,        // 提案页筛选浮层旗标（Task 5）
   ppHelp: false,          // 提案页键位帮助浮层旗标（Task 5）
-  ppReject: null,         // 提案页驳回浮层旗标（选中提案的 relpath；Task 5）
+  ppReject: null,         // 提案页驳回浮层旗标（选中提案的 id；Task 5）
   ppTrail: false,         // 提案详情「变更轨迹」折叠展开旗标（Task 5）
   ppSrcOverlay: false,    // 来源列浮层旗标（1024–1279 档，Task 6 写入）
   ppAskId: null,          // 问管家共审上下文提案 id（Task 7 写入 chat 投递）
@@ -227,21 +228,27 @@ function exitSearch() {
   if (state.currentPath) history.replaceState(null, '', docHash(state.currentPath, { edit: !state.previewMode }))
   else if (location.hash) history.replaceState(null, '', location.pathname)
 }
-/* ─── 提案独立页（spec 2026-11-25 §2）：view 与 search 平级，#prop / #prop/{enc(relpath)}。
+/* ─── 提案独立页（spec 2026-11-25 §2）：view 与 search 平级，#prop / #prop/<id>。
    双端皆页态（移动 = S8 堆栈），resize 复位与检索页同纪律。hash 单源写点：openProposals /
    onProposalsPick（j/k 与点卡共用，联动深链）。老 #memory 深链重道至此（兼容钉）。 ─── */
-function openProposals(relpath) {
+function openProposals(id) {
   if (state.view !== 'proposals' && state.monitoring) exitMonitorPage()
   state.view = 'proposals'
-  state.ppRel = relpath || null
+  state.ppId = id || null
   state.ppFilter = false; state.ppHelp = false; state.ppReject = null; state.ppTrail = false
-  history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
+  history.replaceState(null, '', id ? '#prop/' + id : '#prop')
 }
-function onProposalsPick(relpath) {
-  state.ppRel = relpath || null
+function onProposalsPick(id) {
+  state.ppId = id || null
   // 换卡只清选中态浮层（驳回/轨迹）；筛选/帮助是队列级视图态，跨卡保留（spec S5「筛选只动队列」）
   state.ppReject = null; state.ppTrail = false
-  history.replaceState(null, '', relpath ? '#prop/' + encodeURIComponent(relpath) : '#prop')
+  history.replaceState(null, '', id ? '#prop/' + id : '#prop')
+}
+// #prop/<id> 深链读（id 寻址——spec 2026-12-07）：只认数字 id；旧 relpath 深链
+// （#prop/suggestions%2F… 历史 hash）miss = 不选中（spec §6 无垫片；卡片经列表页 p# 编号可达）。
+function propHashId() {
+  const raw = location.hash.startsWith('#prop/') ? location.hash.slice(6) : ''
+  return /^\d+$/.test(raw) ? Number(raw) : null
 }
 // 问管家（spec 2026-11-25 §6）：旗标+模版句注入 AI 输入框（不自动发送）；发送成功由
 // AIChatPanel emit('askConsumed') 清 ppAskId——共审 reminder 只随下一次投递带一次。
@@ -649,7 +656,7 @@ function applyInitialHash() {
   if (location.hash === '#settings') { openSettingsPage(); return }
   if (location.hash === '#memory') { openProposals(); return }   // 老深链重道（兼容钉：不得白屏/落回设置页）
   if (location.hash === '#prop' || location.hash.startsWith('#prop/')) {
-    openProposals(location.hash === '#prop' ? null : decodeURIComponent(location.hash.slice(6)))
+    openProposals(propHashId())
     return
   }
   if (location.hash === '#search') {
@@ -1067,7 +1074,7 @@ export function createApp() {
             state.filePanelOpen = false // resize 切入移动端：关闭移动端面板态（spec §3.5）
             state.view = 'home'         // 三补③（与 watch(isDesktop) 链双保险）：检索页旗标不得携进移动壳
             if (location.hash === '#search') history.replaceState(null, '', location.pathname)
-            if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppRel = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
+            if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppId = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
             state.relOpen = false       // resize 切入移动端：收起关联侧栏（同纪律；sheet 由入口重开）
             state.relSheetOpen = false
           }
@@ -1108,7 +1115,7 @@ export function createApp() {
           state.filePanelOpen = false  // 移动面板同点关闭（与 innerWidth 链双保险，防两开）
           state.view = 'home'          // 三补③（AGENTS 跨断点铁律）：检索页壳随 v-if 卸载同点清零
           if (location.hash === '#search') history.replaceState(null, '', location.pathname)
-          if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppRel = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
+          if (location.hash === '#prop' || location.hash.startsWith('#prop/')) { state.ppId = null; history.replaceState(null, '', location.pathname) }   // 提案页同纪律（spec 2026-11-25 §2）
         } else if (!was && now) {
           state.filePanelOpen = false  // 移动→桌面：移动 overlay 旗标归零（桌面消费端本就不读它，此为复位兜底）
         }
@@ -1130,7 +1137,7 @@ export function createApp() {
         if (location.hash === '#settings') { state.settingsOpen = true; return }  // 深链随时可达（boot 走 applyInitialHash，此为站内/手输路径）
         if (location.hash === '#memory') { openProposals(); return }   // 老深链重道（与 boot 同口径）
         if (location.hash === '#prop' || location.hash.startsWith('#prop/')) {
-          openProposals(location.hash === '#prop' ? null : decodeURIComponent(location.hash.slice(6)))
+          openProposals(propHashId())
           return
         }
         if (location.hash === '#search') {   // 与 boot 同口径（replaceState 纪律下站内导航不产此事件——外链/手输兜底）
@@ -1410,18 +1417,21 @@ export function createApp() {
         await api.markNotificationsRead({ ids: [n.id] })
         state.notifications = state.notifications.filter(x => x.id !== n.id)
         state.unreadCount = Math.max(0, state.unreadCount - 1)
-        // 深链：本次 run 产出的 proposal_paths（JSON 字符串）→ 提案页选中首个提案
-        // （spec 2026-11-25 入口改道，双端统一）
-        let paths = []
+        // 深链：本次 run 产出的 proposal_ids（JSON id 列表）→ 提案页选中首个提案
+        // （spec 2026-11-25 入口改道，双端统一；id 寻址——spec 2026-12-07）
+        let ids = []
         try {
-          paths = n.proposal_paths ? JSON.parse(n.proposal_paths) : []
+          ids = n.proposal_ids ? JSON.parse(n.proposal_ids) : []
         } catch (e) { /* 非 JSON → 退回报告路径 */ }
-        if (Array.isArray(paths) && paths.length) {
-          openProposals(paths[0])   // 通知提案深链 → 提案页选中该记录（spec 2026-11-25 入口改道）
+        // 旧行容错：列值是退役前的 relpath 串（列改名原样保留）——不产无效深链：
+        // 只认数字 id，旧串落到下方报告分支（中性呈现，通知本体照常已读）。
+        const firstId = Array.isArray(ids) ? ids.find((x) => typeof x === 'number') : undefined
+        if (firstId !== undefined) {
+          openProposals(firstId)   // 通知提案深链 → 提案页选中该记录（spec 2026-11-25 入口改道）
           return
         }
         // 深链：本次 run 写出的报告渠道文件（index/reports/**，JSON 字符串）→ 按文档打开
-        // （proposal_paths 为空时才走到这里，由上方 return 保证；报告面退役，报告留监控页口径）
+        // （proposal_ids 无数字 id 时才走到这里，由上方 return 保证；报告面退役，报告留监控页口径）
         let rpaths = []
         try {
           rpaths = n.report_paths ? JSON.parse(n.report_paths) : []

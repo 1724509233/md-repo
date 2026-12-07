@@ -6,11 +6,12 @@ same way ``server/main.py`` loads it (``load_background_agents``).
 
 Minimal invocation notes (the dependencies run_once needs, verified):
 
-1. DB: ``run_once``'s tools resolve the connections lazily via
-   ``server.vault.db.conn.get_index_conn()`` / ``get_ledger_conn()`` — in
-   production ``main.py`` registers the pair. A standalone run MUST register
-   the same connections or recall_stats/recent_changes/proposal tools
-   return "database not available".
+1. DB: card 11 (案 β) — DB access is threaded EXPLICITLY: ``run_once`` takes
+   ``db_conn``/``ledger_conn`` and flows them into every ToolContext (lazy
+   registry fetch is banned inside tools). A standalone run MUST pass the pair
+   here (the scheduler binds them in production) or recall_stats/
+   recent_changes/proposal tools go red at ``None``; the ``db_conn.init``
+   registration below still serves the runtime's own ledger flush path.
 2. hooks: optional — ``InAppHook(conn)`` is the production notification sink
    (notifications table row for the Web UI bell); pass [] to skip.
 3. runtime_cls: not needed — default LoopRuntime talks to the configured
@@ -22,7 +23,7 @@ Usage:
     python -m tests.functional.run_sentinel_once --config config.fun.yaml
 
 Exit code: 0 iff the run finished ok with observable output — at least one
-proposal record for this run (DB lookup by the run's proposal relpaths —
+proposal record for this run (DB lookup by the run's proposal ids —
 v2 state source), or a non-empty agent summary (v2 sentinel: read-only
 governance report, it files no proposals), else 1.
 """
@@ -80,18 +81,20 @@ def main(argv: list[str] | None = None) -> int:
     migrate_ledger(conn, ledger_path)
     db_conn.init(conn, ledger_conn)
 
-    report = asyncio.run(run_once(cfg, vault, hooks=[InAppHook(conn)]))
+    report = asyncio.run(run_once(cfg, vault, hooks=[InAppHook(conn)],
+                                  db_conn=conn, ledger_conn=ledger_conn))
 
-    # v2a: report.proposal_paths are the run's proposal RECORD relpaths
-    # (DB = state source; the records have no backing file).
+    # v2a: report.proposal_ids are the ids of the proposal RECORDS this run
+    # produced (DB = state source; the records have no backing file —
+    # id addressing, spec 2026-12-07).
     recs = []
-    for rel in report.proposal_paths:
-        p = proposals.record_by_relpath(ledger_conn, rel)
+    for rec_id in report.proposal_ids:
+        p = proposals.record(ledger_conn, rec_id)
         if p is None:
-            print(f"error: no proposal record for {rel}", file=sys.stderr)
+            print(f"error: no proposal record for #{rec_id}", file=sys.stderr)
             return 1
         recs.append({
-            "relpath": rel, "type": p["type"], "status": p["status"],
+            "id": rec_id, "type": p["type"], "status": p["status"],
             "actor": p["actor"],
             "run_id": p["run_id"],
             "payload": p["payload"],

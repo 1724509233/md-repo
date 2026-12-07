@@ -4,17 +4,18 @@
 // 分类判据（读 /api/notifications 回包字段，后端零新增）：
 //   conflict ← status/kind === 'conflict'（当前无此类通知源——同步冲突以 .conflict- 文件存在，
 //     模板先行钉死，供未来通知化直用；前端消费面见 app.js onPeekPick 的映射备案）；
-//   proposals ← proposal_paths JSON 数组非空（N = 数组长度；kind 标记 review/proposals 但无 paths
+//   proposals ← proposal_ids JSON 数组非空（N = 数组长度；kind 标记 review/proposals 但载荷空
 //     → 回落「有提案，等您拿主意。」——读面 list_notifications 不带 kind 列，此支为防御）；
 //   failed ← status ∈ error|timeout|round_limit（bgagent 运行失败）；
 //   其余（普通 ok 报告 / collapsed）不入栈——要事优先（spec §4A 内容源，预览稿场景 8 算式）。
 // 文案红线：全中文、管家语气（沉稳不卖萌无 emoji）、禁 Python 串 API（casefold 事故家族）。
 
-function parsePaths(n) {
-  // proposal_paths：JSON 数组字符串（'' = 无）；畸形/非数组 → null（不误判 proposals）
-  if (!n || typeof n.proposal_paths !== 'string' || !n.proposal_paths) return null
+function parseIds(n) {
+  // proposal_ids：JSON 数组字符串（'' = 无）；畸形/非数组 → null（不误判 proposals）。
+  // 旧行列值是退役前的 relpath 串（列改名原样保留）——仍算提案通知，N 按条数计（文案只报数，不产深链）。
+  if (!n || typeof n.proposal_ids !== 'string' || !n.proposal_ids) return null
   try {
-    const a = JSON.parse(n.proposal_paths)
+    const a = JSON.parse(n.proposal_ids)
     return Array.isArray(a) && a.length ? a : null
   } catch (e) {
     return null
@@ -24,7 +25,7 @@ function parsePaths(n) {
 export function peekKind(n) {
   if (!n) return 'plain'
   if (n.status === 'conflict' || n.kind === 'conflict') return 'conflict'
-  if (parsePaths(n)) return 'proposals'
+  if (parseIds(n)) return 'proposals'
   if (n.status === 'error' || n.status === 'timeout' || n.status === 'round_limit') return 'failed'
   if (n.kind === 'review' || n.kind === 'proposals') return 'proposals'
   return 'plain'
@@ -43,8 +44,8 @@ export function peekText(n) {
   const k = peekKind(n)
   if (k === 'conflict') return '有处冲突，两版都留着，您看下。'
   if (k === 'proposals') {
-    const paths = parsePaths(n)
-    if (paths) return '提案有 ' + paths.length + ' 条，等您拿主意。'
+    const ids = parseIds(n)
+    if (ids) return '提案有 ' + ids.length + ' 条，等您拿主意。'
     return '有提案，等您拿主意。'
   }
   if (k === 'failed') return String(n.name || '') + ' 自己碰了个钉，要看吗。'

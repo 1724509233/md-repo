@@ -142,8 +142,8 @@ export const MonitorPage = {
     }))
 
     // ─── ② 异常清单 = status failed（红边卡只在 failed > 0 时强调）；
-    //     行尾 trail 摘要 = 列表项新字段 trail（最新 3 条 {seq,ts,source,op,path}，fixer 车道交付中，
-    //     缺省 → 空，不用 mock 文案顶替）；trail_count > 3 → 尾注「共 N 条」─────
+    //     行尾 trail 摘要 = 列表项新字段 trail（最新 3 条 {seq,ts,source,op}，executor
+    //     batch 行带 path；缺省 → 空，不用 mock 文案顶替）；trail_count > 3 → 尾注「共 N 条」─────
     const failedCount = computed(() => byStatus.value.failed || 0)
      const anomalies = computed(() =>
       (state.memoryProposals || [])
@@ -161,7 +161,7 @@ export const MonitorPage = {
     const alertFresh = ref(false)
     let alertT = null
     watch(anomalies, (list) => {
-      const set = new Set(list.map(p => p.relpath))
+      const set = new Set(list.map(p => p.id))
       if (alertBase === null) { alertBase = set; return }
       const grew = [...set].some(r => !alertBase.has(r))
       if (grew) {
@@ -453,18 +453,18 @@ export const MonitorPage = {
             <div class="mc-h"><span class="mc-t">异常清单</span>
               <span v-if="failedCount > 0" class="alert-pill" :class="{ 'mp-pill-pop': alertFresh }">{{ failedCount }} failed</span></div>
             <template v-if="anomalies.length">
-              <div v-for="a in anomalies" :key="a.relpath" class="ano-row"
+              <div v-for="a in anomalies" :key="a.id" class="ano-row"
                 :style="{ borderColor: 'color-mix(in srgb, var(--st-error) 35%, var(--line))' }">
                 <div class="ano-top">
                   <span class="tchip"><span v-html="typeIcons[a.type] || typeIconDefault"></span>{{ a.type || 'unknown' }}</span>
                   <span class="spill failed" style="font-size:9.5px;padding:1px 7px">failed</span>
-                  <span class="tt" :title="a.relpath">{{ a.title }}</span>
+                  <span class="tt" :title="'#' + a.id">{{ a.title }}</span>
                   <span class="dt" v-if="a.dt">{{ a.dt }}</span>
                 </div>
                 <div v-if="a.trail.length" class="trail-mini">
                   <div v-for="t in a.trail" :key="t.seq" class="tline">
                     <span class="op">#{{ t.seq }} · {{ t.source }}</span>
-                    <span class="tp" :title="t.op + ' · ' + t.path">{{ t.op }} · {{ t.path }}</span>
+                    <span class="tp" :title="t.op + ' · ' + (t.path || '—')">{{ t.op }} · {{ t.path || '—' }}</span>
                   </div>
                   <span v-if="a.trail_count > 3" class="tcount">共 {{ a.trail_count }} 条</span>
                 </div>
@@ -595,7 +595,7 @@ export const MonitorPage = {
           <div class="mcard full mm-card">
             <div class="mc-h"><span class="mc-t">采纳提案</span></div>
             <div v-if="finals.length" class="rev-rows">
-              <div v-for="(p, i) in finals" :key="p.relpath + '|' + (p.created || p.id || i)" class="rev-row">
+              <div v-for="(p, i) in finals" :key="p.id" class="rev-row">
                 <div class="f-meta"><span class="tchip"><span v-html="typeIcons[p.type] || typeIconDefault"></span>{{ p.type || 'unknown' }}</span><span class="rev-time">{{ p.mergedDisp || '—' }}</span></div>
                 <div class="f-title" :title="p.title">{{ p.title }}</div>
               </div>

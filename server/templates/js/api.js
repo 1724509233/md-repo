@@ -268,22 +268,22 @@ export const api = {
     return res.json()
   },
 
-  /** GET /api/memory/proposals — 全部提案（frontmatter 字段；解析失败为 malformed 项，不 500） */
+  /** GET /api/memory/proposals — 全部提案（ledger 记录，id 寻址；排序服务端定） */
   async getMemoryProposals() {
     const res = await fetch('/api/memory/proposals')
     if (!res.ok) throw new Error(`memory/proposals → ${res.status}`)
     return res.json()
   },
 
-  /** POST /api/memory/proposals/{relpath}/adopt — 采纳（awaiting_review → adopted，actor human） */
-  async adoptProposal(relpath) {
-    const res = await fetch(_proposalUrl(relpath, 'adopt'), { method: 'POST' })
+  /** POST /api/memory/proposals/{id}/adopt — 采纳（awaiting_review → adopted，actor human） */
+  async adoptProposal(id) {
+    const res = await fetch(_proposalUrl(id, 'adopt'), { method: 'POST' })
     return _jsonOrDetail(res)
   },
 
-  /** POST /api/memory/proposals/{relpath}/reject — 驳回（reason 必填；服务端空 reason 亦 400） */
-  async rejectProposal(relpath, reason) {
-    const res = await fetch(_proposalUrl(relpath, 'reject'), {
+  /** POST /api/memory/proposals/{id}/reject — 驳回（reason 必填；服务端空 reason 亦 400） */
+  async rejectProposal(id, reason) {
+    const res = await fetch(_proposalUrl(id, 'reject'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason })
@@ -291,15 +291,15 @@ export const api = {
     return _jsonOrDetail(res)
   },
 
-  /** GET /api/memory/proposals/{relpath}/trail — change_log 轨迹（seq/ts/source/op/path，最新在前） */
-  async getProposalTrail(relpath) {
-    const res = await fetch(_proposalUrl(relpath, 'trail'))
+  /** GET /api/memory/proposals/{id}/trail — 轨迹（状态迁移行 seq/ts/source/op；executor batch 行带 path；最新在前） */
+  async getProposalTrail(id) {
+    const res = await fetch(_proposalUrl(id, 'trail'))
     return _jsonOrDetail(res)
   },
 
-  /** GET /api/memory/proposals/{relpath} — 记录读取（详情面摘录 body = justification；D25 无投影文件） */
-  async getProposal(relpath) {
-    const res = await fetch(_proposalUrl(relpath))
+  /** GET /api/memory/proposals/{id} — 记录读取（详情面摘录 body = justification；D25 无投影文件） */
+  async getProposal(id) {
+    const res = await fetch(_proposalUrl(id))
     return _jsonOrDetail(res)
   },
 
@@ -435,9 +435,10 @@ async function _settingsFetch(url, init) {
   return { status: res.status, data }
 }
 
-/** 提案 URL：relpath 形如 suggestions/2026-10-21_x.md，逐段编码；suffix 省略 = 记录读取端点 */
-function _proposalUrl(relpath, suffix) {
-  const base = '/api/memory/proposals/' + relpath.split('/').map(encodeURIComponent).join('/')
+/** 提案 URL：id = 提案主键（p# 编号，数字）；suffix 省略 = 记录读取端点。
+ *  无垫片（spec 2026-12-07 §6）：旧 relpath 前缀无回退——非整数 id 由路由 422 拒。 */
+function _proposalUrl(id, suffix) {
+  const base = '/api/memory/proposals/' + id
   return suffix ? base + '/' + suffix : base
 }
 

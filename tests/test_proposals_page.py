@@ -132,7 +132,7 @@ def test_entry_retarget_locks():
     fabBadges 分解键——现役行为，回归锁。"""
     app = _app()
     seg = app[app.index("async function openNotif"):app.index("function relativeTime")]
-    assert "openProposals(paths[0])" in seg          # proposal_paths → 提案页选中
+    assert "openProposals(firstId)" in seg         # proposal_ids → 提案页选中（旧行 relpath 串不产深链）
     assert "openDoc(rpaths[0])" in seg               # report_paths → 报告按文档打开
     assert "openSettingsPage('memory')" not in app
     assert app.count("#memory") >= 2                 # boot + hashchange 双点
@@ -325,7 +325,7 @@ def test_mobile_stack():
     返回钮复位；≤1023 无来源列形态（T6 已封 display:none）。"""
     page = _comp("ProposalsPage.js")
     css = (TPL / "style.css").read_text(encoding="utf-8")
-    assert "pp-back" in page and 'open: !!state.ppRel' in page
+    assert "pp-back" in page and 'open: !!state.ppId' in page
     assert "@media (max-width: 1023px)" in css
     blk = css[css.index("@media (max-width: 1023px)"):]
     assert "translateX(100%)" in blk and "translateX(0)" in blk, "堆栈推进必须走 transform（禁宽度逐帧）"
@@ -402,7 +402,7 @@ def test_adopt_reject_stays_on_current_detail():
     甩到列表第一条（现场 bug），整个函数随行为废除。"""
     page = _comp("ProposalsPage.js")
     assert "moveFocusNext" not in page
-    assert page.count("if (state.ppRel === rel) loadDetail(rel)") == 2
+    assert page.count("if (state.ppId === id) loadDetail(id)") == 2
 
 
 def test_detail_payload_five_type_templates_exist():
@@ -464,7 +464,7 @@ def test_detail_payload_assert_refs_clickable():
     btn = page[page.index('class="pp-src pp-asrt-ref"'):]
     assert "data-pp-src-toggle" in btn[:300], "断言 ref 钮未登记外点豁免链（浮形态秒关）"
     assert "srcExtras" in page
-    seg = page[page.index("watch(() => state.ppRel"):]
+    seg = page[page.index("watch(() => state.ppId"):]
     assert "srcExtras.value = []" in seg[:600], "换卡未清合成来源项"
 
 
@@ -522,8 +522,8 @@ def test_yield_anim_wiring_and_guards():
                 "prefers-reduced-motion", "min-width: 1024px", "easing: 'linear'",
                 "pp-ghost", "pp-yield-edge", "pp-yield"):
         assert tok in page, f"缺 {tok}"
-    # ghost 克隆摘 data-rel：防 step() 的 [data-rel] 焦点查询命中幽灵克隆
-    assert "removeAttribute('data-rel')" in page
+    # ghost 克隆摘 data-id：防 step() 的 [data-id] 焦点查询命中幽灵克隆
+    assert "removeAttribute('data-id')" in page
     # 无错峰入场（用户拍板 2026-11-27）：锚点在左侧缝，卡不滑不逐张亮——展开零入场、
     # 收起整批同亮；逐张 delay 的参数家族不得复活
     for gone in ("miniStep", "miniCap", "cardStep", "cardCap", "cardDelay", "cardDur"):
