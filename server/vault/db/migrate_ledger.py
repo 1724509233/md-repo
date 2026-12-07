@@ -314,10 +314,12 @@ def retire_card_addressing(index_conn: sqlite3.Connection,
                         "retire_card_addressing: dropping "
                         "proposals.relpath requires SQLite >= 3.35 (this "
                         f"runtime: {sqlite3.sqlite_version}) — upgrade the "
-                        "Python/SQLite runtime, or drop the column manually "
-                        "on a >= 3.35 runtime "
-                        "(ALTER TABLE proposals DROP COLUMN relpath) and "
-                        "reboot"
+                        "Python/SQLite runtime, or do it manually on a "
+                        ">= 3.35 runtime in this exact order: "
+                        "(1) DROP INDEX sidx_proposals_relpath; "
+                        "(2) ALTER TABLE proposals DROP COLUMN relpath — "
+                        "the column drop fails while the index still "
+                        "references it; then reboot"
                     )
                 index_conn.execute(
                     "DROP INDEX IF EXISTS ledger.sidx_proposals_relpath")

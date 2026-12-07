@@ -147,7 +147,8 @@ class PrivacyGate(WriteGate):
 
 
 VAULT_GATES: tuple[WriteGate, ...] = (PrivacyGate(),)
-# vault 不变量：任何能写的通道都不能伪造状态机，无条件应用，通道不可关闭。
+# vault 不变量：隐私界守卫——move 移出隐私目录无条件拒（披露决定归人经
+# Web 控制台），通道不可关闭。
 # （SuggestionsGate 随 suggestions 区退役删除——spec 2026-12-07：区死 +
 # 列删后不变量对象已消失，提案通道 ledger-only。）
 # 通道专属 gate（如 McpExternalGate）定义在各自通道模块，经 ChannelPolicy.gates 注入。

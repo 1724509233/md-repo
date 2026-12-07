@@ -111,8 +111,11 @@ def test_authenticated_gate_passes_any_path(tmp_path):
 
 
 def test_unauthenticated_gate_unchanged(tmp_path):
-    """authenticated=False (default) is byte-equivalent to today's gate: a
-    main-area ask write is still refused with the protocol guidance."""
+    """authenticated=False (default) keeps the unauthenticated-refusal
+    semantics: a main-area ask write is still refused with the protocol
+    guidance. Not byte-equivalent to the pre-retirement gate — the flat
+    refusal (spec 2026-12-07) dropped the old proposal-zone exception, so
+    any path-naming ask call is refused now."""
     gate = McpExternalGate(authenticated=False)
     assert gate.check("write_doc", {"path": "notes/a.md", "content": "x"},
                       ChannelPolicy(tmp_path)) is not None
