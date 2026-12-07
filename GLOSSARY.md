@@ -89,7 +89,7 @@ _Avoid_: recall trigger、recall source（事件名）
 _Avoid_: 记忆固化（v1 显示名）、固化者（v1 称谓）
 
 **矛盾批注**（proofreader）：
-低频次纯 cron 巡查角色（每日 03:30，无 trigger）：read 面宽（search/get_related_docs/read_doc 摸既有笔记对）、产出窄（只产 errata 矛盾卡提案，candidate 为 advisory 候选更正）；人采纳后执行器落增量矛盾卡到 index/errata/，**原文永不改**（精确替换 = 人的 rebase）——机器只批注、不改原文，故不叫「纠错」。与碎片整理共享 target_dir suggestions/（proposals 区豁免 scope 重叠校验）。
+低频次纯 cron 巡查角色（每日 03:30，无 trigger）：read 面宽（search/get_related_docs/read_doc 摸既有笔记对）、产出窄（只产 errata 矛盾卡提案，candidate 为 advisory 候选更正）；人采纳后执行器落增量矛盾卡到 index/errata/，**原文永不改**（精确替换 = 人的 rebase）——机器只批注、不改原文，故不叫「纠错」。与碎片整理共享机器区名义 scope（index/ 共享写者面豁免互叠校验；旧提案区随 spec 2026-12-07 退役）。
 _Avoid_: 纠错（机器不改原文，名字会误导）、校对（v2b 占位称谓，未启用）、proofreader agent
 
 **历史回顾**（narrator）：
@@ -99,11 +99,11 @@ _Avoid_: 叙事者（v1 显示名）
 ### 记忆运行时 · v2 提案与写通道
 
 **propose 工具族**：
-提案通道唯一写入口（v2.1 D25；2026-11-26 按类型拆分为 5 个强类型工具 `propose_entity_index` / `propose_relatedness` / `propose_summary` / `propose_errata` / `propose_reminder`，旧单 `propose` 已删不留桩，白名单字面 `propose` 作家族别名展开）：`propose_*(title, payload, source_refs, justification)`——调用时三段校验（payload 子模型 + per-type source_refs + 越权 verbs 拒绝），报错零落盘（错误串返回 agent，无任何文件/账本写入）；成功 = 提案记录进账本；runner 盖章 actor/run_id/verbs（模型不可自报身份）；零文件落，`suggestions/` 由禁写守卫双保险。MCP 外部通道保持单 `propose` 签名（直连服务层，retired 重定向仍返）。
+提案通道唯一写入口（v2.1 D25；2026-11-26 按类型拆分为 5 个强类型工具 `propose_entity_index` / `propose_relatedness` / `propose_summary` / `propose_errata` / `propose_reminder`，旧单 `propose` 已删不留桩，白名单字面 `propose` 作家族别名展开）：`propose_*(title, payload, source_refs, justification)`——调用时三段校验（payload 子模型 + per-type source_refs + 越权 verbs 拒绝），报错零落盘（错误串返回 agent，无任何文件/账本写入）；成功 = 提案记录进账本；runner 盖章 actor/run_id/verbs（模型不可自报身份）；零文件落（提案区已退役，spec 2026-12-07——记录即全部状态，禁写守卫随区删除）。MCP 外部通道保持单 `propose` 签名（直连服务层，retired 重定向仍返）。
 _Avoid_: 提案（裸动词）、写提案
 
 **提案记录**：
-v2a 提案本体 = 账本库 `proposals` 表一行（payload JSON / source_refs / justification / reject_reason + `proposal_transitions` 变迁历史表）；状态以账本记录为唯一状态源（v1 文件 frontmatter 状态源退役）；`relpath` = 合成寻址标识（确定性命名，背后无文件）；存量 4 条 v1 投影 = 惰性遗留物，不导入、不重投影、不删除。
+v2a 提案本体 = 账本库 `proposals` 表一行（payload JSON / source_refs / justification / reject_reason + `proposal_transitions` 变迁历史表）；状态以账本记录为唯一状态源（v1 文件 frontmatter 状态源退役）；卡片寻址 = 数字 `id`（主键——relpath 合成寻址层已退役，列删除，spec 2026-12-07）；存量 4 条 v1 投影随区退役移入 .trash（30 天可恢复）。
 _Avoid_: 提案文件、suggestion 文件（v1 残留词）
 
 **decide_record**（代码名 `advance`）：
@@ -181,7 +181,7 @@ _Avoid_: ask/allow（取值词）、权限（裸词）
 _Avoid_: 与 permission 混用、自动批准（裸词）
 
 **write gate**（`WriteGate`）：
-channel policy 的第三层：域名/通道写规则，read 工具一律 no-op；`VAULT_GATES` + 通道专属 gates 按序执行，首个非 None 即拒。`VAULT_GATES` = vault 不变量，任何通道不可关闭（现为 `SuggestionsGate`：v2.1 D25 禁写守卫——对 `suggestions/` 子树（任意深度）的一切 ask 工具调用（write/edit/move/delete 任意 op）结构性拒绝，fail-closed；v1 文件级校验钩子 `validate_suggestions_write` 已退役，测试钉住其缺席）；通道专属 gate 定义在通道模块、经 `ChannelPolicy.gates` 注入（如 MCP 的 `McpExternalGate`：主区只读，返回协议指引文案）。
+channel policy 的第三层：域名/通道写规则，read 工具一律 no-op；`VAULT_GATES` + 通道专属 gates 按序执行，首个非 None 即拒。`VAULT_GATES` = vault 不变量，任何通道不可关闭（区退役后仅剩 `PrivacyGate`：move 出隐私界收口——from 命中隐私目录而对应 to 不命中 → 拒绝，spec 2026-11-18 §2.3/§2.4；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07）；通道专属 gate 定义在通道模块、经 `ChannelPolicy.gates` 注入（如 MCP 的 `McpExternalGate`：主区只读，返回协议指引文案）。
 _Avoid_: gate（裸词）、check、门禁（裸词）
 
 **write_source**：

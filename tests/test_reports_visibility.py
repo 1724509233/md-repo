@@ -1,12 +1,12 @@
 """Machine-zone visibility unification: .reports/ hidden on every surface.
 
-Audit finding: index/ and suggestions/ were hidden from the index/listing
-surfaces (EXCLUDED_INDEX_DIRS) but .reports/ (bgagent framework run reports —
-the body carries full tidy-report text) was in NO backend exclusion set: its
+Audit finding: index/ was hidden from the index/listing surfaces
+(EXCLUDED_INDEX_DIRS) but .reports/ (bgagent framework run reports — the
+body carries full tidy-report text) was in NO backend exclusion set: its
 text entered segments/FTS (agent search_docs + web /api/ai/search leaks),
-list_files listed it, and /api/docs shipped it in the files array (hiding was
-frontend-only, vaultLinks.js). Degraded search (_legacy_rag_search, index.db
-missing/empty/broken) additionally leaked index/ and suggestions/ too.
+list_files listed it, and /api/docs shipped it in the files array (hiding
+was frontend-only, vaultLinks.js). Degraded search (_legacy_rag_search,
+index.db missing/empty/broken) additionally leaked index/ too.
 
 Fix: single source of truth is_hidden_content(parts) in
 server/vault/fs/vault_ops.py — segment-level dot-prefix rule (any segment
@@ -18,6 +18,9 @@ list_files tool, _legacy_rag_search (degraded scan), /api/docs files array.
 Deliberately NOT hidden (by design, pinned in sibling suites): read_doc exact
 path (intentional read-back channel), files/change_log rows (fs/README.md),
 /api/memory/reports* (intentional channel).
+
+（spec 2026-12-07 区退役：旧排除集里的提案区成员已摘除——EXCLUDED_INDEX_DIRS
+缩为 {index}；本文件的 wrong-case/leak 钉相应收敛到机器区口径。）
 
 Files are written in binary mode (Windows newline translation — AGENTS.md).
 """
@@ -92,12 +95,11 @@ def test_iter_vault_md_skips_wrong_case_top_level_index(tmp_path: Path):
     surface (list_files / file_ops / console) lowercases."""
     vault = tmp_path / "vault"
     (vault / ".sync").mkdir(parents=True)
-    # One wrong-case variant per dir name: APFS is case-insensitive, so
-    # Index/ and INDEX/ would collide on the default dev platform.
-    for name in ("Index", "Suggestions"):
-        d = vault / name
-        d.mkdir()
-        (d / "seed.md").write_bytes(LIVE)
+    # Wrong-case variant of the machine zone (APFS is case-insensitive, so
+    # Index/ and INDEX/ would collide on the default dev platform).
+    d = vault / "Index"
+    d.mkdir()
+    (d / "seed.md").write_bytes(LIVE)
     (vault / "root.md").write_bytes(LIVE)
 
     rels = sorted(f.relative_to(vault).as_posix() for f in _iter_vault_md(vault))
@@ -141,11 +143,11 @@ def test_list_files_hides_reports_root_and_nested(tmp_path: Path):
 # ── _legacy_rag_search (degraded scan) — three-way parity with the FTS face ─
 
 
-def test_legacy_rag_search_hides_index_suggestions_reports(tmp_path: Path):
+def test_legacy_rag_search_hides_index_and_reports(tmp_path: Path):
     vault = tmp_path / "vault"
     (vault / "notes").mkdir(parents=True)
     (vault / "notes" / "live.md").write_bytes(LIVE)
-    for leak in ("index/summaries/x.md", "suggestions/p.md",
+    for leak in ("index/summaries/x.md",
                  ".reports/org/r.md", "notes/.reports/org/r.md"):
         p = vault / leak
         p.parent.mkdir(parents=True, exist_ok=True)

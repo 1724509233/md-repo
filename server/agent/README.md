@@ -13,7 +13,7 @@
 | `prompts.py` | `SYSTEM_PROMPT`（从 `server/prompts/system.md` 加载）、时间块 `_build_time_block`、SSE 格式化 `sse()` |
 | `events.py` | `Event(type, data)` — 运行时事件数据类（**注意：非 `server/core/events.py` 进程内事件总线**） |
 | `execute.py` | `execute_tool(name, args, ctx)` — 工具执行门面，只解析注册表实例 |
-| `policy.py` | `ChannelPolicy` 通道能力声明、`validate_tool_call()` 检查单入口（L1/L2/L3）、`VAULT_GATES`（`SuggestionsGate`） |
+| `policy.py` | `ChannelPolicy` 通道能力声明、`validate_tool_call()` 检查单入口（L1/L2/L3）、`VAULT_GATES`（`PrivacyGate`） |
 | `validate.py` | `parse_since()` 等时间解析辅助（旧 `validate_tool_call` 已移入 `policy.py`） |
 | `reminders.py` | `SystemReminder` / `UserReminder` 基类 + `TimeSystemReminder` / `DocPathUserReminder` |
 | `tools/` | 20 个工具（一模块一工具；提案 5 工具共居 `propose_tools.py`）+ `tool.py`（`Tool` 基类 / `DocTool` / `expand_propose_family`）+ `__init__.py`（注册表） |
@@ -51,7 +51,7 @@
 | `AgentSpec.policy` | `policy() -> ChannelPolicy` | 从 spec 派生通道能力（`auto_approve` 刻意不在内——它是 runtime 流程输入，非检查项） |
 | `ChannelPolicy` | `ChannelPolicy(vault_dir, write_scope=None, report_dir=None, gates=())` | frozen dataclass，`validate_tool_call` 的唯一输入 |
 | `validate_tool_call` | `validate_tool_call(name, args, policy) -> str \| None` | L1 schema → L2 语义边界 → L3 gates；返回错误串或 None |
-| `VAULT_GATES` | `tuple[WriteGate, ...] = (SuggestionsGate(),)` | vault 不变量 gate，任何通道不可关 |
+| `VAULT_GATES` | `tuple[WriteGate, ...] = (PrivacyGate(),)` | vault 不变量 gate，任何通道不可关（`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07） |
 | `execute_tool` | `execute_tool(name, args, ctx) -> str` | 工具执行门面（未知工具 → 错误串） |
 | `TOOL_REGISTRY` | `dict[str, Tool]` | 20 个工具，按注册序（= 发给 LLM 的顺序） |
 | `TOOL_ARGS` | `dict[str, type[BaseModel]]` | 每工具的 pydantic 参数模型 |
@@ -121,7 +121,7 @@ validate_tool_call(name, args, spec.policy())   # L1 schema / L2 语义边界 / 
 
 - **L1 pydantic schema**：`{loc}: {msg}` 简单格式（详单回放 + 类型提示在 `Tool.validate`，不重复）。
 - **L2 语义边界**（权威边界）：resolve + vault 内 + 首段非 `.sync` + `write_scope`（仅 ask 工具）+ `report_dir` 禁写。语法层 `_check_md_path`（args-model 校验器）仅做早期失败，**不再是唯一防线**。
-- **L3 gates**：`VAULT_GATES`（vault 不变量，无条件应用、通道不可关）+ `policy.gates`（通道专属，如 MCP 主区只读），按序检查，首个非 None 拒绝。`SuggestionsGate` 拒绝任何 ask 工具对 `suggestions/` 子树的写/移动/删除——提案只能经提案工具族（`propose_*`）建记录，状态迁移走 `proposals.advance`。
+- **L3 gates**：`VAULT_GATES`（vault 不变量，无条件应用、通道不可关）+ `policy.gates`（通道专属，如 MCP 主区只读），按序检查，首个非 None 拒绝。区退役（spec 2026-12-07）后 `VAULT_GATES` 仅剩 `PrivacyGate`（move 出隐私界收口）；提案通道 ledger-only——提案经提案工具族（`propose_*`）建记录，状态迁移走 `proposals.advance`。
 
 ### 写操作归因 + 可逆层
 

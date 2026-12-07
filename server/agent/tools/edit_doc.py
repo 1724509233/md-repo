@@ -40,7 +40,6 @@ class EditDocTool(DocTool):
         fp = ctx.vault_dir / args.path
         if not fp.is_file():
             return self._file_not_found_hint(args.path, ctx.db_conn)
-        # suggestions/ 不变量校验已收拢到 SuggestionsGate（validate 阶段）。
 
         # 可逆层（P1）：写入前捕获全文 pre-image；edit_file 失败（未找到/
         # 多义）时丢弃该快照，不占用/替换本文件的活 pre-image 槽位。

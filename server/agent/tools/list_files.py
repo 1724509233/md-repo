@@ -10,7 +10,7 @@ from .tool import Tool, ToolContext
 
 
 def _index_excluded(f: Path, vault: Path) -> bool:
-    """Hidden from listing: vault top-level suggestions/index system dirs
+    """Hidden from listing: the vault top-level index/ system dir
     (memory-runtime v1) plus any dot-prefixed segment at any depth
     (segment-level dot-prefix rule, see is_hidden_content)."""
     try:

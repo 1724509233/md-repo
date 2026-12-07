@@ -132,4 +132,4 @@ fs/ 无数据库依赖（纯 base 层）
 
 - **锁纪律（摘要，全文见 `db/README.md`）**：`_db_lock`（index 域）与 `_ledger_lock`（四表域）只由 vault.db 具名持锁 mutation 函数在函数内持有；具名持锁函数 = 接口；**`_ledger_lock` 包外零出现**（`tests/test_ledger_import_discipline.py` 钉住）。纯读 helper 无锁（单把非重入锁，读持锁会在锁内调用时同线程死锁）。（db 层重构 spec：`~/md-vault/projects/md-repo/specs/2026-10-10-db-layer-refactor-design.md`）
 - **FTS 失步检测盲区**：`count(*) FROM segments_fts` 检测不到失步，用 `segments_fts_docsize` 行数比对（见上「ensure_indexed 两级启动检查」）。
-- **索引排除目录**：vault 顶层 `suggestions/` 与 `index/` 不做分段/图谱（`files` 表与 `change_log` 仍维护）；遍历另排除 `.sync/`、`.obsidian/`（见 `fs/README.md`）。
+- **索引排除目录**：vault 顶层 `index/` 不做分段/图谱（`files` 表与 `change_log` 仍维护；旧提案区成员随区退役摘除，spec 2026-12-07）；遍历另排除 `.sync/`、`.obsidian/`（见 `fs/README.md`）。

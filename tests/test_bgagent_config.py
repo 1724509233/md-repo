@@ -219,12 +219,12 @@ def test_overlapping_target_dirs_rejected(tmp_path: Path):
         load_background_agents(str(cfg), vault)
 
 
-def test_shared_proposal_zone_allowed(tmp_path: Path):
-    """两 agent scope 都在提案区（suggestions/）→ 允许互叠。
+def test_shared_machine_zone_allowed(tmp_path: Path):
+    """两 agent scope 都在机器区（index/）→ 允许互叠。
 
-    提案是 immutable drop zone（一次性、唯一命名 YYYY-MM-DD_<type>_<slug>.md、
-    状态机保护、执行器消费）——记忆运行时 spec 给 consolidator 和 sentinel
-    同时分配 suggestions/。
+    共享写者面豁免（ADR-0004）：执行器 + 报告通道共享 index/；多个 LLM
+    角色的名义 scope 亦在其中（spec 2026-12-07 区退役后提案角色同迁此
+    口径——旧提案区豁免随区删除）。
     """
     vault = tmp_path / "vault"
     vault.mkdir()
@@ -233,10 +233,10 @@ def test_shared_proposal_zone_allowed(tmp_path: Path):
     body = (
         "server:\n  host: 0.0.0.0\n  port: 9888\n  vault_dir: ./vault\n"
         "background_agents:\n"
-        "  - alias: consolidator\n    cron: \"0 2 * * *\"\n    target_dir: suggestions\n    prompt: prompts/p.md\n"
+        "  - alias: consolidator\n    cron: \"0 2 * * *\"\n    target_dir: index\n    prompt: prompts/p.md\n"
         "    tools: [read_doc, search_docs, list_files, recent_changes]\n"
         "    model:\n      model_id: qwen\n      base_url: http://x\n"
-        "  - alias: sentinel\n    cron: \"0 9 * * 1\"\n    target_dir: suggestions\n    prompt: prompts/p.md\n"
+        "  - alias: sentinel\n    cron: \"0 9 * * 1\"\n    target_dir: index\n    prompt: prompts/p.md\n"
         "    tools: [read_doc, search_docs, list_files, recent_changes]\n"
         "    model:\n      model_id: qwen\n      base_url: http://x\n"
     )
@@ -245,10 +245,9 @@ def test_shared_proposal_zone_allowed(tmp_path: Path):
     assert [a.alias for a in agents] == ["consolidator", "sentinel"]
 
 
-def test_proposal_zone_vs_write_area_containment_still_rejected(tmp_path: Path):
-    """提案区 scope × 可变写区 scope 互叠 → 仍拒绝（豁免仅限两 scope 都在区内）。
-
-    notes/suggestions 不是提案区（vault/suggestions）——防字符串巧合误豁免。
+def test_nested_same_name_not_exempted(tmp_path: Path):
+    """嵌套同名目录（notes/suggestions）× 父写区互叠 → 拒绝：字符串巧合不获
+    豁免（共享写者面豁免仅限两 scope 都在 index/ 机器区内）。
     """
     vault = tmp_path / "vault"
     vault.mkdir()

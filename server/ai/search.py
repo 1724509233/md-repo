@@ -116,7 +116,7 @@ def _legacy_rag_search(vault_dir: str, query: str, top_k: int = 5,
         if ".sync" in md_file.parts or ".obsidian" in md_file.parts or ".trash" in md_file.parts:
             continue
         rel = md_file.relative_to(vault)
-        # 降级态与 FTS 态口径对齐：机器区（顶层 suggestions/index + 任意深度
+        # 降级态与 FTS 态口径对齐：机器区（顶层 index + 任意深度
         # 点前缀段）不进索引，也绝不得从兜底扫描泄漏进搜索结果。
         if is_hidden_content(rel.parts):
             continue

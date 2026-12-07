@@ -9,8 +9,10 @@ Pins (plan Task 3 Step 1, spec §2.3/§2.4):
 - privacy=None / empty dirs → every behavior identical to pre-change
   (lazy-equivalence pins, §4-1).
 - Signature migration (gate.check third arg vault_dir → policy) is pinned
-  by the adapted existing gate suites (test_mcp_gate /
-  test_suggestions_validation), which must stay green.
+  by the adapted existing gate suite (test_mcp_gate), which must stay green.
+- suggestions 区退役（spec 2026-12-07-suggestions-retirement, Task 7）：
+  SuggestionsGate 随区删除——VAULT_GATES 仅留 PrivacyGate；_RESERVED_FIRST
+  摘除提案区成员。
 """
 from __future__ import annotations
 
@@ -21,7 +23,6 @@ import pytest
 from server.agent.policy import (
     ChannelPolicy,
     PrivacyGate,
-    VAULT_GATES,
     validate_tool_call,
 )
 from server.core.privacy import INVISIBLE_MSG, PrivacyConfig
@@ -156,10 +157,23 @@ def test_gate_read_tools_noop(vault_dir, tmp_path):
 
 # ── registration + naming ──────────────────────────────────────────────────
 
-def test_privacy_gate_registered_last():
-    names = [g.name for g in VAULT_GATES]
-    assert names[-1] == "privacy"
-    assert "suggestions" in names
+def test_suggestions_gate_gone():
+    """SuggestionsGate 随区退役删除——VAULT_GATES 仅留 PrivacyGate（区死 +
+    列删后不变量对象已消失，spec 2026-12-07 §5；残余风险备案 = 幻觉写入
+    只余 ask 确认门，显式化钉在 test_proposals.py）。"""
+    import server.agent.policy as p
+    assert not hasattr(p, "SuggestionsGate")
+    # brief 伪码 `VAULT_GATES == (PrivacyGate,)` 的忠实形态：实例元组只能
+    # 按类型断言（无 __eq__ 的类/实例比较恒 False）。
+    assert len(p.VAULT_GATES) == 1
+    assert isinstance(p.VAULT_GATES[0], p.PrivacyGate)
+
+
+def test_privacy_dirs_no_longer_reserve_suggestions():
+    """_RESERVED_FIRST 摘除提案区成员（区死，保留无意义）——
+    parse_privacy_dirs 不再拒该条目（旧拒 = ValueError）。"""
+    from server.core.privacy import parse_privacy_dirs
+    assert parse_privacy_dirs(["suggestions"]) == ("suggestions",)
 
 
 # ── lazy-equivalence pins: privacy=None / 空名单 → 全部行为如旧 ─────────────

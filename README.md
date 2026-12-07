@@ -354,7 +354,7 @@ MCP server 是 OpenCode 启动时拉起的长驻进程，改完配置或代码�
 │   ├── ai/                   # 检索与对话包：search.py（rag_search，空索引显式降级 legacy）· chat.py（chat_stream）· rerank.py
 │   ├── mcp_server.py         # MCP stdio server（6 工具 + 写 token 门；R6 身份注入点之一）
 │   ├── config/               # YAML 配置解析包——纯 loader、只存 raw（工具白名单校验倒置在 agent 侧，装配点 fail-fast）
-│   ├── core/                 # 真 sink（imports=∅）：events 总线 · privacy · sync_lock · logrotate · types（FileEntry/ModelConfig）· constants（PROPOSALS_DIR 等）· move_pairing（移动配对纯函数）
+│   ├── core/                 # 真 sink（imports=∅）：events 总线 · privacy · sync_lock · logrotate · types（FileEntry/ModelConfig）· constants（VALID_TYPES/PROPOSE_FAMILY 等）· move_pairing（移动配对纯函数）
 │   ├── vault/                # 索引子系统（namespace 包，根 shim 已物理退役+反复活钉）：db/（SQLite+FTS5+图谱+账本表，R1 SQL 唯一驻地）· fs/（切块+链接解析+vault_ops）· orchestration/（indexer+refs+file_ops）· watcher.py（事件泵，scan()/observe() 两段）
 │   ├── agent/                # LLM agent：tools/（15 工具，一模块一工具 + 白名单校验器）· policy（validate_tool_call 单入口）· runtime · session · prompts · reminders
 │   ├── bgagent/              # 后台 agent：scheduler（cron+事件arming）· runner · notify · readback · executor（确定性框架角色）

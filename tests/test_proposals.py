@@ -4,11 +4,12 @@ Covers: create/advance/process record semantics, legal/illegal
 transitions, authorization dispatch (auto vs review), expire_overdue
 (created_at-based), the record queries (scan/record/records_by_run),
 invariant 5 (v2a, D25): the proposal channel lands zero files (create +
-the full advance sequence → suggestions/ zero-change + zero change_log
+the full advance sequence → zero file landing + zero change_log
 rows — the record + proposal_transitions are the whole state), and the
 propose tool family validation (invariant 4: malformed payload → zero disk
-writes; privileged verb → rejection; direct suggestions/ writes are
-rejected by the vault gate).
+writes; privileged verb → rejection). 区退役（spec 2026-12-07, Task 7）：
+SuggestionsGate 已删——退役区名路径只是普通路径，直写不再被 gate 拒
+（残余风险备案显式化：幻觉写入只余 ask 确认门）。
 """
 from __future__ import annotations
 
@@ -715,28 +716,36 @@ def test_propose_summary_report_refs_rejected(vault_dir, ledger_conn):
     assert ledger_conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0
 
 
-def test_write_doc_into_suggestions_rejected(vault_dir):
-    """Direct file writes into suggestions/ are rejected at the vault gate,
-    with an error pointing at the propose tool (inv-4, guard half)."""
-    err = validate_tool_call(
+def test_write_doc_into_suggestions_no_longer_rejected(vault_dir):
+    """spec 2026-12-07 区退役（Task 7）：SuggestionsGate 已删——suggestions/
+    不再是领地，validate_tool_call 对该路径放行（残余风险备案显式化：
+    模型幻觉写入只余 ask 确认门，spec §5）。"""
+    assert validate_tool_call(
         "write_doc",
         {"path": "suggestions/2026-10-26_summary_x.md", "content": "x"},
         ChannelPolicy(vault_dir),
-    )
-    assert err is not None
-    assert "propose" in err
-    assert not (vault_dir / "suggestions").is_dir()
+    ) is None
 
 
-def test_move_docs_into_suggestions_rejected(vault_dir):
-    err = validate_tool_call(
+def test_move_docs_into_suggestions_no_longer_rejected(vault_dir):
+    """同上：移入已退役区名只是普通 move，无 gate 拒绝。"""
+    assert validate_tool_call(
         "move_docs",
         {"moves": [{"from_path": "notes/a.md",
                     "to_path": "suggestions/b.md"}]},
         ChannelPolicy(vault_dir),
-    )
-    assert err is not None
-    assert "propose" in err
+    ) is None
+
+
+# ── v1 API retired（随 test_suggestions_validation.py 删除迁入）────────────
+
+def test_v1_content_hook_retired():
+    """The file-frontmatter API is gone: no validate_suggestions_write, no
+    parse_proposal/create_proposal (record semantics replaced them)."""
+    assert not hasattr(proposals, "validate_suggestions_write")
+    assert not hasattr(proposals, "parse_proposal")
+    assert not hasattr(proposals, "create_proposal")
+    assert not hasattr(proposals, "_created_ts")
 
 
 # ── id 寻址（spec 2026-12-07-suggestions-retirement：relpath 列退役，

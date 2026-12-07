@@ -139,9 +139,10 @@ def test_live_edges_dead_endpoint_filter(vault_dir, ledger_conn):
 # ── 3. derived guardrails (invariant 6) ──────────────────────────────────
 
 def test_is_derived_first_segment_single_source(vault_dir):
-    """derived 判定 = 首段 ∈ EXCLUDED_INDEX_DIRS（与 v1 索引排除同一集合）。"""
+    """derived 判定 = 首段 ∈ EXCLUDED_INDEX_DIRS（与索引排除同一集合）。"""
     assert is_derived(vault_dir, "index/entities.md")
-    assert is_derived(vault_dir, "suggestions/x.md")
+    # 区退役（spec 2026-12-07）：排除集缩为 {index}——退役区名不再是 derived。
+    assert not is_derived(vault_dir, "suggestions/x.md")
     # Deeper same-named dirs are user content (the v1 exclusion rule).
     assert not is_derived(vault_dir, "notes/index.md")
     assert not is_derived(vault_dir, "index.md")  # a top-level FILE, not a dir

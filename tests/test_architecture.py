@@ -703,3 +703,14 @@ def test_detector_r7_closing_wrap_synthetic() -> None:
         "def _open(v):\n"
         "    return contextlib.closing(open_index_db(v))\n")
     assert _r7_unwrapped_calls(good) == []
+
+
+# --------------------------------------------------------------------------
+# suggestions 区退役除名钉（spec 2026-12-07-suggestions-retirement, Task 7）
+# --------------------------------------------------------------------------
+
+def test_proposals_dir_constant_gone() -> None:
+    """PROPOSALS_DIR 常量随区退役删除——提案通道 ledger-only，目录名不再
+    有单一真源（除名波；字面量零残留钉见 test_suggestions_literal.py）。"""
+    from server.core import constants
+    assert not hasattr(constants, "PROPOSALS_DIR")

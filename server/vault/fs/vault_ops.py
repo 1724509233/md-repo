@@ -6,15 +6,14 @@ import re
 from collections.abc import Iterable, Iterator
 from pathlib import Path, PurePath
 
-from ...core.constants import PROPOSALS_DIR
-
 # Vault top-level directories excluded from segmentation/graph indexing and
-# the document tree (memory-runtime v1): pending-review material is not
-# memory, and the entity index is a rebuildable derivative. Only the top
-# level is matched — deeper dirs named the same are user content.
-# "index" stays a literal on card 15: it has no constant source anywhere
+# the document tree (memory-runtime v1): the entity index is a rebuildable
+# derivative. Only the top level is matched — deeper dirs named the same are
+# user content. "index" stays a literal: it has no constant source anywhere
 # (the machine zone name is not carried in a constant by any consumer).
-EXCLUDED_INDEX_DIRS = frozenset({PROPOSALS_DIR, "index"})
+# (The former proposals-zone member was retired with the zone — spec
+# 2026-12-07-suggestions-retirement: the set shrinks to {index}.)
+EXCLUDED_INDEX_DIRS = frozenset({"index"})
 
 # Machine-zone content is hidden from the index / listing / API surfaces by a
 # segment-level dot-prefix rule (see is_hidden_content): any path segment
@@ -209,7 +208,7 @@ def edit_file(vault_dir: Path, path: str, old_string: str, new_string: str) -> s
 def _iter_vault_md(vault_dir: Path) -> Iterator[Path]:
     """Yield all .md files in vault, skipping .sync/, .obsidian/ and .trash/.
 
-    Also skips the top-level suggestions/ and index/ directories
+    Also skips the top-level index/ directory
     (memory-runtime v1 index exclusion — see EXCLUDED_INDEX_DIRS) and
     dot-prefixed segments at any depth (segment-level dot-prefix rule,
     see is_hidden_content).

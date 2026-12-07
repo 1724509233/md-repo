@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from croniter import croniter
 
-from ..core.constants import (PROPOSALS_DIR, PROPOSE_ALIAS, PROPOSE_FAMILY)
+from ..core.constants import (PROPOSE_ALIAS, PROPOSE_FAMILY)
 from ..core.types import ModelConfig
 from .ai import parse_sampling
 
@@ -393,10 +393,11 @@ def load_background_agents(config_path: str, vault_dir: Path) -> list[Background
         dupes = sorted({x for x in aliases if aliases.count(x) > 1})
         raise ValueError(f"duplicate background agent alias: {', '.join(dupes)}")
 
-    # 共享写者面：suggestions/（提案区，零文件落）与 index/（机器区：执行器 +
-    # 报告通道共享，ADR-0004）— 双 scope 均在其中 = 豁免互叠检查
-    proposals_zone = vault_resolved / PROPOSALS_DIR
-    shared_zones = (proposals_zone, vault_resolved / "index")
+    # 共享写者面：index/（机器区：执行器 + 报告通道共享，ADR-0004）——
+    # 双 scope 均在其中 = 豁免互叠检查（旧提案区豁免随区退役删除，
+    # spec 2026-12-07-suggestions-retirement：提案角色的名义 scope 同迁
+    # index/ 口径，见 config.example.yaml）
+    shared_zones = (vault_resolved / "index",)
 
     for i in range(len(agents)):
         for j in range(i + 1, len(agents)):
@@ -407,8 +408,6 @@ def load_background_agents(config_path: str, vault_dir: Path) -> list[Background
                 continue
             a, b = agents[i].target_dir, agents[j].target_dir
             if a.is_relative_to(b) or b.is_relative_to(a):
-                if a.is_relative_to(proposals_zone) and b.is_relative_to(proposals_zone):
-                    continue
                 if any(a.is_relative_to(z) and b.is_relative_to(z) for z in shared_zones):
                     continue
                 raise ValueError(

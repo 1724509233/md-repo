@@ -421,9 +421,10 @@ def test_escalation_unknown_action_raises(tmp_path: Path):
         load_background_agents(str(cfg_file), tmp_path)
 
 
-def test_two_agents_same_target_dir_suggestions_passes(tmp_path: Path):
-    """Two proposal-zone agents (both ``target_dir: suggestions``) are exempt
-    from the scope-overlap check and both load clean."""
+def test_two_agents_same_target_dir_machine_zone_passes(tmp_path: Path):
+    """Two agents sharing the machine-zone scope (both ``target_dir: index``)
+    are exempt from the scope-overlap check and both load clean（共享写者面
+    豁免；旧提案区豁免随区退役删除，spec 2026-12-07）."""
     (tmp_path / "prompt_a.md").write_text("a", encoding="utf-8")
     (tmp_path / "prompt_b.md").write_text("b", encoding="utf-8")
     cfg_file = tmp_path / "config.yaml"
@@ -431,7 +432,7 @@ def test_two_agents_same_target_dir_suggestions_passes(tmp_path: Path):
         "background_agents:\n"
         "  - alias: a\n"
         "    cron: '0 3 * * *'\n"
-        "    target_dir: suggestions\n"
+        "    target_dir: index\n"
         "    prompt: prompt_a.md\n"
         "    report_dir: .reports/a\n"
         "    tools: [read_doc, propose]\n"
@@ -440,7 +441,7 @@ def test_two_agents_same_target_dir_suggestions_passes(tmp_path: Path):
         "      model_id: m\n"
         "  - alias: b\n"
         "    cron: '0 4 * * *'\n"
-        "    target_dir: suggestions\n"
+        "    target_dir: index\n"
         "    prompt: prompt_b.md\n"
         "    report_dir: .reports/b\n"
         "    tools: [read_doc, propose]\n"
@@ -455,9 +456,10 @@ def test_two_agents_same_target_dir_suggestions_passes(tmp_path: Path):
 
 def test_five_role_config_loads_clean(tmp_path: Path):
     """A 5-role memory-runtime config (consolidator + proofreader sharing
-    ``suggestions/``, executor, sentinel, narrator) loads clean. The executor
-    role (``is_executor: true``) is exempt from the tools/verbs legal layer,
-    so it declares neither."""
+    the ``index/`` machine zone — nominal scope for propose-only roles,
+    spec 2026-12-07 区退役; executor, sentinel, narrator) loads clean. The
+    executor role (``is_executor: true``) is exempt from the tools/verbs
+    legal layer, so it declares neither."""
     for name in ("consolidator", "proofreader", "executor", "sentinel", "narrator"):
         (tmp_path / f"prompt_{name}.md").write_text(name, encoding="utf-8")
     cfg_file = tmp_path / "config.yaml"
@@ -467,7 +469,7 @@ def test_five_role_config_loads_clean(tmp_path: Path):
         "background_agents:\n"
         "  - alias: consolidator\n"
         "    cron: '0 2 * * *'\n"
-        "    target_dir: suggestions\n"
+        "    target_dir: index\n"
         "    prompt: prompt_consolidator.md\n"
         "    report_dir: .reports/consolidator\n"
         "    tools: [read_doc, search_docs, list_files, recent_changes, get_related_docs, propose]\n"
@@ -476,7 +478,7 @@ def test_five_role_config_loads_clean(tmp_path: Path):
         "      model_id: m\n"
         "  - alias: proofreader\n"
         "    cron: '30 3 * * *'\n"
-        "    target_dir: suggestions\n"
+        "    target_dir: index\n"
         "    prompt: prompt_proofreader.md\n"
         "    report_dir: .reports/proofreader\n"
         "    tools: [read_doc, search_docs, list_files, get_related_docs, propose_errata]\n"
@@ -671,9 +673,9 @@ def test_privacy_dirs_parses_and_dedupes(tmp_path: Path) -> None:
     "",                  # 空串
     ".sync",             # 系统目录首段
     ".trash",
-    "suggestions",
     ".sync\\x",          # 反斜杠形（首段 .sync）
-    "suggestions\\y",
+    # 区退役（spec 2026-12-07）：提案区不再是保留首段——"suggestions" 条目
+    # 放行钉在 test_privacy_gates.py::test_privacy_dirs_no_longer_reserve_suggestions。
 ])
 def test_privacy_dirs_invalid_entry_rejected(tmp_path: Path, entry: str) -> None:
     """config 校验拒绝清单（每个非法形态一个 parametrize；spec §2.1）。"""

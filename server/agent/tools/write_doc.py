@@ -28,7 +28,6 @@ class WriteDocTool(Tool):
 
         fp = ctx.vault_dir / args.path
         existed = fp.is_file()
-        # suggestions/ 不变量校验已收拢到 SuggestionsGate（validate 阶段）。
         fp.parent.mkdir(parents=True, exist_ok=True)
 
         new_bytes = args.content.encode("utf-8")

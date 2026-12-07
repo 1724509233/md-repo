@@ -216,8 +216,8 @@ def register(app, ctx) -> None:
 
     @app.get("/api/docs")
     async def list_docs(request: Request):
-        # memory-runtime v1: suggestions/index are system dirs — neither the
-        # document tree nor its file list may surface them (top-level match
+        # memory-runtime v1: index/ is the machine-zone system dir — neither
+        # the document tree nor its file list may surface it (top-level match
         # only; deeper same-named dirs are user content). Dot-prefixed segments
         # are hidden at any depth (segment-level dot-prefix rule, see
         # is_hidden_content) — the backend filter is authoritative, the
@@ -232,8 +232,8 @@ def register(app, ctx) -> None:
         for root, dirnames, _ in os.walk(ctx.vault_dir):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]  # 剪枝：不 descend 隐藏目录
             rel_root = Path(root).relative_to(ctx.vault_dir)
-            # memory-runtime v1: suggestions/index are system dirs — the
-            # document tree (and descent) must not surface them.
+            # memory-runtime v1: index/ is the machine-zone system dir — the
+            # document tree (and descent) must not surface it.
             if rel_root == Path("."):
                 dirnames[:] = [d for d in dirnames if d.lower() not in EXCLUDED_INDEX_DIRS]
             dirs.extend((rel_root / d).as_posix() for d in dirnames)

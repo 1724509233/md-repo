@@ -103,7 +103,7 @@ POST /api/agent/chat {session_id, message}
 ```
 
 - 15 工具一模块一工具（`agent/tools/`）；`execute_tool()` 只解析名字，DB 访问由各工具经 `conn.get_index_conn()` / `get_ledger_conn()` 懒加载。
-- 路径安全单入口 `policy.validate_tool_call`；`VAULT_GATES` 承载 vault 不变量（`SuggestionsGate`）。
+- 路径安全单入口 `policy.validate_tool_call`；`VAULT_GATES` 承载 vault 不变量（`PrivacyGate`——move 出隐私界收口；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07）。
 
 spec `~/md-vault/projects/md-repo/specs/2026-10-22-agent-permission-policy-design.md`。
 
@@ -133,7 +133,7 @@ awaiting_review → adopted | rejected | expired
 expired → awaiting_review          （revive，human-only）
 ```
 
-DB 行（`proposals` 表）是唯一状态源：v2a 零文件落（无 `suggestions/` 投影、无 change_log 行），`proposal_transitions` 是全量状态账。`events.publish("proposal")` 只在 `adopted` 触发（执行器的唯一可行动状态）。5 类动词分两条授权通道：auto（entity_index / relatedness → adopted 后执行器 merge）/ review（summary / errata / reminder → awaiting_review 待人审）。
+DB 行（`proposals` 表）是唯一状态源：零文件落（无文件投影、无 change_log 行；提案区已退役，spec 2026-12-07），`proposal_transitions` 是全量状态账。`events.publish("proposal")` 只在 `adopted` 触发（执行器的唯一可行动状态）。5 类动词分两条授权通道：auto（entity_index / relatedness → adopted 后执行器 merge）/ review（summary / errata / reminder → awaiting_review 待人审）。
 
 spec `~/md-vault/projects/md-repo/specs/2026-10-21-memory-runtime-design.md`。
 

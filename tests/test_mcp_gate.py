@@ -1,13 +1,9 @@
 """MCP external-write gate tests (memory-runtime v2, MCP 外写收口).
 
-Constitution (v2): the main memory area is read-only for external agents,
-AND suggestions/ is a no-write zone (v2a, D25: the proposal channel lands
-no file — the propose tool is the only write path into it, into the ledger
-record). So EVERY external write is rejected: the channel
-gate (:class:`McpExternalGate`) refuses the main area with protocol
-guidance pointing at the propose tool, and the vault-level SuggestionsGate
-(refuse-any-write into suggestions/) refuses the rest — applied
-unconditionally by ``validate_tool_call``.
+Constitution (v2): the main memory area is read-only for external agents.
+spec 2026-12-07 区退役（Task 7）后收为平拒：未认证时 ANY 命名路径的 ask
+调用都被拒（旧「首段 == 提案区」例外子句随区死亡删除），错误文案指向
+propose 工具（无路径参数，照常通行——提案 = 账本记录，零文件落）。
 
 The channel rule lives in :class:`McpExternalGate` (mcp_server.py),
 injected via ``ChannelPolicy(gates=...)`` — the gate is exercised directly
@@ -30,25 +26,12 @@ from server.mcp_server import McpExternalGate
 @pytest.mark.parametrize(
     "path",
     [
-        "suggestions/x.md",
-        "suggestions/sub/deep.md",
-        # Spec expression: top segment == "suggestions".
-        "suggestions",
-    ],
-)
-def test_gate_noop_for_suggestions_buffer(path, tmp_path):
-    """The channel gate has no opinion about the buffer — v2's
-    suggestions/ rejection is the vault-level SuggestionsGate's job
-    (validate_tool_call applies it unconditionally, see below)."""
-    assert McpExternalGate().check("write_doc", {"path": path},
-                                   ChannelPolicy(tmp_path)) is None
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
         "notes/x.md",
         "archive/x.md",
+        # 区退役（spec 2026-12-07）：旧「首段 == 提案区」例外已死——退役
+        # 区名路径与其他路径同判（平拒，无例外残留）。
+        "suggestions/x.md",
+        "suggestions",
         # "./" prefix: top segment is "./suggestions", not "suggestions".
         "./suggestions/x.md",
         # validate_tool_call rejects a leading "/" upstream; this is the
@@ -70,7 +53,7 @@ def test_gate_refuses_main_memory_area(path, tmp_path):
     # and the auto-channel relatedness replacements for the retired verbs.
     assert "type 'errata'" in err
     assert "type 'relatedness'" in err
-    # spec 2026-12-07 退役：错误文案不再含 suggestions/ 句（提案 = 账本
+    # spec 2026-12-07 退役：错误文案不再含提案区句（提案 = 账本
     # 记录，ledger-only 指引保留）；「写未执行 + propose 指路」 above 已钉。
 
 
@@ -84,8 +67,8 @@ def test_gate_fires_through_validate_tool_call(tmp_path):
     assert err is not None
     assert "NOT performed" in err
     assert "propose tool" in err
-    # v2: the suggestions/ buffer is no longer writable through the channel
-    # either — the vault-level SuggestionsGate refuses it (propose pointer).
+    # 区退役（spec 2026-12-07）：退役区名路径由通道门平拒（旧 SuggestionsGate
+    # 已删；VAULT_GATES 仅剩 PrivacyGate）。
     err2 = validate_tool_call(
         "write_doc",
         {"path": "suggestions/2026-10-22_summary_x.md",
@@ -118,9 +101,10 @@ def test_authenticated_gate_allows_main_area_write(tmp_path):
                       ChannelPolicy(tmp_path)) is None
 
 
-def test_authenticated_gate_still_rejects_suggestions(tmp_path):
-    # VAULT_GATES 无条件生效——这里只验证 McpExternalGate 自身放行；
-    # SuggestionsGate 的拒绝由 validate_tool_call 组合保证（既有测试钉）。
+def test_authenticated_gate_passes_any_path(tmp_path):
+    # 认证态：ask 调用全放行（含已退役区名——例外子句已随区删除，无残留）。
+    # VAULT_GATES 仅剩 PrivacyGate：幻觉写入的孤儿目录残余风险备案 =
+    # spec 2026-12-07 §5（接受；「冻结退役区」归 spec-2 机器区 gate 议）。
     gate = McpExternalGate(authenticated=True)
     assert gate.check("write_doc", {"path": "suggestions/x.md", "content": "x"},
                       ChannelPolicy(tmp_path)) is None

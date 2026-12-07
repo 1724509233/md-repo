@@ -42,10 +42,11 @@ Coverage map (audit objects 1-5 of the plan):
    missing target, summary ref-file missing, errata single-excerpt +
    occupied slot) — cited in the plan matrix, not re-tested here (the v2a
    §5.2 planned second layer; NOT merged into the schema module, spec §7.4).
-4. channel surface: SuggestionsGate (vault invariant) + McpExternalGate
-   (MCP channel rule) — existing rows in test_proposals.py and
-   test_mcp_gate.py; this file adds the composite validate_tool_call
-   check so the matrix row is self-contained.
+4. channel surface: McpExternalGate (MCP channel rule — flat-refuse since
+   the 2026-12-07 zone retirement; the old SuggestionsGate is gone) —
+   existing rows in test_proposals.py and test_mcp_gate.py; this file adds
+   the composite validate_tool_call check so the matrix row is
+   self-contained.
 5. state machine (server/services/proposals.py advance): covered by
    test_proposals.py (illegal transitions), test_proposals_revive.py
    (invariant 12: revive human-only, no agent entry),
@@ -411,11 +412,12 @@ def test_envelope_args_surface_has_no_actor_or_run_id():
 # ── audit object 4: channel surface (composite check) ────────────────────
 
 def test_channel_surface_mcp_writes_rejected(vault_dir):
-    """MCP channel, composite: the main-area rule (McpExternalGate) and
-    the vault invariant (SuggestionsGate) are both applied by
-    validate_tool_call — every external write is refused with a pointer
-    at the propose tool, and reads pass. (Existing rows: test_mcp_gate.py
-    and test_proposals.py::test_write_doc_into_suggestions_rejected;
+    """MCP channel, composite: the main-area rule (McpExternalGate — flat-
+    refuse since the 2026-12-07 zone retirement; the old vault-invariant
+    SuggestionsGate is gone) is applied by validate_tool_call — every
+    external write is refused with a pointer at the propose tool, and reads
+    pass. (Existing rows: test_mcp_gate.py and
+    test_proposals.py::test_write_doc_into_suggestions_no_longer_rejected;
     this makes the audit matrix row self-contained.)"""
     policy = ChannelPolicy(vault_dir, gates=(McpExternalGate(),))
 

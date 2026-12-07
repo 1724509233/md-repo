@@ -33,7 +33,7 @@ from ...core import events
 
 
 def _is_index_excluded(path: str) -> bool:
-    """True for vault top-level dirs excluded from the index (suggestions/index)
+    """True for vault top-level dirs excluded from the index (index/)
     and for any dot-prefixed segment at any depth (segment-level dot-prefix
     rule, see is_hidden_content).
 

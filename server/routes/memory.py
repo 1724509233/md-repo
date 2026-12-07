@@ -85,9 +85,9 @@ def _guard_report_relpath(relpath: str) -> str:
     """Validate a report relpath lives under the machine-zone report channel.
 
     The report channel is the advisory surface of the machine zone
-    (``index/reports/<alias>/YYYY-MM-DD.md``, ADR-0004); the guard mirrors
-    ``_guard_proposal_relpath`` (same defense, different root — the card
-    surface is ``suggestions/``, the report surface is ``index/reports/``).
+    (``index/reports/<alias>/YYYY-MM-DD.md``, ADR-0004); the guard keeps the
+    relpath inside that root (the proposal routes moved to id addressing —
+    spec 2026-12-07; this path-shaped guard survives on its own).
 
     Returns the normalized posix relpath; raises HTTPException otherwise
     (unsafe path or outside the report channel → 400).
@@ -109,8 +109,8 @@ def register(app, ctx) -> None:
 
     @app.get("/api/memory/proposals")
     async def memory_proposals() -> dict:
-        """List every proposal record (DB = the state source of truth; the
-        suggestions/ files are inert legacy projections, never scanned). Response shape
+        """List every proposal record (DB = the state source of truth — the
+        proposal zone is retired, records are ledger-only). Response shape
         is stable vs the v1 frontmatter list: ``reversible`` derives from
         the authorization tier, ``title`` from source_refs/type."""
         from ..services import proposals
@@ -472,7 +472,7 @@ def register(app, ctx) -> None:
         from ..vault.db import trigger_state as trigger_state_db
 
         # proposals: by_status counts + the awaiting_review review queue.
-        # DB records are the source (suggestions/ files are inert legacy projections).
+        # DB records are the source (the proposal zone is retired — ledger-only).
         now = time.time()
         prop = proposals.status_summary(ctx.ledger_conn, now)
 

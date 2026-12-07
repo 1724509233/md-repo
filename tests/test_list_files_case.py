@@ -6,9 +6,9 @@ resolve to the same on-disk directory and the same file set — on
 case-sensitive volumes the old plain ``vault / dir`` join silently
 yielded zero files.
 
-Exclusion regression: system dirs (index/, suggestions/) must be hidden
-from every read surface regardless of on-disk case (lowercase canonical
-or wrong-case creation like INDEX/ / SUGGESTIONS/).
+Exclusion regression: system dirs (index/) must be hidden from every read
+surface regardless of on-disk case (lowercase canonical or wrong-case
+creation like INDEX/).
 
 Files are written in binary mode so the on-disk bytes are stable
 (Windows newline translation — see AGENTS.md Gotchas).
@@ -224,27 +224,27 @@ def test_t4b_uppercase_INDEX_excluded(tmp_path: Path):
 
 
 def test_t4c_web_surface_wrong_case_system_dir(client, vault_dir, db_conn):
-    """Web /api/docs surface: a wrong-case SUGGESTIONS/ dir seeded in the
-    files table must appear in neither the file list nor the dir tree."""
-    (vault_dir / "SUGGESTIONS").mkdir()
-    (vault_dir / "SUGGESTIONS" / "x.md").write_bytes(b"# x\n")
+    """Web /api/docs surface: a wrong-case INDEX/ dir seeded in the files
+    table must appear in neither the file list nor the dir tree."""
+    (vault_dir / "INDEX").mkdir()
+    (vault_dir / "INDEX" / "x.md").write_bytes(b"# x\n")
     # Seed the files table (the indexing pipeline would have done this).
     digest = hashlib.sha256(b"# x\n").hexdigest()
-    mtime = (vault_dir / "SUGGESTIONS" / "x.md").stat().st_mtime
+    mtime = (vault_dir / "INDEX" / "x.md").stat().st_mtime
     db_conn.execute(
         "INSERT INTO files (path, hash, mtime) VALUES (?, ?, ?)",
-        ("SUGGESTIONS/x.md", digest, mtime),
+        ("INDEX/x.md", digest, mtime),
     )
     r = client.get("/api/docs")
     assert r.status_code == 200
     body = r.json()
-    # File list: SUGGESTIONS/x.md must not appear.
+    # File list: INDEX/x.md must not appear.
     file_paths = [f["path"] for f in body["files"]]
-    assert "SUGGESTIONS/x.md" not in file_paths, (
+    assert "INDEX/x.md" not in file_paths, (
         f"wrong-case system dir file leaked into web file list: {file_paths}"
     )
-    # Dir tree: SUGGESTIONS must not appear.
-    assert "SUGGESTIONS" not in body["dirs"], (
+    # Dir tree: INDEX must not appear.
+    assert "INDEX" not in body["dirs"], (
         f"wrong-case system dir leaked into web dir tree: {body['dirs']}"
     )
 

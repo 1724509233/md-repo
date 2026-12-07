@@ -20,7 +20,6 @@ def _find_config() -> Path:
 
 from server.agent.policy import WriteGate, _extract_paths
 from server.agent.tools import TOOL_REGISTRY
-from server.core.constants import PROPOSALS_DIR
 from server.agent.tools.read_doc import ReadDocTool
 from server.agent.tools.edit_doc import EditDocTool
 from server.agent.tools.search_docs import SearchDocsTool
@@ -67,11 +66,14 @@ class McpExternalGate(WriteGate):
 
     Authenticated mode (user decision 2026-11-17): when the stdio process
     presented the write token (``_resolve_mcp_auth``), the gate passes ask
-    tools through — the main memory area becomes writable over MCP. This
-    loosens only the channel rule: VAULT_GATES still apply unconditionally
-    inside validate_tool_call, so the proposal channel stays ledger-only
-    (propose) in every auth state. The default (unauthenticated) behavior
-    is byte-equivalent to the pre-auth gate: read-only + propose.
+    tools through — the main memory area becomes writable over MCP. The
+    default (unauthenticated) behavior: read-only + propose — a flat
+    refusal of every path-naming ask call (the old proposal-zone exception
+    died with the zone, spec 2026-12-07 区退役). VAULT_GATES (PrivacyGate)
+    still apply unconditionally inside validate_tool_call in every auth
+    state; proposals stay ledger-only by construction (a hallucinated
+    direct write into the retired zone name lands an orphan dir — the
+    accepted residual risk, spec 2026-12-07 §5).
     """
 
     name = "mcp_external"
@@ -85,17 +87,20 @@ class McpExternalGate(WriteGate):
         tool = TOOL_REGISTRY.get(tool_name)
         if tool is None or tool.permission != "ask":
             return None  # reads are not gated
-        for _label, p in _extract_paths(args):
-            if p.split("/", 1)[0] != PROPOSALS_DIR:
-                return (
-                    "Error: the main memory area is read-only for external agents — "
-                    "this write was NOT performed. To propose a change, use the "
-                    "propose tool (e.g. type 'errata' with payload {contradiction, "
-                    "excerpts, candidate, rationale} to surface a contradiction, or "
-                    "type 'relatedness' with payload {target} to suggest a relation); "
-                    "proposal records live in the ledger only (no file; see "
-                    "server/services/proposals.py)."
-                )
+        # Flat refusal (spec 2026-12-07 zone retirement): the old "first
+        # segment == proposal zone" exception died with the zone — ANY ask
+        # call naming a path is refused. The propose tool takes no path
+        # args, so it passes — consistent with the guidance below.
+        if _extract_paths(args):
+            return (
+                "Error: the main memory area is read-only for external agents — "
+                "this write was NOT performed. To propose a change, use the "
+                "propose tool (e.g. type 'errata' with payload {contradiction, "
+                "excerpts, candidate, rationale} to surface a contradiction, or "
+                "type 'relatedness' with payload {target} to suggest a relation); "
+                "proposal records live in the ledger only (no file; see "
+                "server/services/proposals.py)."
+            )
         return None
 
 

@@ -7,10 +7,10 @@ index/summaries/; errata → index/errata/) — no user-area byte changes, no
 user-area files added or moved.
 
 Invariant 6 (machine zone is FTS-excluded): after the full flow and
-re-indexing, ZERO segments exist for index/* (or suggestions/*) paths —
-the machine zone never enters recall; the user's notes stay fully
-searchable. (Mechanism: EXCLUDED_INDEX_DIRS — the MD walker and
-apply_change both skip the excluded top dirs.)
+re-indexing, ZERO segments exist for index/* paths — the machine zone
+never enters recall; the user's notes stay fully searchable. (Mechanism:
+EXCLUDED_INDEX_DIRS — the MD walker and apply_change both skip the
+excluded top dirs.)
 """
 from __future__ import annotations
 
@@ -27,9 +27,16 @@ from server.vault.fs.vault_ops import EXCLUDED_INDEX_DIRS
 _TOP_EXCLUDED = EXCLUDED_INDEX_DIRS | frozenset({".sync"})
 
 
+def test_excluded_index_dirs_shrunk():
+    """区退役（spec 2026-12-07-suggestions-retirement, Task 7）：索引排除集
+    缩为机器区 {index}——旧提案区成员随区死亡摘除（磁盘清盘后该目录不再
+    存在；本钉钉住集合终态，防复活）。"""
+    assert EXCLUDED_INDEX_DIRS == frozenset({"index"})
+
+
 def _user_area(vault_dir) -> dict[str, str]:
     """(path, sha256) of every user-area byte — everything except the
-    machine zone (index/), the proposal zone (suggestions/) and .sync/."""
+    machine zone (index/) and .sync/."""
     out = {}
     for p in sorted(vault_dir.rglob("*")):
         if not p.is_file():

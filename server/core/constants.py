@@ -4,18 +4,15 @@ Pure literals shared by bottom and upper layers — the ``server/core``
 "true sink" rule (R5 core: core ⊄ anything) holds by construction: this
 module imports nothing.
 
-Why here: ``config`` may not import ``services`` upward (``server/config``
-pinned into ``_FORBIDDEN_EDGES``, card 13c), yet both the config verbs
-whitelist (bottom layer) and the proposals service (application layer)
-need ONE source of truth for the proposal vocabulary.
-``services/proposals.py`` keeps same-name public re-exports (M2
-adjudication: public symbols are not R3 violations) — consumers importing
-``proposals.PROPOSALS_DIR`` / ``proposals.VALID_TYPES`` are unaffected.
+Why here: ``config`` may not import ``services``/``agent`` upward
+(``server/config`` pinned into ``_FORBIDDEN_EDGES``, card 13c), yet the
+config verbs whitelist (bottom layer) and the propose tool family
+(application layer) need ONE source of truth for the proposal vocabulary.
+(The proposals-zone directory constant ``PROPOSALS_DIR`` was retired with
+the zone — spec 2026-12-07-suggestions-retirement: the proposal channel
+is ledger-only, zero file landing.)
 """
 from __future__ import annotations
-
-# The vault's proposal zone (ledger-only records; zero file writes v2a).
-PROPOSALS_DIR = "suggestions"
 
 # The v2 verb table (the propose tools' payload validators + the config
 # verbs whitelist both read this).

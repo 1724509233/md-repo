@@ -117,7 +117,7 @@ fail-fast，消息以 `{prefix}.{key}` 开头（`ai.top_p …` / `background_age
 `load_background_agents` 在构造前逐项校验，违规直接报错：
 
 - **alias 唯一**：duplicate → 报错。
-- **target_dir 不得重叠**（嵌套即重叠）：**executor 豁免**——其 target_dir 可为 vault 根（天然包含所有 LLM scope，且无 LLM 写面）。共享写者面豁免：`suggestions/`（提案区，零文件落）与 `index/`（机器区：执行器 + 报告通道）双 scope 均在其中 → 豁免互叠。
+- **target_dir 不得重叠**（嵌套即重叠）：**executor 豁免**——其 target_dir 可为 vault 根（天然包含所有 LLM scope，且无 LLM 写面）。共享写者面豁免：`index/`（机器区：执行器 + 报告通道）双 scope 均在其中 → 豁免互叠（旧提案区豁免随区退役删除，spec 2026-12-07——提案角色的名义 scope 同迁 `index/` 口径）。
 - **report_dir 不得重叠**（共享目录会互覆盖报告、互挤剪枝额度；executor 豁免）。
 - **LLM 角色 `tools` 白名单 fail-closed**：未声明（None）= 加载报错，**不会 fail-open 到全部工具**；executor 豁免（无 LLM tool 面）。
 - **提案工具族 + `write_doc` 不可同角色**（别名 `propose` 或任一 `propose_*` 均算提案角色；ADR-0004 边界线：提案角色无直接写，终审门不可被绕过）。
@@ -142,8 +142,9 @@ spec `~/md-vault/projects/md-repo/specs/2026-10-11-bgagent-design.md` 与 `~/md-
 ```
 config/
   core.py ──►  ai.AIConfig / log.LogConfig / agent.tools.TOOL_REGISTRY（校验白名单）
-  bgagent.py ─►  ../model.ModelConfig / ../proposals（PROPOSALS_DIR 顶层 import；
+  bgagent.py ─►  core.constants（PROPOSE_FAMILY/PROPOSE_ALIAS 顶层 import；
                                 VALID_TYPES 在 _parse_verbs() 内惰性 import）
+                 core.types（ModelConfig）
                ─►  agent.tools.TOOL_REGISTRY（_parse_tools() 内惰性 import，避免 runner 引入的环）
   __init__.py ── 重导出公共面
   （leaf：只 import 数据类 + 注册表常量，不依赖 main / api / routes / vault）

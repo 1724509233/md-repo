@@ -59,7 +59,7 @@ jieba `cut_for_search` 分词 → 小写 → 过滤内置中文停用词（约 6
 
 #### `_iter_vault_md(vault_dir) -> Iterator[Path]`
 
-rglob 全部 `.md`，跳过 `.sync/`、`.obsidian/`，以及顶层 `suggestions/`、`index/`（`EXCLUDED_INDEX_DIRS`——memory-runtime v1 索引排除；只匹配顶层，更深层同名目录是用户内容）。全库扫描的唯一入口（indexer、graph 回退路径共用）。
+rglob 全部 `.md`，跳过 `.sync/`、`.obsidian/`，以及顶层 `index/`（`EXCLUDED_INDEX_DIRS`——memory-runtime v1 索引排除；旧提案区成员随区退役摘除，spec 2026-12-07；只匹配顶层，更深层同名目录是用户内容）。全库扫描的唯一入口（indexer、graph 回退路径共用）。
 
 #### `atomic_write_bytes(fp, data) -> None`
 
@@ -87,7 +87,7 @@ agent tools / bgagent / snapshots ──► vault_ops.edit_file / atomic_write_b
 
 ## 注意事项
 
-- **`.sync/` 与 `.obsidian/` 排除**：`_iter_vault_md` 与 `_resolve_wikilink` 的 rglob 均跳过这两类目录；顶层 `suggestions/`、`index/` 只做分段/图谱排除（files 表与 change_log 仍维护）。
+- **`.sync/` 与 `.obsidian/` 排除**：`_iter_vault_md` 与 `_resolve_wikilink` 的 rglob 均跳过这两类目录；顶层 `index/` 只做分段/图谱排除（files 表与 change_log 仍维护）。
 - **纯 `.md` 遍历**：两个 rglob 面的 walker 只认 `.md`——`atomic_write_bytes` 的临时文件因此不可见（dot 前缀 + 非 `.md` 后缀）。
 - **原子写**：先写 tmp 再 `os.replace`（同目录 = 同卷，替换原子）；不要在别处自造「直接 `write_bytes` 覆盖」的写路径来绕过它（Agent 快照/回滚、bgagent 写入均已走此函数）。
 - **Windows 换行**：`edit_file` 用字节读写避免换行翻译；新增测试 fixture 里的文本文件同理用 `write_bytes`（哈希一致性，见仓库 AGENTS.md）。

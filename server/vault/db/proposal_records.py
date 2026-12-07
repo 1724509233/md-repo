@@ -128,10 +128,11 @@ def revive_rearm(conn: sqlite3.Connection, record_id: int) -> None:
 # single non-reentrant lock must never be held by a reader); row → dict
 # shaping and all orchestration stay in server/services/proposals.py.
 #
-# The three change_log readers are the dual-domain seam (trail /
-# list_trails are the codebase's only dual-domain queries): the index.db
-# handle is passed explicitly (index_conn), kept here beside the
-# transition reads they feed.
+# The change_log reader is the dual-domain seam (trail / list_trails are
+# the codebase's only dual-domain queries): the index.db handle is passed
+# explicitly (index_conn), kept here beside the transition reads they feed.
+# (The two per-batch/per-path readers died with the trail rework —
+# spec 2026-12-07-suggestions-retirement, ruling R12.)
 
 
 def get_proposal_row(conn: sqlite3.Connection, record_id: int):
@@ -191,23 +192,4 @@ def get_change_log_rows_by_batches(index_conn: sqlite3.Connection, batch_ids):
         "SELECT seq, ts, source, op, path, batch_id FROM change_log "
         f"WHERE batch_id IN ({marks})",
         batch_ids,
-    ).fetchall()
-
-
-def get_change_log_rows_by_batch_excluding_path(
-    index_conn: sqlite3.Connection, batch_id: str, exclude_path: str
-):
-    """``change_log`` rows of one batch other than ``exclude_path`` (ts order)."""
-    return index_conn.execute(
-        "SELECT seq, ts, source, op, path FROM change_log "
-        "WHERE batch_id = ? AND path != ? ORDER BY ts",
-        (batch_id, exclude_path),
-    ).fetchall()
-
-
-def get_change_log_rows_by_path(index_conn: sqlite3.Connection, path: str):
-    """``change_log`` rows for one path (ts order)."""
-    return index_conn.execute(
-        "SELECT seq, ts, source, op, path FROM change_log "
-        "WHERE path = ? ORDER BY ts", (path,),
     ).fetchall()

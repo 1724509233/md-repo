@@ -6,8 +6,8 @@ vault changes (constitution iron rule 1). Pure determinism — no LLM.
 One cycle (:func:`run_executor`):
 
 1. Read ``status: adopted`` proposal records from the vault index DB and
-   merge them through the per-type handlers (v2a: the suggestions/ files
-   no longer exist — the record IS the state, never scanned).
+   merge them through the per-type handlers (the record IS the state —
+   proposals are ledger-only; no file projection is ever scanned).
 2. Retired-type records (v1 ``link`` / ``correction`` / ``archive``) are
    parked in ``failed`` with an actionable reason — there is no v2 handler
    (the verbs were retired, spec §四 退役三件); human processes them

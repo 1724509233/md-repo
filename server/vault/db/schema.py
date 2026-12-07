@@ -562,8 +562,8 @@ def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
 _LEDGER_DDL: tuple[str, ...] = (
     # Proposal records (reversible-automation v2, P0): the DB row is the
     # single source of truth for proposal state — and its only carrier
-    # (D25: v2a is zero file-landing; the suggestions/ projection file is
-    # gone, existing files are inert, the channel books no file row).
+    # (D25: the channel is zero file-landing — ledger-only records; it
+    # books no file row).
     # The synthetic card-addressing layer is RETIRED (spec
     # 2026-12-07-suggestions-retirement): the former ``relpath`` column
     # (and its index) are gone — the numeric ``id`` IS the card address.

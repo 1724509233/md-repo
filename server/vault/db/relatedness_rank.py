@@ -33,7 +33,7 @@ from ..fs.vault_ops import EXCLUDED_INDEX_DIRS
 
 def _derived_path(path: str) -> bool:
     """First-segment check (the single source of truth for derived docs):
-    a top-level ``index/`` or ``suggestions/`` doc is machine-zone output.
+    a top-level ``index/`` doc is machine-zone output.
     Deeper same-named dirs are user content (the v1 exclusion rule)."""
     parts = Path(path).parts
     return len(parts) > 1 and parts[0].lower() in EXCLUDED_INDEX_DIRS
@@ -41,9 +41,9 @@ def _derived_path(path: str) -> bool:
 
 def is_derived(vault_dir: Path, path: str) -> bool:
     """True for a derived (machine-zone) doc: first path segment ∈
-    ``EXCLUDED_INDEX_DIRS`` (index/ = entities/summaries/reports;
-    suggestions/ = the proposal zone). Same set as the v1 index exclusion
-    — single source of truth, no separate set (spec §6.2).
+    ``EXCLUDED_INDEX_DIRS`` (index/ = entities/summaries/reports). Same set
+    as the index exclusion — single source of truth, no separate set
+    (spec §6.2).
 
     ``path`` is vault-relative; an absolute path is resolved against
     ``vault_dir`` (outside the vault → not a vault doc → not derived).

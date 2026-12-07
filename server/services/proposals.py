@@ -1,20 +1,16 @@
 """Proposal records (reversible-automation v2a, P0).
 
 The DB row in the ``proposals`` table is the single source of truth for
-proposal state. v2a (D25): the proposal channel lands **no file** — no
-projection under ``suggestions/``, no change_log row. The record plus the
-``proposal_transitions`` state ledger are the whole state (the console is
-the sole human face; the channel produces zero file rows).
+proposal state. The channel lands **no file** — no change_log row. The
+record plus the ``proposal_transitions`` state ledger are the whole state
+(the console is the sole human face; the channel produces zero file rows).
 
 Card address: the numeric ``id`` (the record primary key) IS the card's
 addressing identifier — console URLs, notification deep links, and the
 trail/list_trails keying all address by id (spec 2026-12-07-suggestions-
-retirement). The synthetic ``relpath`` card-address layer
-(``suggestions/YYYY-MM-DD_<type>_p<id>.md``) is retired: the column is
-dropped, and v2a records never had a backing file — the suggestions/
-directory stays zero-change end to end. Legacy projection files from
-pre-v2a runs are inert artifacts: never re-rendered, never imported, and
-direct writes into ``suggestions/`` are refused by the vault gate.
+retirement: the synthetic card-address layer is retired — the former
+``relpath`` column is dropped — and the proposals zone is dead: records
+are ledger-only, end to end).
 
 State machine (illegal transitions raise ``ValueError``):
 

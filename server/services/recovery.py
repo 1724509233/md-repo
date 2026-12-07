@@ -115,8 +115,8 @@ def _rebuild_files_table(conn: sqlite3.Connection, vault_dir: Path) -> None:
 
     Mirrors exactly what the production watcher inserts into the file index
     (``full_scan`` → ``upsert_file``): every vault .md file excluding
-    .sync/ and .obsidian/, including excluded index dirs such as
-    suggestions/. It deliberately does NOT emit change_log entries — the
+    .sync/ and .obsidian/, including machine-zone files under index/. It
+    deliberately does NOT emit change_log entries — the
     event stream is an accepted, documented loss on cold recovery (see the
     drill report notes).
     """

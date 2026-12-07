@@ -25,7 +25,6 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from ..core.constants import PROPOSALS_DIR
 from ..core.privacy import INVISIBLE_MSG, PrivacyConfig, is_privacy
 from .tools import TOOL_ARGS, TOOL_REGISTRY
 
@@ -93,54 +92,6 @@ class WriteGate:
         raise NotImplementedError
 
 
-class SuggestionsGate(WriteGate):
-    """suggestions/ 不变量的单接线（vault 不变量，任何通道绕不过）。
-
-    v2 (reversible-automation): the DB record is the single source of truth
-    for proposal state; v2a is zero file-landing (D25) — no projection file
-    is ever written, and any existing suggestions/ file is inert.
-    Consequently EVERY ask-tool write/move/delete touching the suggestions/
-    subtree (any depth) is rejected — the LLM creates proposals via the
-    ``propose`` tool, and state transitions go through the record state
-    machine (proposals.advance; human adopt/reject via the memory console).
-    There is no legitimate direct-write shape, so no content-semantic
-    branching.
-
-    "Is this a write tool" is determined structurally via
-    ``TOOL_REGISTRY[tool_name].permission == "ask"``.
-
-    Fail-closed: the generic path scan rejects any ask tool call (including
-    future ones) that names a path under suggestions/ — no per-tool branch
-    to miss.
-    """
-
-    # Purely diagnostic identifier — sole consumer is the registration-order
-    # pin (tests/test_privacy_gates); no log/console/UI surface. Bound to the
-    # zone constant (card 15).
-    name = PROPOSALS_DIR
-
-    _TERRITORY_ERROR = (
-        "Error: suggestions/ is the proposal channel — proposals cannot be "
-        "written/moved/deleted by direct tool writes. Create proposals with "
-        "the propose tools (propose_entity_index / propose_relatedness / "
-        "propose_summary / propose_errata / propose_reminder — pick the one "
-        "matching the business type; each takes title, payload, source_refs, "
-        "justification). "
-        "State transitions belong to the proposal state machine; human "
-        "adopt/reject actions go through the memory console."
-    )
-
-    def check(self, tool_name: str, args: dict, policy: ChannelPolicy) -> str | None:
-        tool = TOOL_REGISTRY.get(tool_name)
-        # read 工具一律 no-op；只有已注册的 ask 工具进入规则
-        if tool is None or tool.permission != "ask":
-            return None
-        for _label, p in _extract_paths(args):
-            if _first_segment(p) == PROPOSALS_DIR:
-                return self._TERRITORY_ERROR
-        return None
-
-
 class PrivacyGate(WriteGate):
     """Move 出界收口（spec 2026-11-18 §2.3/§2.4，方向不对称的移动语义）：
 
@@ -195,8 +146,10 @@ class PrivacyGate(WriteGate):
         return pairs
 
 
-VAULT_GATES: tuple[WriteGate, ...] = (SuggestionsGate(), PrivacyGate())
+VAULT_GATES: tuple[WriteGate, ...] = (PrivacyGate(),)
 # vault 不变量：任何能写的通道都不能伪造状态机，无条件应用，通道不可关闭。
+# （SuggestionsGate 随 suggestions 区退役删除——spec 2026-12-07：区死 +
+# 列删后不变量对象已消失，提案通道 ledger-only。）
 # 通道专属 gate（如 McpExternalGate）定义在各自通道模块，经 ChannelPolicy.gates 注入。
 
 

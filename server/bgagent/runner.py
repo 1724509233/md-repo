@@ -42,7 +42,7 @@ _INTERRUPT_ROLES = frozenset({"abort-analyzer"})
 # 触发句 = 中性唤醒（issue 2026-12-06 bgagent-deprecated-target-dir-leak 建议 1）：
 # 任务入口由各角色 prompt 定义（执行顺序/唯一任务节），runner 只发唤醒。旧句
 # 「开始整理 {target_dir}/」把名义 scope 插值成本轮唯一任务指令——v1 遗留的废弃
-# target_dir（suggestions/）经此通道劫持任务定义，整轮叙事被带偏（prompt-only
+# target_dir（已退役的提案区）经此通道劫持任务定义，整轮叙事被带偏（prompt-only
 # enforcement 反模式实证）。target_dir 仍是 write_scope 与报告 frontmatter 的
 # 事实元数据，只是不再进模型上下文。
 _TRIGGER_WAKEUP = "开始本轮工作"

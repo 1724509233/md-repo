@@ -1,17 +1,15 @@
-"""Card 15 revival pin: no bare ``"suggestions"`` string literals in server/.
+"""Retirement-wave pin: no bare ``"suggestions"`` string literals in server/.
 
-The proposal-zone directory name has ONE source of truth —
-``server/core/constants.PROPOSALS_DIR`` (card 15 consolidated the five
-comparison/assembly sites). This pin scans ``server/**/*.py`` for string
-literals EQUAL to ``"suggestions"`` (equality only: error/guidance prose like
-"suggestions/ is the proposal channel…" and path prefixes are legitimate
-substrings and must NOT be flagged).
+spec 2026-12-07 区退役后本钉的语义收口：提案区常量 ``PROPOSALS_DIR`` 已随
+区删除（Task 7），提案通道 ledger-only——唯一的合法残留 = ``routes/memory.py``
+的响应 JSON 键（前端契约，英语用法保留，不动清单）。扫描面不变：
+``server/**/*.py`` 中等于 ``"suggestions"`` 的字符串字面量（equality only:
+error/guidance prose like "…is the proposal channel…" and path prefixes are
+legitimate substrings and must NOT be flagged）。
 
 Whitelist is per-file with an expected hit-count — it never grows silently
 (adding a file or raising a count requires forced review, same discipline as
-the architecture baseline). ``routes/memory.py``'s hit is the response JSON
-key (frontend contract, not a path); the JS mirror in
-``templates/js/utils/vaultLinks.js`` carries a cross-reference comment and
+the architecture baseline). The JS mirror in ``templates/js/utils/vaultLinks.js``
 lives outside this scan surface.
 """
 from __future__ import annotations
@@ -25,7 +23,6 @@ LITERAL = "suggestions"
 
 # relpath (posix, under server/) → expected exact-equality hit count
 WHITELIST = {
-    "core/constants.py": 1,   # the definition — single source of truth
     "routes/memory.py": 1,    # response JSON key (frontend contract, not a path)
 }
 
@@ -57,7 +54,7 @@ def test_server_literals_match_whitelist() -> None:
     assert set(hits) <= set(WHITELIST), (
         f"new bare '{LITERAL}' literals outside the whitelist: "
         f"{ {f: hits[f] for f in hits if f not in WHITELIST} } — "
-        f"import core.constants.PROPOSALS_DIR instead of reviving the literal")
+        f"the zone is retired (spec 2026-12-07): no new literal, no revival")
     for rel, expected in WHITELIST.items():
         assert len(hits.get(rel, [])) == expected, (
             f"{rel}: expected {expected} whitelist hit(s), "

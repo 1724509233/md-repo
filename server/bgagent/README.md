@@ -27,7 +27,7 @@
 
 | 符号 | 说明 |
 |------|------|
-| `RunReport` | 单次 run 结果：`alias` / `name` / `status`（`ok` \| `error` \| `round_limit` \| `timeout` \| `empty` \| `idle`）/ `started_at` / `finished_at` / `report_path` / `ops_total` / `files_changed` / `summary` / `kind`（`batch` \| `review`）/ `proposal_paths` / `report_paths` / `run_id`（批次戳，与 proposals 的 join 键；崩溃合成行 = `''`）/ `trigger`（`cron` \| `trigger`，批次因何触发） |
+| `RunReport` | 单次 run 结果：`alias` / `name` / `status`（`ok` \| `error` \| `round_limit` \| `timeout` \| `empty` \| `idle`）/ `started_at` / `finished_at` / `report_path` / `ops_total` / `files_changed` / `summary` / `kind`（`batch` \| `review`）/ `proposal_ids` / `report_paths` / `run_id`（批次戳，与 proposals 的 join 键；崩溃合成行 = `''`）/ `trigger`（`cron` \| `trigger`，批次因何触发） |
 | `NotificationHook` | 可插拔通知 sink（抽象，`notify(report)`） |
 | `InAppHook` | `InAppHook(db_conn)` — 插一行到 notifications 表（Web UI 铃铛） |
 | `GuardedNotificationHook` | `GuardedNotificationHook(db_conn, daily_cap=20)` — 每日硬 cap + same-kind 合并（count-then-act 一锁） |
@@ -97,7 +97,7 @@ bgagent 承载 memory-runtime 的功能角色；角色 prompt 在 `server/prompt
 ### 通知
 
 - `InAppHook.notify(report)` 插一行到 `notifications` 表（ts/alias/name/status/report_path/summary/ops_total/files_changed/kind + deep-link 路径列表 + 批次追踪 `run_id`/`trigger`），经 `vault.db.notifications.insert_run`（函数内持锁）。崩溃批次（run_once 抛异常、自身来不及产出报告）由 scheduler 合成 `status="error"`、`run_id=''` 的 RunReport 走同一 hook 落行——批次"谁/何时/因何/结果"可查。
-- `GuardedNotificationHook` 前置两道护栏：① 当日行达 `daily_cap` 后不再插原始行，改 upsert 一行 `kind="collapsed"` 汇总（"你漏了 N 条"）；② same-kind `review` 行（`proposal_paths` 与当日同 alias 行相交）跳过（控制台提案面已展示全集）。count-then-act 在一把锁内（硬 cap，非 best-effort）。
+- `GuardedNotificationHook` 前置两道护栏：① 当日行达 `daily_cap` 后不再插原始行，改 upsert 一行 `kind="collapsed"` 汇总（"你漏了 N 条"）；② same-kind `review` 行（`proposal_ids` 与当日同 alias 行相交）跳过（控制台提案面已展示全集）。count-then-act 在一把锁内（硬 cap，非 best-effort）。
 - `cleanup_old_notifications()` 启动时清理 30 天前行。
 - Web UI 经 `/api/notifications` 读同一张表，铃铛展示。
 
