@@ -5,7 +5,7 @@ GuardedNotificationHook writes through
 takes an inner hook — the count-then-act decision AND the write run in ONE
 lock inside vault.db). Over the local-day cap the original row is not
 inserted — a single kind='collapsed' summary row is upserted instead (count
-accumulates); same-alias review rows whose proposal_paths intersect the day's
+accumulates); same-alias review rows whose proposal_ids intersect the day's
 existing set are skipped (the console proposal face already shows the full
 set). daily_cap is law from config.yaml (notifications.daily_cap, default
 20) — the framework does not hardcode it.
@@ -32,7 +32,7 @@ def _report(**kw) -> RunReport:
 
 def _rows(db_conn):
     return db_conn.execute(
-        "SELECT alias, kind, summary, proposal_paths FROM notifications"
+        "SELECT alias, kind, summary, proposal_ids FROM notifications"
         " ORDER BY id").fetchall()
 
 
@@ -44,10 +44,10 @@ def test_below_cap_inserts_each_row(db_conn):
     rows = _rows(db_conn)
     assert [r["alias"] for r in rows] == ["a0", "a1", "a2"]
     assert all(r["kind"] != "collapsed" for r in rows)
-    # 普通行经 vault.db.notifications 落库（空数组 → '' 口径同既有 proposal_paths）
+    # 普通行经 vault.db.notifications 落库（空数组 → '' 口径同既有 proposal_ids）
     hook.notify(_report(alias="a3", report_paths=["index/reports/sentinel/2026-10-28.md"]))
     row = _rows(db_conn)[-1]
-    assert row["proposal_paths"] == ""
+    assert row["proposal_ids"] == ""
 
 
 def test_at_cap_collapses_and_count_accumulates(db_conn):
@@ -70,28 +70,28 @@ def test_at_cap_collapses_and_count_accumulates(db_conn):
 
 
 def test_same_kind_merge_intersect_skips(db_conn):
-    """同类合并：同 alias 两 review 行 proposal_paths 相交 → 第二条跳过；
+    """同类合并：同 alias 两 review 行 proposal_ids 相交 → 第二条跳过；
     不相交 → 两行。"""
     hook = GuardedNotificationHook(db_conn, daily_cap=10)
     hook.notify(_report(alias="sentinel", kind="review",
-                        proposal_paths=["sug/a.md", "sug/b.md"]))
+                        proposal_ids=[1, 2]))
     hook.notify(_report(alias="sentinel", kind="review",
-                        proposal_paths=["sug/b.md"]))          # 相交 → 跳过
+                        proposal_ids=[2]))            # 相交 → 跳过
     assert len(_rows(db_conn)) == 1
 
     hook.notify(_report(alias="sentinel", kind="review",
-                        proposal_paths=["sug/c.md"]))          # 不相交 → 插入
+                        proposal_ids=[3]))            # 不相交 → 插入
     rows = _rows(db_conn)
     assert len(rows) == 2
     assert rows[1]["alias"] == "sentinel"
 
 
 def test_batch_kind_never_merged(db_conn):
-    """合并只作用于 kind='review'：batch 行不做 proposal_paths 比对。"""
+    """合并只作用于 kind='review'：batch 行不做 proposal_ids 比对。"""
     hook = GuardedNotificationHook(db_conn, daily_cap=10)
     hook.notify(_report(alias="narrator", kind="batch"))
     hook.notify(_report(alias="narrator", kind="batch",
-                        proposal_paths=["sug/a.md"]))
+                        proposal_ids=[1]))
     assert len(_rows(db_conn)) == 2
 
 

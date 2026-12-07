@@ -517,11 +517,11 @@ def test_hooks_receive_run_report(tmp_path: Path):
 
 def test_run_report_folds_proposal_records(tmp_path: Path, monkeypatch):
     """The run's proposal records (created via the propose tool with the
-    run_id stamp; the DB is the state source; v2a (D25): no suggestions/
-    file — the relpaths are synthetic card identifiers) feed
-    proposal_paths (sorted) + kind='review' when any record is
-    awaiting_review — but NOT files_changed (no backing file: listing
-    one in the report's 变更文件 would be a ghost path)."""
+    run_id stamp; the DB is the state source; v2a (D25): proposals are
+    ledger records — zero file-landing) feed proposal_ids (sorted) +
+    kind='review' when any record is awaiting_review — but NOT
+    files_changed (no backing file: listing one in the report's 变更文件
+    would be a ghost path)."""
     from server.bgagent import runner
 
     seen = []
@@ -531,10 +531,8 @@ def test_run_report_folds_proposal_records(tmp_path: Path, monkeypatch):
             seen.append(r)
 
     recs = [
-        {"id": 1, "type": "relatedness", "status": "adopted",
-         "relpath": "suggestions/2026-10-21_relatedness_a.md"},
-        {"id": 2, "type": "summary", "status": "awaiting_review",
-         "relpath": "suggestions/2026-10-21_summary_b.md"},
+        {"id": 7, "type": "relatedness", "status": "adopted"},
+        {"id": 3, "type": "summary", "status": "awaiting_review"},
     ]
     monkeypatch.setattr(runner, "_run_records", lambda run_id, started_at, ledger_conn: recs)
 
@@ -547,10 +545,9 @@ def test_run_report_folds_proposal_records(tmp_path: Path, monkeypatch):
 
     report = asyncio.run(go())
     # _events() writes notes/b.md (1 file). v2a (D25): the 2 proposal
-    # relpaths are NOT folded into files_changed (no backing file).
+    # records are NOT folded into files_changed (no backing file).
     assert report.files_changed == 1
-    assert seen[0].proposal_paths == [
-        "suggestions/2026-10-21_relatedness_a.md", "suggestions/2026-10-21_summary_b.md"]
+    assert seen[0].proposal_ids == [3, 7]   # sorted ids（id 序即寻址序）
     assert seen[0].kind == "review"  # a review-channel record is pending
 
 
@@ -565,8 +562,7 @@ def test_run_report_kind_batch_without_review_records(tmp_path: Path, monkeypatc
             seen.append(r)
 
     monkeypatch.setattr(runner, "_run_records", lambda run_id, started_at, ledger_conn: [
-        {"id": 1, "type": "relatedness", "status": "adopted",
-         "relpath": "suggestions/2026-10-21_relatedness_a.md"}])
+        {"id": 1, "type": "relatedness", "status": "adopted"}])
 
     cfg = _cfg(tmp_path)
     vault = tmp_path / "vault"
@@ -580,7 +576,7 @@ def test_run_report_kind_batch_without_review_records(tmp_path: Path, monkeypatc
 
 
 def test_run_report_no_proposal_writes_empty(tmp_path: Path):
-    """Run without a registered proposal DB → no records → proposal_paths
+    """Run without a registered proposal DB → no records → proposal_ids
     stays empty and kind stays 'batch'."""
     seen = []
 
@@ -596,7 +592,7 @@ def test_run_report_no_proposal_writes_empty(tmp_path: Path):
         return await run_once(cfg, vault, hooks=[Hook()], runtime_cls=lambda: rt)
 
     asyncio.run(go())
-    assert not seen[0].proposal_paths  # no records → empty (落库为 '')
+    assert not seen[0].proposal_ids  # no records → empty (落库为 '')
     assert seen[0].kind == "batch"
 
 

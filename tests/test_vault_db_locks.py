@@ -126,7 +126,7 @@ def _fields(**kw) -> dict:
         alias="sentinel", name="哨兵", status="ok",
         report_path="index/reports/sentinel/2026-10-28.md", summary="s",
         ops_total=1, files_changed=1, kind="batch",
-        proposal_paths="", report_paths="",
+        proposal_ids="", report_paths="",
     )
     base.update(kw)
     return base

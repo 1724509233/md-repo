@@ -191,8 +191,9 @@ def _report_paths(files_changed: set[str]) -> list[str]:
     ``files_changed`` under the report channel root ``index/reports/``
     (``index/reports/<alias>/YYYY-MM-DD.md``), sorted.
 
-    Real files (unlike the synthetic proposal relpaths) — the console opens
-    them read-only. Empty when the run wrote no report files.
+    Real files (proposal records carry no file — ledger entries only) —
+    the console opens them read-only. Empty when the run wrote no report
+    files.
     """
     return sorted(p for p in files_changed if str(p).startswith("index/reports/"))
 
@@ -510,9 +511,9 @@ async def run_once(cfg: BackgroundAgentConfig, vault_dir: Path, *,
 
     # Proposal records this run produced (the propose tool emits no path
     # args). v2a (D25): proposals are ledger records, not file changes —
-    # their relpaths stay OUT of files_changed (no backing file exists;
-    # listing one in the report's 变更文件 would be a ghost path). They
-    # feed the notification deep links + kind below.
+    # they stay OUT of files_changed (no backing file exists; listing one
+    # in the report's 变更文件 would be a ghost path). Their ids feed the
+    # notification deep links + kind below.
     records = _run_records(run_id, started_at, ledger_conn)
 
     _write_report_and_prune(cfg, vault, started_at, status, stats, error_msg,
@@ -541,9 +542,9 @@ async def run_once(cfg: BackgroundAgentConfig, vault_dir: Path, *,
         report_path=report_path, ops_total=len(stats.ops),
         files_changed=len(stats.files_changed), summary=summary,
         kind=kind,
-        # Card identifiers for the notification deep links (v2a: synthetic
-        # relpaths — the records have no backing file).
-        proposal_paths=sorted(r["relpath"] for r in records),
+        # Card ids for the notification deep links (id 寻址 — the records
+        # are ledger entries with no backing file).
+        proposal_ids=sorted(r["id"] for r in records),
         # Report-channel files this run wrote (real files under
         # index/reports/) — the console deep links open them read-only.
         report_paths=_report_paths(stats.files_changed),

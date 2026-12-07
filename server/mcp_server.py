@@ -59,19 +59,19 @@ class McpExternalGate(WriteGate):
     Replaces ``_gate_external_write``; injected via
     ``ChannelPolicy(gates=...)``. The protocol-guidance error wording is the
     contract with external LLMs — it points at the propose tool as the
-    proposal channel (v2: direct suggestions/ writes are rejected by the
-    VAULT_GATES SuggestionsGate; v2a zero file-landing per D25 — any
-    existing suggestions/ file is inert). Read tools are no-ops (validate_tool_call invokes gates
-    for every tool). The gate is always installed — no config flag removes
-    it; the auth state only flips its verdict (below).
+    proposal channel (the channel lands no file: proposal records live in
+    the ledger only, D25 zero file-landing). Read tools are no-ops
+    (validate_tool_call invokes gates for every tool). The gate is always
+    installed — no config flag removes it; the auth state only flips its
+    verdict (below).
 
     Authenticated mode (user decision 2026-11-17): when the stdio process
     presented the write token (``_resolve_mcp_auth``), the gate passes ask
     tools through — the main memory area becomes writable over MCP. This
-    loosens only the channel rule: VAULT_GATES (SuggestionsGate) still
-    apply unconditionally inside validate_tool_call, so suggestions/ stays
-    propose-only in every auth state. The default (unauthenticated)
-    behavior is byte-equivalent to the pre-auth gate: read-only + propose.
+    loosens only the channel rule: VAULT_GATES still apply unconditionally
+    inside validate_tool_call, so the proposal channel stays ledger-only
+    (propose) in every auth state. The default (unauthenticated) behavior
+    is byte-equivalent to the pre-auth gate: read-only + propose.
     """
 
     name = "mcp_external"
@@ -93,8 +93,7 @@ class McpExternalGate(WriteGate):
                     "propose tool (e.g. type 'errata' with payload {contradiction, "
                     "excerpts, candidate, rationale} to surface a contradiction, or "
                     "type 'relatedness' with payload {target} to suggest a relation); "
-                    "direct writes into suggestions/ are also rejected — proposal "
-                    "records live in the ledger only (no file; see "
+                    "proposal records live in the ledger only (no file; see "
                     "server/services/proposals.py)."
                 )
         return None
@@ -195,7 +194,8 @@ def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[st
     (``RETIRED_REDIRECTS`` — the retired verbs stay on the EXTERNAL surface
     only, [r1 P0-3]) → envelope (VALID_TYPES) → ``parse_payload`` (pydantic
     schema module; error wording verbatim per §3.1) → ``check_source_refs`` →
-    ``create`` + ``process_proposal``. Success and DB-unavailable strings are
+    ``create`` + ``process_proposal``. Success string: ``proposal #<id>
+    created (status: X)`` (id 寻址, spec 2026-12-07); DB-unavailable string
     verbatim [r1 P2-6].
 
     ``privacy``/``db_conn`` are kept for the tool-wrapper signature (channel
@@ -244,8 +244,9 @@ def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[st
     except ValueError as e:
         return f"Error: {e}"
 
-    return (f"proposal #{rec['id']} created → {rec['relpath']} "
-            f"(status: {final['status']})")
+    # id 寻址（spec 2026-12-07 退役：relpath 列已删——结果串无路径；
+    # DB-unavailable 串照旧 [r1 P2-6]）
+    return f"proposal #{rec['id']} created (status: {final['status']})"
 
 
 def _mcp_log_recall(query: str, tier: str, results: list) -> None:
@@ -367,8 +368,7 @@ def main():
         os.environ.get("MD_VAULT_MCP_WRITE_TOKEN", ""), config_token)
     logging.getLogger("mcp_server").info(
         "MCP write channel %s",
-        "AUTHENTICATED — main-area writes enabled (suggestions/ stays "
-        "propose-only via VAULT_GATES)"
+        "AUTHENTICATED — main-area writes enabled (VAULT_GATES still apply)"
         if authenticated else
         "read-only + propose — set MD_VAULT_MCP_WRITE_TOKEN to match "
         "config.yaml mcp.write_token to enable main-area writes")
@@ -418,7 +418,7 @@ def main():
 
     # Channel policy for the external MCP channel: the channel rule gate
     # (main area read-only unless authenticated — user decision
-    # 2026-11-17) is injected here; VAULT_GATES (suggestions invariant +
+    # 2026-11-17) is injected here; VAULT_GATES (vault-level invariants +
     # privacy move gate) is applied unconditionally by validate_tool_call.
     # The privacy live view (§2.2) rides on the policy: privacy-dir reads get
     # the uniform INVISIBLE_MSG refusal, move-out is rejected.
@@ -500,7 +500,7 @@ def main():
     @mcp.tool()
     async def propose(type: str, payload: dict, source_refs: list[str],
                       title: str, justification: str = "") -> str:
-        """Create a proposal record — the only write path into the proposal channel (direct writes into suggestions/ are rejected). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
+        """Create a proposal record — the only write path into the proposal channel (ledger records; zero file-landing). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
         return _mcp_propose(vault_dir, type, payload, source_refs, title,
                             justification,
                             privacy=privacy, db_conn=db_conn, ledger_conn=ledger_conn)

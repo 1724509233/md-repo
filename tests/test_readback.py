@@ -76,25 +76,34 @@ def test_gate_with_propose_renders(tmp_path, db_conn, ledger_conn):
     assert "失败 #" in out and "boom" in out
 
 
-def test_proposal_section_synthetic_relpath_note(tmp_path, db_conn, ledger_conn):
-    """issue 2026-12-06 建议 2：失败/驳回段的 relpath 是合成寻址值
-    （proposals.py 头注：suggestions/YYYY-MM-DD_<type>_p<id>.md，v2a 零文件
-    落、从无实体文件）——段头注记钉死语义，杜绝模型把 suggestions/ 前缀
-    解读为「曾存在、后被消费/清理」的路径并虚构归因（12-06 轮实证）。"""
+def test_readback_lines_have_no_path(tmp_path, db_conn, ledger_conn):
+    """spec 2026-12-07 suggestions 退役（Task 5）：失败/驳回行形状 =
+    `- 失败 #N [type]: reason` / `- 驳回 #N [type]: reason`——id + 类型
+    寻址，无路径串；「合成寻址值，无实体文件」化石注记随 relpath 列
+    退役删除（12-06 轮的虚构归因风险源已消失：行内再无路径可读）。"""
     from server.services import proposals
 
     vault = tmp_path / "vault"
     vault.mkdir(exist_ok=True)
-    rec = proposals.create(ledger_conn, vault, "summary", actor="role-x",
-                           run_id="r", source_refs=["a.md"], justification="j")
-    proposals.advance(ledger_conn, vault, rec["id"], "processing", actor="t")
-    proposals.advance(ledger_conn, vault, rec["id"], "failed", actor="t",
+    f_rec = proposals.create(ledger_conn, vault, "summary", actor="role-x",
+                             run_id="r", source_refs=["a.md"], justification="j")
+    proposals.advance(ledger_conn, vault, f_rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault, f_rec["id"], "failed", actor="t",
                       reject_reason="boom")
+    r_rec = proposals.create(ledger_conn, vault, "errata", actor="role-x",
+                             run_id="r", source_refs=["a.md"], justification="j")
+    proposals.advance(ledger_conn, vault, r_rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault, r_rec["id"], "awaiting_review", actor="t")
+    proposals.advance(ledger_conn, vault, r_rec["id"], "rejected", actor="human",
+                      reject_reason="not for me")
     out = ReadbackSystemReminder("role-x", _propose_tools(),
                                  db_conn=db_conn, ledger_conn=ledger_conn).render()
-    assert "合成寻址值" in out and "无实体文件" in out
-    # 注记在段头（先于失败行）
-    assert out.index("合成寻址值") < out.index("失败 #")
+    assert f"- 失败 #{f_rec['id']} [summary]: boom" in out
+    assert f"- 驳回 #{r_rec['id']} [errata]: not for me" in out
+    for ln in out.splitlines():
+        if ln.startswith("- 失败 #") or ln.startswith("- 驳回 #"):
+            assert "/" not in ln          # 行内无路径串（id 寻址）
+    assert "合成寻址值" not in out        # 化石注记已退役
 
 
 # ── Rejected section (R5) ────────────────────────────────────────────────

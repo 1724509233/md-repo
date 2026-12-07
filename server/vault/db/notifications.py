@@ -4,7 +4,7 @@ One row per finished background-agent run (the Web UI bell; the sync
 protocol reads the same table). The volume guard (v2a debt #6, D33) keeps
 at most ``daily_cap`` rows per local day: over the cap, the day's single
 ``kind='collapsed'`` summary row is upserted instead; same-alias ``review``
-rows whose proposal_paths intersect an existing same-day row are skipped.
+rows whose proposal_ids intersect an existing same-day row are skipped.
 
 Concurrency (card 5): the mutation functions hold the shared ``_db_lock``
 internally — outside ``server/vault`` the lock is no longer importable.
@@ -31,9 +31,9 @@ from .schema import _db_lock
 
 # report_fields keys, in the order of the notifications INSERT:
 # alias, name, status, report_path, summary, ops_total, files_changed,
-# kind, proposal_paths, report_paths, run_id, trigger (the two paths are
-# JSON array strings — '' when the run produced none; shaping stays with
-# the caller).
+# kind, proposal_ids, report_paths, run_id, trigger (the two list fields
+# are JSON array strings — '' when the run produced none; shaping stays
+# with the caller).
 
 
 def _midnight() -> float:
@@ -54,12 +54,12 @@ def _insert_run_locked(conn: sqlite3.Connection, fields: dict) -> None:
     lock is non-reentrant)."""
     conn.execute(
         "INSERT INTO notifications (ts, alias, name, status, report_path, summary, "
-        "ops_total, files_changed, kind, proposal_paths, report_paths, run_id, trigger) "
+        "ops_total, files_changed, kind, proposal_ids, report_paths, run_id, trigger) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (time.time(), fields["alias"], fields["name"], fields["status"],
          fields["report_path"], fields["summary"],
          fields["ops_total"], fields["files_changed"], fields["kind"],
-         fields["proposal_paths"], fields["report_paths"],
+         fields["proposal_ids"], fields["report_paths"],
          fields.get("run_id", ""), fields.get("trigger", "cron")),
     )
     conn.commit()
@@ -73,21 +73,21 @@ def insert_run(conn: sqlite3.Connection, fields: dict) -> None:
 
 def _merged_today(conn: sqlite3.Connection, since: float, fields: dict) -> bool:
     """True when a same-alias same-day row already covers this review's
-    proposals (non-empty proposal_paths intersection). Caller holds
+    proposals (non-empty proposal_ids intersection). Caller holds
     ``_db_lock``."""
-    if fields["kind"] != "review" or not fields["proposal_paths"]:
+    if fields["kind"] != "review" or not fields["proposal_ids"]:
         return False
     try:
-        mine = set(json.loads(fields["proposal_paths"]))
+        mine = set(json.loads(fields["proposal_ids"]))
     except (ValueError, TypeError):
         return False
     rows = conn.execute(
-        "SELECT proposal_paths FROM notifications "
+        "SELECT proposal_ids FROM notifications "
         "WHERE alias = ? AND kind = 'review' AND ts >= ?",
         (fields["alias"], since)).fetchall()
     for r in rows:
         try:
-            existing = set(json.loads(r["proposal_paths"])) if r["proposal_paths"] else set()
+            existing = set(json.loads(r["proposal_ids"])) if r["proposal_ids"] else set()
         except (ValueError, TypeError):
             continue
         if existing & mine:
@@ -115,7 +115,7 @@ def _upsert_collapsed(
     if row is None:
         conn.execute(
             "INSERT INTO notifications "
-            "(ts, alias, name, status, report_path, summary, kind, proposal_paths) "
+            "(ts, alias, name, status, report_path, summary, kind, proposal_ids) "
             "VALUES (?, '*', '通知汇总', 'ok', '', ?, 'collapsed', '')",
             (time.time(), collapsed_msg_factory(None, daily_cap)))
     else:
@@ -177,7 +177,7 @@ def list_notifications(conn: sqlite3.Connection, unread_only: bool = False,
     """Feed rows (ts DESC, capped) — the ``unread`` condition is assembled
     HERE (the SQL text never leaves the db layer)."""
     query = ("SELECT id, ts, alias, name, status, report_path, summary, read, "
-             "ops_total, files_changed, proposal_paths, report_paths, "
+             "ops_total, files_changed, proposal_ids, report_paths, "
              "run_id, trigger FROM notifications")
     params: list = []
     if unread_only:
@@ -216,7 +216,7 @@ def list_unread_since(conn: sqlite3.Connection, since: float,
     console feed's ``list_notifications``)."""
     return [dict(r) for r in conn.execute(
         "SELECT ts, alias, name, status, report_path, summary, "
-        "proposal_paths, report_paths, run_id, trigger "
+        "proposal_ids, report_paths, run_id, trigger "
         "FROM notifications WHERE read = 0 AND ts > ? "
         "ORDER BY ts DESC LIMIT ?",
         (since, limit),

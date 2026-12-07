@@ -148,8 +148,9 @@ class _ProposeToolBase(Tool):
             return f"Error: {e}"
 
         ctx.last_meta = {"id": rec["id"], "status": final["status"]}
-        return (f"proposal #{rec['id']} created → {rec['relpath']} "
-                f"(status: {final['status']})")
+        # id 寻址（spec 2026-12-07 退役：relpath 列已删——结果串无路径，
+        # 卡片经控制台列表/通知深链按 id 可达）
+        return f"proposal #{rec['id']} created (status: {final['status']})"
 
 
 # ── The five family members (registration order = verb-table order) ──────

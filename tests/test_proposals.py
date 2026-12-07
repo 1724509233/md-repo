@@ -646,6 +646,21 @@ def test_propose_success_auto_and_review(vault_dir, ledger_conn):
     assert rec2["title"] == "决策草稿"
 
 
+def test_propose_result_has_no_path(vault_dir, ledger_conn):
+    """spec 2026-12-07 suggestions 退役（Task 5）：工具结果串 =
+    `proposal #N created (status: X)`——id 寻址，无路径串（relpath 列
+    已退役；Task 6 前端与 readback 同口径消费 id）。"""
+    import re
+
+    out = ProposeReminderTool().call(
+        {"title": "t", "payload": {"body": "at 07:00"},
+         "source_refs": [], "justification": "j"},
+        _ctx(vault_dir, ledger_conn=ledger_conn))
+    assert re.search(r"proposal #\d+ created", out), out
+    assert "(status: awaiting_review)" in out   # review 型终态随行
+    assert "/" not in out
+
+
 def test_retired_redirects_live_in_schema_only(vault_dir, ledger_conn):
     """D6 / [r1 P0-3]: the three v1 verbs' operational redirects migrated to
     services/proposal_schema.RETIRED_REDIRECTS — consumed by the MCP channel

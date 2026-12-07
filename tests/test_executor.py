@@ -8,8 +8,8 @@ in failed with an actionable reason, changelog source="executor", merged
 back-fill, path-traversal guard, atomic vault writes.
 
 The executor reads ``status: adopted`` proposal RECORDS from the vault index
-DB (v2a: the suggestions/ files no longer exist — the record IS the state,
-never scanned).
+DB (v2a: proposals = ledger records, zero file-landing — the record IS the
+state, never scanned).
 """
 from __future__ import annotations
 
@@ -414,6 +414,23 @@ def test_retired_types_parked_failed(vault_dir, ledger_conn):
     # User area untouched; no archive/ dir created.
     assert (vault_dir / "notes" / "test.md").read_bytes() == user_before
     assert not (vault_dir / "archive").is_dir()
+
+
+def test_executor_parked_log_uses_id(vault_dir, ledger_conn, caplog):
+    """spec 2026-12-07 suggestions 退役（Task 5）：retired type 的 parked
+    日志携 rec_id（id 寻址——relpath 列已退役，日志无路径串）。"""
+    import logging
+
+    rid = _planted_retired(vault_dir, ledger_conn, "link",
+                           payload={"target": "notes/x.md"},
+                           source_refs=["notes/test.md"])
+    with caplog.at_level(logging.WARNING):
+        run_executor(vault_dir, ledger_conn)
+    parked = [r for r in caplog.records if "retired type parked" in r.getMessage()]
+    assert len(parked) == 1
+    msg = parked[0].getMessage()
+    assert f"#{rid}" in msg
+    assert "/" not in msg
 
 
 def test_retired_park_reason_names_replacement(vault_dir, ledger_conn):

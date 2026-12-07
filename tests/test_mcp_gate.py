@@ -70,9 +70,8 @@ def test_gate_refuses_main_memory_area(path, tmp_path):
     # and the auto-channel relatedness replacements for the retired verbs.
     assert "type 'errata'" in err
     assert "type 'relatedness'" in err
-    # v2: even the old buffer path is now system-owned — the external agent
-    # gets the same propose pointer, never a writable suggestions/.
-    assert "direct writes into suggestions/ are also rejected" in err
+    # spec 2026-12-07 退役：错误文案不再含 suggestions/ 句（提案 = 账本
+    # 记录，ledger-only 指引保留）；「写未执行 + propose 指路」 above 已钉。
 
 
 def test_gate_fires_through_validate_tool_call(tmp_path):
@@ -170,7 +169,8 @@ def test_mcp_propose_creates_stamped_record(ledger_conn, tmp_path):
     assert rec["run_id"] == ""
     assert rec["title"] == "两注矛盾：日期冲突"  # title 透传进列（MCP 通道）
     assert rec["status"] == "awaiting_review"
-    assert rec["relpath"].startswith("suggestions/")
+    # spec 2026-12-07 退役：记录无 relpath 键——结果串 id 寻址（另钉于
+    # test_proposals.py::test_propose_result_has_no_path）
 
 
 def test_mcp_propose_malformed_is_zero_disk(ledger_conn, tmp_path):

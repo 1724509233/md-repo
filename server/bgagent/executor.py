@@ -489,14 +489,13 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
 
     for p in scan(conn, status="adopted"):
         rec_id = p["id"]
-        rel = p["relpath"]
 
         # Retired v1 verbs: no v2 handler. Park in failed (actionable reason)
         # instead of re-erroring every cycle — the human's queue, not ours.
         if p["type"] in RETIRED_TYPES:
             logger.warning(
-                "[executor] retired type parked as failed %s: type '%s' has no v2 handler",
-                rel, p["type"],
+                "[executor] retired type parked as failed #%s: type '%s' has no v2 handler",
+                rec_id, p["type"],
             )
             advance(
                 conn, vault, rec_id, "failed", actor="executor",
@@ -513,7 +512,7 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
             if handler is None:
                 # Unknown type: never silently swallowed (reminder now has
                 # a no-op handler — this branch guards future verb additions).
-                errors.append(f"proposal #{rec_id} ({rel}): no handler for type '{p['type']}'")
+                errors.append(f"proposal #{rec_id}: no handler for type '{p['type']}'")
                 continue
             if privacy_dirs and p["type"] in _PRIVACY_AWARE:
                 # Spec 2026-11-18 §2.3: bind the privacy list into the two
@@ -525,17 +524,17 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
             advance(conn, vault, rec_id, "merged", actor="executor")
             merged += 1
         except _MergeFailed as e:            # 已有：内容状态问题（old 缺失/多义等）
-            logger.warning("[executor] merge failed %s: %s: %s", rel, type(e).__name__, e)
+            logger.warning("[executor] merge failed #%s: %s: %s", rec_id, type(e).__name__, e)
             advance(conn, vault, rec_id, "failed", actor="executor", reject_reason=str(e)[:200])
         except Exception as e:
             if isinstance(e, ValueError):
                 # 结构性校验错误 = 提案本身畸形（payload 缺失 / source_refs 空），非进程级崩溃
-                logger.warning("[executor] merge failed (structural) %s: %s: %s", rel, type(e).__name__, e)
+                logger.warning("[executor] merge failed (structural) #%s: %s: %s", rec_id, type(e).__name__, e)
                 advance(conn, vault, rec_id, "failed", actor="executor", reject_reason=str(e)[:200])
             else:
                 # 环境/进程级（磁盘、DB 锁）：提案无辜，留 adopted 重试
-                logger.warning("[executor] merge error %s: %s: %s", rel, type(e).__name__, e)
-                errors.append(f"{rel}: {type(e).__name__}: {e}")
+                logger.warning("[executor] merge error #%s: %s: %s", rec_id, type(e).__name__, e)
+                errors.append(f"proposal #{rec_id}: {type(e).__name__}: {e}")
 
     expired = expire_overdue(conn, vault)
 

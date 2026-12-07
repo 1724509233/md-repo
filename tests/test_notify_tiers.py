@@ -2,8 +2,9 @@
 
 Kind is derived from the run's proposal RECORDS — the propose tool stamps
 them with the run_id (trusted, ctx-injected), and the DB row is the state
-source of truth (v2a: no suggestions/ files — the records are never
-scanned). No prompt-matching logic — just the record statuses.
+source of truth (v2a: proposal = ledger record, zero file-landing — the
+records are never scanned). No prompt-matching logic — just the record
+statuses.
 """
 from __future__ import annotations
 
@@ -39,10 +40,10 @@ def _cfg(tmp_path: Path, **kw):
     return cfg
 
 
-def _rec(status: str, type_="summary",
-         relpath="suggestions/2026-10-20_summary_test.md") -> dict:
-    """A minimal proposal record dict (the shape the runner consumes)."""
-    return {"id": 1, "type": type_, "status": status, "relpath": relpath}
+def _rec(status: str, type_="summary", rec_id=1) -> dict:
+    """A minimal proposal record dict (the shape the runner consumes —
+    id addressing: the record IS the card, no path)."""
+    return {"id": rec_id, "type": type_, "status": status}
 
 
 def _run_with_records(tmp_path: Path, monkeypatch,
@@ -95,20 +96,18 @@ def test_kind_batch_no_proposals(tmp_path: Path, monkeypatch):
     """No proposal records this run → kind 'batch'."""
     report = _run_with_records(tmp_path, monkeypatch, [])
     assert report.kind == "batch"
-    assert report.proposal_paths == []
+    assert report.proposal_ids == []
 
 
 def test_kind_review_mixed(tmp_path: Path, monkeypatch):
     """One review-channel record among auto records → kind 'review',
-    proposal_paths sorted."""
+    proposal_ids sorted (id 序即寻址序)."""
     report = _run_with_records(
         tmp_path, monkeypatch,
-        [_rec("adopted", type_="relatedness", relpath="suggestions/2026-10-20_relatedness_a.md"),
-         _rec("awaiting_review", type_="summary",
-              relpath="suggestions/2026-10-20_summary_b.md")])
+        [_rec("adopted", type_="relatedness", rec_id=7),
+         _rec("awaiting_review", type_="summary", rec_id=3)])
     assert report.kind == "review"
-    assert report.proposal_paths == [
-        "suggestions/2026-10-20_relatedness_a.md", "suggestions/2026-10-20_summary_b.md"]
+    assert report.proposal_ids == [3, 7]
 
 
 def test_kind_batch_without_db(tmp_path: Path):
@@ -138,4 +137,4 @@ def test_kind_batch_without_db(tmp_path: Path):
 
     asyncio.run(go())
     assert seen[0].kind == "batch"
-    assert seen[0].proposal_paths == []
+    assert seen[0].proposal_ids == []

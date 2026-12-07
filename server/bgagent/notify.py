@@ -40,7 +40,7 @@ class RunReport:
     files_changed: int
     summary: str           # agent's final text, truncated
     kind: str = "batch"    # "batch" (report-only) | "review" (needs human attention)
-    proposal_paths: list[str] = ()  # card relpaths this run produced (v2a: synthetic identifiers — the records have no backing file; deep links address the console cards)
+    proposal_ids: list[int] = ()  # ledger record ids this run produced (id 寻址 — the records have no backing file; deep links address the console cards by id)
     report_paths: list[str] = ()    # index/reports/** files this run wrote (v2a report channel — real files; deep links open the console report view)
     run_id: str = ""       # the run's batch stamp (proposal join key; '' = crash-synthesized rows)
     trigger: str = "cron"  # why the batch fired: "cron" (scheduled tick) | "trigger" (event arming)
@@ -48,8 +48,8 @@ class RunReport:
 
 def _report_fields(report: RunReport) -> dict:
     """The notifications-row fields of one run (UI shaping stays here;
-    the two path lists are JSON array strings, '' when the run produced
-    none)."""
+    the two JSON list fields — proposal ids / report paths — are array
+    strings, '' when the run produced none)."""
     return {
         "alias": report.alias,
         "name": report.name,
@@ -59,7 +59,7 @@ def _report_fields(report: RunReport) -> dict:
         "ops_total": report.ops_total,
         "files_changed": report.files_changed,
         "kind": report.kind,
-        "proposal_paths": json.dumps(report.proposal_paths) if report.proposal_paths else "",
+        "proposal_ids": json.dumps(report.proposal_ids) if report.proposal_ids else "",
         "report_paths": json.dumps(report.report_paths) if report.report_paths else "",
         "run_id": report.run_id,
         "trigger": report.trigger,
@@ -122,7 +122,7 @@ class GuardedNotificationHook(NotificationHook):
        NOT inserted. Instead the day's single ``kind='collapsed'`` summary
        row is upserted (created on first overflow, count+1 on each further
        overflow) — the console keeps one visible "you missed N" line.
-    2. **Same-kind merge** — a ``kind='review'`` row whose ``proposal_paths``
+    2. **Same-kind merge** — a ``kind='review'`` row whose ``proposal_ids``
        intersect an existing same-alias same-day row is skipped: the console
        proposal face already shows the full set, pushing the duplicate adds
        no signal.

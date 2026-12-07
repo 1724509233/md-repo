@@ -109,10 +109,11 @@ def test_machine_zone_absent_from_segments_after_flow(vault_dir, db_conn, ledger
     assert run_executor(vault_dir, ledger_conn)["merged"] == 2
 
     # Machine-zone landings exist on disk; v2a (D25) the proposal channel
-    # landed no file (the relpath is a synthetic card identifier).
+    # landed no file (id 寻址 — records carry no path; the proposal zone
+    # never materializes).
     assert (vault_dir / "index" / "entities.md").is_file()
     assert (vault_dir / "index" / "summaries" / "test-summary.md").is_file()
-    assert not (vault_dir / rec["relpath"]).is_file()
+    assert not (vault_dir / "suggestions").exists()
 
     ensure_indexed(db_conn, vault_dir)
     paths = {r[0] for r in db_conn.execute("SELECT DISTINCT path FROM segments")}

@@ -40,22 +40,19 @@ def test_inapp_hook_writes_ops_stats(db_conn):
     assert row["files_changed"] == 3
 
 
-def test_inapp_hook_writes_proposal_paths(db_conn):
-    """proposal_paths 列表 → JSON 数组字符串；缺省（无提案）→ ''。"""
-    InAppHook(db_conn).notify(
-        _report(proposal_paths=["suggestions/2026-10-21_link_a.md",
-                                "suggestions/2026-10-21_summary_b.md"]))
+def test_notify_payload_stores_ids(db_conn):
+    """proposal_ids 列表 → JSON 数组字符串（id 寻址，spec 2026-12-07：
+    提案 = 账本记录，无实体文件）；缺省（无提案）→ ''。"""
+    InAppHook(db_conn).notify(_report(proposal_ids=[3, 7]))
     row = db_conn.execute(
-        "SELECT proposal_paths FROM notifications").fetchone()
-    assert json.loads(row["proposal_paths"]) == [
-        "suggestions/2026-10-21_link_a.md",
-        "suggestions/2026-10-21_summary_b.md"]
+        "SELECT proposal_ids FROM notifications").fetchone()
+    assert json.loads(row["proposal_ids"]) == [3, 7]
 
     InAppHook(db_conn).notify(_report(alias="no-proposals"))
     row = db_conn.execute(
-        "SELECT proposal_paths FROM notifications WHERE alias = 'no-proposals'"
+        "SELECT proposal_ids FROM notifications WHERE alias = 'no-proposals'"
     ).fetchone()
-    assert row["proposal_paths"] == ""
+    assert row["proposal_ids"] == ""
 
 
 def test_inapp_hook_writes_report_paths(db_conn):
@@ -93,59 +90,31 @@ def test_notifications_migration_is_idempotent(tmp_path: Path, db_conn):
     assert row["files_changed"] == 0
 
 
-def test_notifications_proposal_paths_migration(tmp_path: Path):
-    """旧 notifications 库（无 proposal_paths 列）经 init_db 补列。
-
-    存量行保持 ''（不得要求非空），第二次 init_db 幂等。
+def test_notifications_proposal_ids_born_in_create(tmp_path: Path):
+    """新库（index.db 侧——R6 双库事实：notifications 住 index.db，非 ledger）：
+    proposal_ids 列随 CREATE 出生；init_db 不再补提案列
+    （schema._ensure_notification_cols 显式豁免——旧库 proposal_paths 的
+    改名归 retire 迁移 retire_card_addressing，钉在
+    test_ledger_migration.py::test_retire_drops_relpath_and_renames_notifications；
+    此处补列会把退役列名 ADD 回新库）。第二次 init_db 幂等。
     """
-    import sqlite3
-
     from server.vault.db.schema import init_db
 
     db_path = tmp_path / "index.db"
-    conn = sqlite3.connect(str(db_path))
-    conn.execute(
-        """
-        CREATE TABLE notifications (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts REAL NOT NULL,
-            alias TEXT NOT NULL,
-            name TEXT NOT NULL,
-            status TEXT NOT NULL,
-            report_path TEXT NOT NULL,
-            summary TEXT NOT NULL DEFAULT '',
-            read INTEGER NOT NULL DEFAULT 0,
-            ops_total INTEGER NOT NULL DEFAULT 0,
-            files_changed INTEGER NOT NULL DEFAULT 0,
-            kind TEXT NOT NULL DEFAULT 'batch'
-        )
-        """
-    )
-    conn.execute(
-        "INSERT INTO notifications (ts, alias, name, status, report_path) "
-        "VALUES (100.0, 'old', 'old', 'ok', 'x.md')"
-    )
-    conn.commit()
-    conn.close()
-
     conn = init_db(db_path)
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(notifications)")}
-        assert "proposal_paths" in cols
-        row = conn.execute(
-            "SELECT proposal_paths FROM notifications WHERE alias = 'old'"
-        ).fetchone()
-        assert row[0] == ""
+        assert "proposal_ids" in cols
+        assert "proposal_paths" not in cols
     finally:
         conn.close()
 
-    # 幂等：迁移后的库再 init_db 一次是 no-op。
+    # 幂等：已具新列的库再 init_db 一次是 no-op。
     conn = init_db(db_path)
     try:
-        row = conn.execute(
-            "SELECT proposal_paths FROM notifications WHERE alias = 'old'"
-        ).fetchone()
-        assert row[0] == ""
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(notifications)")}
+        assert "proposal_ids" in cols
+        assert "proposal_paths" not in cols
     finally:
         conn.close()
 
@@ -231,8 +200,7 @@ def test_notifications_api_roundtrip(app, db_conn):
     """GET 未读 → POST read 标记已读。"""
     from fastapi.testclient import TestClient
 
-    InAppHook(db_conn).notify(
-        _report(proposal_paths=["suggestions/2026-10-21_link_a.md"]))
+    InAppHook(db_conn).notify(_report(proposal_ids=[11]))
     client = TestClient(app)
 
     r = client.get("/api/notifications", params={"unread": 1})
@@ -244,8 +212,8 @@ def test_notifications_api_roundtrip(app, db_conn):
     # /api/notifications 返回含 ops 统计两列
     assert items[0]["ops_total"] == 5
     assert items[0]["files_changed"] == 2
-    # L7: proposal_paths 以 JSON 数组字符串暴露
-    assert json.loads(items[0]["proposal_paths"]) == ["suggestions/2026-10-21_link_a.md"]
+    # L7: proposal_ids 以 JSON 数组字符串暴露（id 寻址，Task 6 前端消费）
+    assert json.loads(items[0]["proposal_ids"]) == [11]
 
     r = client.post("/api/notifications/read", json={"all": True})
     assert r.status_code == 200
@@ -302,8 +270,7 @@ def test_sync_response_includes_notifications(app, db_conn):
     """/api/sync 响应含 ts > last_sync 的未读通知，上限 50。"""
     from fastapi.testclient import TestClient
 
-    InAppHook(db_conn).notify(
-        _report(proposal_paths=["suggestions/2026-10-21_link_a.md"]))
+    InAppHook(db_conn).notify(_report(proposal_ids=[11]))
     client = TestClient(app)
 
     r = client.post("/api/sync", json={
@@ -314,8 +281,8 @@ def test_sync_response_includes_notifications(app, db_conn):
     notifs = body.get("notifications", [])
     assert len(notifs) == 1
     assert notifs[0]["alias"] == "notes-organizer"
-    # L7: sync 通道同样暴露 proposal_paths
-    assert json.loads(notifs[0]["proposal_paths"]) == ["suggestions/2026-10-21_link_a.md"]
+    # L7: sync 通道同样暴露 proposal_ids（JSON id 列表）
+    assert json.loads(notifs[0]["proposal_ids"]) == [11]
 
     # last_sync 设为未来 → 无通知
     r = client.post("/api/sync", json={
