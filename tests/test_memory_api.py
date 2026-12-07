@@ -1,15 +1,15 @@
 """Tests for the memory-console routes (memory-runtime).
 
 Covers: the proposals list (shape, sort, age_days, trail summary — DB
-records are the source; the response shape stays stable vs the v1
-frontmatter list: ``reversible`` derives from the authorization tier,
-``title`` from source_refs/type), the adopt/reject one-click review
-endpoints (record-level state-machine transitions ledgered with actor
-"human", path guards, reason threading), the single-record read
-endpoint (field roundtrip, 404 on a record-less relpath, 400 on bad
-shapes), and the /api/memory/status
-pulse (proposal counts, trigger_state agent panel incl. the
-config-derived arm caps, the executor activity block, recall demand).
+records are the source; id addressing per spec 2026-12-07: responses
+carry ``id``, never ``relpath``; ``reversible`` derives from the
+authorization tier, ``title`` from source_refs/type), the adopt/reject
+one-click review endpoints (record-level state-machine transitions
+ledgered with actor "human", reason threading), the single-record read
+endpoint (field roundtrip, 404 on an unknown id, 422 on a non-int id),
+and the /api/memory/status pulse (proposal counts, trigger_state agent
+panel incl. the config-derived arm caps, the executor activity block,
+recall demand).
 """
 from __future__ import annotations
 
@@ -40,6 +40,77 @@ def _to_awaiting(vault_dir, conn, rec, actor="tester"):
     return proposals.advance(conn, vault_dir, rec["id"], "awaiting_review", actor=actor)
 
 
+# ── id addressing (spec 2026-12-07): the six proposal routes ───────────────
+
+def test_proposal_routes_by_id(client, vault_dir, ledger_conn):
+    """The routes address records by numeric id: adopt 200 (response
+    carries "id", never "relpath"), detail/trail 200, reject 200 — and
+    reason stays required (reason-less body → 400)."""
+    rec = _create(vault_dir, ledger_conn, type="summary")
+    _to_awaiting(vault_dir, ledger_conn, rec)
+    pid = rec["id"]
+
+    resp = client.post(f"/api/memory/proposals/{pid}/adopt")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["id"] == pid
+    assert "relpath" not in body
+    assert body["status"] == "adopted"
+
+    resp = client.get(f"/api/memory/proposals/{pid}")
+    assert resp.status_code == 200
+    assert resp.json()["id"] == pid
+
+    resp = client.get(f"/api/memory/proposals/{pid}/trail")
+    assert resp.status_code == 200
+    assert resp.json()["id"] == pid
+
+    # A second awaiting_review record for the reject face (the first is
+    # adopted — status-gated, cannot also be rejected).
+    rec2 = _create(vault_dir, ledger_conn, type="summary")
+    _to_awaiting(vault_dir, ledger_conn, rec2)
+    resp = client.post(f"/api/memory/proposals/{rec2['id']}/reject",
+                       json={"reason": "  wrong  "})
+    assert resp.status_code == 200
+    assert resp.json()["id"] == rec2["id"]
+    assert resp.json()["status"] == "rejected"
+    # reason 照旧必填: reason-less reject → 400.
+    rec3 = _create(vault_dir, ledger_conn, type="summary")
+    _to_awaiting(vault_dir, ledger_conn, rec3)
+    assert client.post(
+        f"/api/memory/proposals/{rec3['id']}/reject", json={}
+    ).status_code == 400
+
+
+def test_proposal_missing_id_404(client, vault_dir, ledger_conn):
+    """Unknown id → 404 on every id-addressed route (the record lookup
+    carries the not-found semantics — no guard, no file fallback)."""
+    assert client.get("/api/memory/proposals/999999").status_code == 404
+    assert client.get(
+        "/api/memory/proposals/999999/trail").status_code == 404
+    assert client.post(
+        "/api/memory/proposals/999999/adopt").status_code == 404
+    assert client.post(
+        "/api/memory/proposals/999999/revive").status_code == 404
+    assert client.post(
+        "/api/memory/proposals/999999/reject", json={"reason": "x"}
+    ).status_code == 404
+
+
+def test_proposal_non_int_id_422(client, vault_dir, ledger_conn):
+    """Non-integer id → 422 (the endpoint's ``id: int`` annotation fails
+    validation — the retired path guard's job, now the route layer's)."""
+    assert client.get("/api/memory/proposals/abc").status_code == 422
+    assert client.get("/api/memory/proposals/abc/trail").status_code == 422
+    assert client.post(
+        "/api/memory/proposals/abc/adopt").status_code == 422
+    assert client.post(
+        "/api/memory/proposals/abc/revive").status_code == 422
+    assert client.post(
+        "/api/memory/proposals/abc/reject", json={"reason": "x"}
+    ).status_code == 422
+
+
 # ── GET /api/memory/proposals ──────────────────────────────────────────────
 
 def test_list_shape_sort_age(client, vault_dir, ledger_conn):
@@ -64,13 +135,13 @@ def test_list_shape_sort_age(client, vault_dir, ledger_conn):
     assert len(items) == 4
 
     # Pure created_at descending across all statuses (newest first).
-    assert [i["relpath"] for i in items] == [
-        r_new["relpath"], r_ar["relpath"], r_adopted["relpath"], r_old["relpath"]]
+    assert [i["id"] for i in items] == [
+        r_new["id"], r_ar["id"], r_adopted["id"], r_old["id"]]
     ts = [i["created_ts"] for i in items]
     assert ts == sorted(ts, reverse=True)
 
     # field shape on a normal item.
-    old_item = next(i for i in items if i["relpath"] == r_old["relpath"])
+    old_item = next(i for i in items if i["id"] == r_old["id"])
     assert old_item["status"] == "pending"
     assert old_item["type"] == "entity_index"
     assert old_item["actor"] == "consolidator"
@@ -79,6 +150,16 @@ def test_list_shape_sort_age(client, vault_dir, ledger_conn):
     assert old_item["title"] == "notes/test.md"  # derived: first source ref
     assert old_item["created"]  # ISO date string from created_at
     assert old_item["age_days"] == 5
+
+
+def test_list_output_has_no_relpath(client, vault_dir, ledger_conn):
+    """List items carry "id" and never "relpath" (spec 2026-12-07 — the
+    synthetic card-address layer is retired)."""
+    rec = _create(vault_dir, ledger_conn, type="summary")
+    items = client.get("/api/memory/proposals").json()["proposals"]
+    it = next(i for i in items if i["id"] == rec["id"])
+    assert it["id"] == rec["id"]
+    assert "relpath" not in it
 
 
 def test_short_title_unit_rule():
@@ -131,10 +212,10 @@ def test_short_title_and_id_in_payloads(client, vault_dir, ledger_conn):
     # justification「proposal body」不再参与派生。
     rec = _create(vault_dir, ledger_conn, type="summary", title="真实短标题")
     items = client.get("/api/memory/proposals").json()["proposals"]
-    it = next(i for i in items if i["relpath"] == rec["relpath"])
+    it = next(i for i in items if i["id"] == rec["id"])
     assert it["short_title"] == "真实短标题"
     assert isinstance(it["created_ts"], float)   # 卡片相对时间要时刻粒度
-    d = client.get(f"/api/memory/proposals/{rec['relpath']}").json()
+    d = client.get(f"/api/memory/proposals/{rec['id']}").json()
     assert d["short_title"] == "真实短标题"
     # Task 7（问管家投递）依赖：detail 暴露数值 id。
     assert d["id"] == rec["id"]
@@ -153,12 +234,11 @@ def test_list_empty_when_no_records(client, vault_dir, ledger_conn):
 def test_adopt_success_and_ledger(client, vault_dir, db_conn, ledger_conn):
     rec = _create(vault_dir, ledger_conn, type="summary")
     _to_awaiting(vault_dir, ledger_conn, rec)
-    rel = rec["relpath"]
 
-    resp = client.post(f"/api/memory/proposals/{rel}/adopt")
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/adopt")
     assert resp.status_code == 200
-    assert resp.json() == {"relpath": rel, "status": "adopted"}
-    assert proposals.record_by_relpath(ledger_conn, rel)["status"] == "adopted"
+    assert resp.json() == {"id": rec["id"], "status": "adopted"}
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "adopted"
     # v2a (D25): the adoption lands in the state ledger (actor="human") and
     # books no change_log file row — the channel is zero-file.
     rows = ledger_conn.execute(
@@ -171,24 +251,24 @@ def test_adopt_success_and_ledger(client, vault_dir, db_conn, ledger_conn):
     ).fetchone()[0] == 0
 
 
-def test_adopt_wrong_status_and_bad_paths(client, vault_dir, ledger_conn):
+def test_adopt_wrong_status_and_bad_ids(client, vault_dir, ledger_conn):
     # pending → 400 (with the current status in the detail).
     rec = _create(vault_dir, ledger_conn, type="entity_index")
-    resp = client.post(f"/api/memory/proposals/{rec['relpath']}/adopt")
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/adopt")
     assert resp.status_code == 400
     assert "pending" in resp.json()["detail"]
 
-    # bad paths → 400/404, never 500.
-    assert client.post("/api/memory/proposals/../x/adopt").status_code in (400, 404)
-    assert client.post("/api/memory/proposals//abs.md/adopt").status_code in (400, 404)
+    # id addressing (spec 2026-12-07): non-int id → 422 (endpoint
+    # validation); multi-segment shapes match no route → 404;
+    # unknown id → 404. Never 500 (the retired guard is gone — R11).
     assert client.post(
-        "/api/memory/proposals/notes/test.md/adopt").status_code in (400, 404)
+        "/api/memory/proposals/abc/adopt").status_code == 422
     assert client.post(
-        "/api/memory/proposals/suggestions/sub/x.md/adopt").status_code in (400, 404)
-
-    # missing record → 404 (v1: missing file → 404).
+        "/api/memory/proposals/notes/test.md/adopt").status_code == 404
     assert client.post(
-        "/api/memory/proposals/suggestions/nope.md/adopt").status_code == 404
+        "/api/memory/proposals/suggestions/sub/x.md/adopt").status_code == 404
+    assert client.post(
+        "/api/memory/proposals/999999/adopt").status_code == 404
 
 
 # ── POST .../reject ────────────────────────────────────────────────────────
@@ -196,19 +276,19 @@ def test_adopt_wrong_status_and_bad_paths(client, vault_dir, ledger_conn):
 def test_reject_threads_reason(client, vault_dir, ledger_conn):
     rec = _create(vault_dir, ledger_conn, type="summary")
     _to_awaiting(vault_dir, ledger_conn, rec)
-    rel = rec["relpath"]
 
     resp = client.post(
-        f"/api/memory/proposals/{rel}/reject",
+        f"/api/memory/proposals/{rec['id']}/reject",
         json={"reason": "  summary is wrong  "},
     )
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "rejected"
-    assert body["relpath"] == rel
+    assert body["id"] == rec["id"]
+    assert "relpath" not in body
     # Reason is stripped and threaded into the record.
     assert body["reject_reason"] == "summary is wrong"
-    p = proposals.record_by_relpath(ledger_conn, rel)
+    p = proposals.record(ledger_conn, rec["id"])
     assert p["status"] == "rejected"
     assert p["reject_reason"] == "summary is wrong"
     # v2a (D25): the rejection lands in the state ledger (no file re-render
@@ -224,21 +304,21 @@ def test_reject_threads_reason(client, vault_dir, ledger_conn):
 def test_reject_reason_required(client, vault_dir, ledger_conn):
     rec = _create(vault_dir, ledger_conn, type="summary")
     _to_awaiting(vault_dir, ledger_conn, rec)
-    rel = rec["relpath"]
 
     assert client.post(
-        f"/api/memory/proposals/{rel}/reject", json={}).status_code == 400
+        f"/api/memory/proposals/{rec['id']}/reject", json={}).status_code == 400
     assert client.post(
-        f"/api/memory/proposals/{rel}/reject", json={"reason": "   "}
+        f"/api/memory/proposals/{rec['id']}/reject", json={"reason": "   "}
     ).status_code == 400
     # status unchanged after the failed rejects.
-    assert proposals.record_by_relpath(ledger_conn, rel)["status"] == "awaiting_review"
+    assert proposals.record(
+        ledger_conn, rec["id"])["status"] == "awaiting_review"
 
 
 def test_reject_wrong_status(client, vault_dir, ledger_conn):
     rec = _create(vault_dir, ledger_conn, type="entity_index")
     resp = client.post(
-        f"/api/memory/proposals/{rec['relpath']}/reject", json={"reason": "nope"})
+        f"/api/memory/proposals/{rec['id']}/reject", json={"reason": "nope"})
     assert resp.status_code == 400
     assert "pending" in resp.json()["detail"]
 
@@ -251,12 +331,11 @@ def test_revive_expired_returns_awaiting_review(client, vault_dir, ledger_conn):
     rec = _create(vault_dir, ledger_conn, type="summary")
     _to_awaiting(vault_dir, ledger_conn, rec)
     proposals.advance(ledger_conn, vault_dir, rec["id"], "expired", actor="system")
-    rel = rec["relpath"]
 
-    resp = client.post(f"/api/memory/proposals/{rel}/revive")
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/revive")
     assert resp.status_code == 200
-    assert resp.json() == {"relpath": rel, "status": "awaiting_review"}
-    rec_now = proposals.record_by_relpath(ledger_conn, rel)
+    assert resp.json() == {"id": rec["id"], "status": "awaiting_review"}
+    rec_now = proposals.record(ledger_conn, rec["id"])
     assert rec_now["status"] == "awaiting_review"
     assert rec_now["created_at"] > time.time() - 60  # TTL 重新计时（Q5）
     # 状态账本：expired → awaiting_review 行带 actor=human（人裁决）
@@ -268,23 +347,24 @@ def test_revive_expired_returns_awaiting_review(client, vault_dir, ledger_conn):
     assert (row["actor"], row["to_status"]) == ("human", "awaiting_review")
 
 
-def test_revive_wrong_status_and_bad_paths(client, vault_dir, ledger_conn):
-    """非 expired → 400（detail 含当前状态）；missing → 404；坏路径 → 400/404。"""
+def test_revive_wrong_status_and_bad_ids(client, vault_dir, ledger_conn):
+    """非 expired → 400（detail 含当前状态）；id 寻址坏形 → 422/404，
+    never 500（R11：悬空 guard 已随路由重写删除）。"""
     rec = _create(vault_dir, ledger_conn, type="entity_index")  # pending
-    resp = client.post(f"/api/memory/proposals/{rec['relpath']}/revive")
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/revive")
     assert resp.status_code == 400
     assert "pending" in resp.json()["detail"]
     # status unchanged after the failed revive.
-    assert proposals.record_by_relpath(ledger_conn, rec["relpath"])["status"] == "pending"
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "pending"
 
     assert client.post(
-        "/api/memory/proposals/suggestions/nope.md/revive").status_code == 404
+        "/api/memory/proposals/abc/revive").status_code == 422
     assert client.post(
-        "/api/memory/proposals/../x/revive").status_code in (400, 404)
+        "/api/memory/proposals/notes/test.md/revive").status_code == 404
     assert client.post(
-        "/api/memory/proposals/notes/test.md/revive").status_code in (400, 404)
+        "/api/memory/proposals/suggestions/sub/x.md/revive").status_code == 404
     assert client.post(
-        "/api/memory/proposals/suggestions/sub/x.md/revive").status_code in (400, 404)
+        "/api/memory/proposals/999999/revive").status_code == 404
 
 
 # ── GET /api/memory/status ─────────────────────────────────────────────────
@@ -339,7 +419,12 @@ def test_status_shape_and_counts(client, vault_dir, db_conn, ledger_conn):
     assert by_status["merged"] == 0
     assert by_status["adopted"] == 0
     assert len(by_status) == 9
-    assert data["proposals"]["awaiting_review"][0]["relpath"] == r_ar["relpath"]
+    # The review queue carries no relpath (id addressing, spec 2026-12-07)
+    # — type/actor identify the row.
+    queue = data["proposals"]["awaiting_review"]
+    assert len(queue) == 1
+    assert queue[0]["type"] == "summary"
+    assert queue[0]["actor"] == "consolidator"
 
     # agents: the trigger_state row; config-derived caps unavailable → null.
     agent = data["agents"][0]
@@ -614,7 +699,7 @@ def test_list_trail_fields(client, vault_dir, db_conn, ledger_conn):
     rec_a = _create(vault_dir, ledger_conn, type="summary")
     proposals.advance(ledger_conn, vault_dir, rec_a["id"], "processing", actor="tester")
     proposals.advance(ledger_conn, vault_dir, rec_a["id"], "awaiting_review", actor="tester")
-    resp = client.post(f"/api/memory/proposals/{rec_a['relpath']}/adopt")
+    resp = client.post(f"/api/memory/proposals/{rec_a['id']}/adopt")
     assert resp.status_code == 200  # +adopted row (source=human)
     proposals.advance(ledger_conn, vault_dir, rec_a["id"], "merged", actor="executor")
     # +the executor's file merge (same batch, other path) — what the
@@ -630,9 +715,9 @@ def test_list_trail_fields(client, vault_dir, db_conn, ledger_conn):
 
     resp = client.get("/api/memory/proposals")
     assert resp.status_code == 200
-    items = {i["relpath"]: i for i in resp.json()["proposals"]}
+    items = {i["id"]: i for i in resp.json()["proposals"]}
 
-    a = items[rec_a["relpath"]]
+    a = items[rec_a["id"]]
     # 6 = 5 state-machine transitions (proposal_transitions: created,
     # →processing, →awaiting_review, →adopted, →merged) + 1 executor file
     # merge row (batch_id = run_id, other path). v2a (D25): the channel
@@ -647,34 +732,37 @@ def test_list_trail_fields(client, vault_dir, db_conn, ledger_conn):
     # /trail-endpoint row shape (no batch_id) — the batch file row is the
     # newest; then the two newest transitions (→merged by the executor,
     # →adopted by the human); the human adopt the oldest of the three.
-    assert all(set(t) == {"seq", "ts", "source", "op", "path"} for t in a["trail"])
+    # Id addressing (spec 2026-12-07): transition rows carry no path (the
+    # card has no file); batch rows keep theirs (the executor's landing).
+    assert all(set(t) <= {"seq", "ts", "source", "op", "path"}
+               for t in a["trail"])
     assert a["trail"][0]["path"] == "index/entities.md"
     assert a["trail"][0]["source"] == "executor"
+    assert "path" not in a["trail"][1]
     assert a["trail"][1]["op"] == "merged"
     assert a["trail"][1]["source"] == "executor"
-    assert a["trail"][1]["path"] == rec_a["relpath"]
+    assert "path" not in a["trail"][2]
     assert a["trail"][2]["op"] == "adopted"
-    assert a["trail"][2]["path"] == rec_a["relpath"]
     assert a["trail"][2]["source"] == "human"
 
     # Same basis as the drill endpoint: the list trail is its first rows.
     full = client.get(
-        f"/api/memory/proposals/{rec_a['relpath']}/trail").json()["trail"]
+        f"/api/memory/proposals/{rec_a['id']}/trail").json()["trail"]
     assert len(full) == 6
     assert [t["seq"] for t in a["trail"]] == [t["seq"] for t in full[:3]]
 
     # 1 = the creation transition (NULL → pending, recorded at create);
     # the run's own batch rows on other paths are absent, so nothing of
     # record A's "batch-test" batch leaks in.
-    b = items[rec_b["relpath"]]
+    b = items[rec_b["id"]]
     assert b["trail_count"] == 1
     assert len(b["trail"]) == 1
     assert b["trail"][0]["op"] == "pending"
     assert b["trail"][0]["source"] == "consolidator"
-    assert b["trail"][0]["path"] == rec_b["relpath"]
+    assert "path" not in b["trail"][0]
 
 
-# ── GET /api/memory/proposals/{relpath} (record read) ─────────────────────
+# ── GET /api/memory/proposals/{id} (record read) ───────────────────────────
 
 def test_record_read_roundtrip(client, vault_dir, ledger_conn):
     """200 on a created record; fields roundtrip — justification is the
@@ -687,10 +775,11 @@ def test_record_read_roundtrip(client, vault_dir, ledger_conn):
         justification="explore more", payload={"entity": "x"},
     )
 
-    resp = client.get(f"/api/memory/proposals/{rec['relpath']}")
+    resp = client.get(f"/api/memory/proposals/{rec['id']}")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["relpath"] == rec["relpath"]
+    assert body["id"] == rec["id"]
+    assert "relpath" not in body
     assert body["type"] == "summary"
     assert body["status"] == "pending"
     assert body["actor"] == "consolidator"
@@ -706,7 +795,7 @@ def test_record_read_roundtrip(client, vault_dir, ledger_conn):
         rec["updated_at"]).strftime("%Y-%m-%d")
 
     # Non-null payload roundtrips as the parsed object.
-    resp = client.get(f"/api/memory/proposals/{rec2['relpath']}")
+    resp = client.get(f"/api/memory/proposals/{rec2['id']}")
     assert resp.status_code == 200
     body2 = resp.json()
     assert body2["justification"] == "explore more"
@@ -714,21 +803,15 @@ def test_record_read_roundtrip(client, vault_dir, ledger_conn):
     assert body2["source_refs"] == ["notes/a.md"]
 
 
-def test_record_read_missing_record_404(client, vault_dir, ledger_conn):
-    # Well-formed relpath, no record → 404 (v2a: the row IS the record;
-    # there is no file fallback).
+def test_record_read_bad_shape_routed_away(client, vault_dir, ledger_conn):
+    """The retired guard's shapes under id routing (R11 closure):
+    multi-segment shapes match no proposal route → 404 (the detail route
+    is no longer a greedy catchall); never 500."""
+    assert client.get("/api/memory/proposals/index/x.md").status_code == 404
     assert client.get(
-        "/api/memory/proposals/suggestions/nope.md").status_code == 404
-
-
-def test_record_read_bad_shape_400(client, vault_dir, ledger_conn):
-    # Not under suggestions/ → 400 (never 500).
-    assert client.get("/api/memory/proposals/index/x.md").status_code == 400
-    # Nested (not a top-level proposal) → 400.
-    assert client.get(
-        "/api/memory/proposals/suggestions/sub/x.md").status_code == 400
-    # .. / absolute → 400/404 (same tolerant assertion as the adopt tests:
-    # the client may normalize .. before the request).
+        "/api/memory/proposals/suggestions/sub/x.md").status_code == 404
+    # .. / empty-segment shapes: the client may normalize before the
+    # request — tolerant assertion (the old test's family), never 500.
     assert client.get("/api/memory/proposals/../x").status_code in (400, 404)
     assert client.get("/api/memory/proposals//abs.md").status_code in (400, 404)
 
@@ -736,38 +819,37 @@ def test_record_read_bad_shape_400(client, vault_dir, ledger_conn):
 # ── proposals read face: unit tests (direct interface) ─────────────────────
 
 def test_trail_shape_and_order(vault_dir, db_conn, ledger_conn):
-    """proposals.trail returns new-first rows with the endpoint's row dict
+    """proposals.trail by id: new-first rows with the endpoint's row dict
     keys; a 3-state record (pending→processing→awaiting_review) yields
-    exactly 3 transition rows; the record-less fallback reads change_log."""
+    exactly 3 transition rows — ``{seq, ts, source, op}``, no path key
+    (the card has no file, spec 2026-12-07); a missing id yields [] (the
+    404 semantics belong to the route layer)."""
     rec = _create(vault_dir, ledger_conn, type="summary")
     _to_awaiting(vault_dir, ledger_conn, rec)
-    rel = rec["relpath"]
 
-    rows = proposals.trail(ledger_conn, db_conn, rel)
+    rows = proposals.trail(ledger_conn, db_conn, rec["id"])
     # 3 transition rows: created (NULL→pending), →processing, →awaiting_review.
     assert len(rows) == 3
     # Row dict key set matches the /trail endpoint's shape.
-    assert all(set(r) == {"seq", "ts", "source", "op", "path"} for r in rows)
-    # All rows carry the record's relpath in the path field.
-    assert all(r["path"] == rel for r in rows)
+    assert all(set(r) == {"seq", "ts", "source", "op"} for r in rows)
     # Newest first by ts.
     assert [r["ts"] for r in rows] == sorted((r["ts"] for r in rows), reverse=True)
     # The 3 ops in newest-first order:
     # awaiting_review, processing, pending (the creation transition).
     assert [r["op"] for r in rows] == ["awaiting_review", "processing", "pending"]
 
-    # Record-less fallback: a change_log row on a non-record relpath.
-    log_change(db_conn, "suggestions/orphan.md", "update", source="web")
+    # The record-less fallback is retired (spec 2026-12-07): a missing id
+    # yields [] even with orphan change_log rows around — the route layer
+    # owns the 404.
+    log_change(db_conn, "index/orphan.md", "update", source="web")
     db_conn.commit()
-    orphan_rows = proposals.trail(ledger_conn, db_conn, "suggestions/orphan.md")
-    assert len(orphan_rows) == 1
-    assert orphan_rows[0]["path"] == "suggestions/orphan.md"
-    assert set(orphan_rows[0]) == {"seq", "ts", "source", "op", "path"}
+    assert proposals.trail(ledger_conn, db_conn, 999999) == []
 
 
 def test_list_trails_parallel(vault_dir, db_conn, ledger_conn):
-    """proposals.list_trails returns a list parallel to items; a shared
-    batch_id row is repeated for each matching item; empty items → []."""
+    """proposals.list_trails returns a list parallel to items (keyed by
+    ``id``); a shared batch_id row is repeated for each matching item;
+    empty items → []."""
     rec_a = _create(vault_dir, ledger_conn, type="summary")
     _to_awaiting(vault_dir, ledger_conn, rec_a)
     rec_b = _create(vault_dir, ledger_conn, type="summary")
@@ -778,8 +860,8 @@ def test_list_trails_parallel(vault_dir, db_conn, ledger_conn):
     db_conn.commit()
 
     items = [
-        {"relpath": rec_a["relpath"], "run_id": rec_a["run_id"]},
-        {"relpath": rec_b["relpath"], "run_id": rec_b["run_id"]},
+        {"id": rec_a["id"], "run_id": rec_a["run_id"]},
+        {"id": rec_b["id"], "run_id": rec_b["run_id"]},
     ]
     result = proposals.list_trails(ledger_conn, db_conn, items)
     # Parallel: one trail list per item.
@@ -788,10 +870,11 @@ def test_list_trails_parallel(vault_dir, db_conn, ledger_conn):
     assert len(result[0]) >= 1
     assert len(result[1]) >= 1
     # The shared batch row (other path) appears in both items' trails.
-    assert any(r["path"] == "index/other.md" for r in result[0])
-    assert any(r["path"] == "index/other.md" for r in result[1])
-    # Row key shape.
-    assert all(set(r) == {"seq", "ts", "source", "op", "path"}
+    assert any(r.get("path") == "index/other.md" for r in result[0])
+    assert any(r.get("path") == "index/other.md" for r in result[1])
+    # Row key shape: transitions {seq, ts, source, op}; batch rows may
+    # carry path (the executor's real landing).
+    assert all(set(r) <= {"seq", "ts", "source", "op", "path"}
                for tr in result for r in tr)
 
     # Empty items → [].
@@ -803,10 +886,15 @@ def test_status_summary_shape(vault_dir, ledger_conn):
     shape); awaiting_review elements have the documented key set; the
     queue is sorted age_days descending."""
     # Two awaiting_review records (distinct ages: 3d old vs now) + one pending.
+    # Distinct source_refs keep the order assertion honest — the queue
+    # items carry no relpath (id addressing, spec 2026-12-07); ``title``
+    # (proposals.title) derives from the first source ref.
     r_ar_old = _create(vault_dir, ledger_conn, type="summary",
+                       source_refs=["notes/old.md"],
                        now=time.time() - 3 * 86400)
     _to_awaiting(vault_dir, ledger_conn, r_ar_old)
-    r_ar = _create(vault_dir, ledger_conn, type="summary")
+    r_ar = _create(vault_dir, ledger_conn, type="summary",
+                   source_refs=["notes/new.md"])
     _to_awaiting(vault_dir, ledger_conn, r_ar)
     _create(vault_dir, ledger_conn, type="entity_index")  # pending
 
@@ -821,12 +909,12 @@ def test_status_summary_shape(vault_dir, ledger_conn):
     # stable-shape contract, now actually asserted with two distinct ages).
     ar = out["awaiting_review"]
     assert len(ar) == 2
-    assert set(ar[0]) == {"relpath", "type", "actor", "age_days", "title"}
-    assert [a["relpath"] for a in ar] == [r_ar_old["relpath"], r_ar["relpath"]]
+    assert set(ar[0]) == {"type", "actor", "age_days", "title"}
+    assert [a["title"] for a in ar] == ["notes/old.md", "notes/new.md"]
     assert [a["age_days"] for a in ar] == [3, 0]
 
 
-# ── GET /api/memory/proposals/{relpath} · source_state（spec 2026-11-25 §5）──
+# ── GET /api/memory/proposals/{id} · source_state（spec 2026-11-25 §5）──
 
 def test_detail_source_state(client, vault_dir, ledger_conn, db_conn):
     """三态直读：活 ref exists；已删 ref exists=false 且 drift=false 不判；
@@ -850,7 +938,7 @@ def test_detail_source_state(client, vault_dir, ledger_conn, db_conn):
                   source_refs=["notes/live.md", "notes/drifted.md",
                                "notes/gone.md", "notes/rowless.md"],
                   now=now)
-    body = client.get("/api/memory/proposals/" + rec["relpath"]).json()
+    body = client.get(f"/api/memory/proposals/{rec['id']}").json()
     ss = body["source_state"]
     assert [e["ref"] for e in ss] == ["notes/live.md", "notes/drifted.md",
                                       "notes/gone.md", "notes/rowless.md"]

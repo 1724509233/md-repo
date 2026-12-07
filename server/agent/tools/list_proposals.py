@@ -3,7 +3,7 @@
 Final-review collaboration (invariant 9): the main agent surveys the
 proposal state the same way the console does — ``proposals.scan`` plus
 in-memory type/actor filters. READ-ONLY: no state transition, no write.
-Output is a compact JSON list (id/relpath/type/status/actor/created/
+Output is a compact JSON list (id/type/status/actor/created/
 reject_reason), capped at 20 entries with a count hint on truncation.
 """
 from __future__ import annotations
@@ -84,7 +84,7 @@ class ListProposalsTool(Tool):
 
         items = [
             {
-                "id": r["id"], "relpath": r["relpath"], "type": r["type"],
+                "id": r["id"], "type": r["type"],
                 "status": r["status"], "actor": r["actor"],
                 "created": datetime.fromtimestamp(r["created_at"]).strftime("%Y-%m-%d"),
                 "reject_reason": r["reject_reason"],

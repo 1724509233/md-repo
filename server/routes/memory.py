@@ -1,9 +1,11 @@
 """Memory domain: proposal console + rollback + report channel (URL prefix ``/api/memory``).
 
-Order-sensitive within this module: the ``{relpath:path}/adopt|revive|reject|trail``
-subpath routes must be registered before the ``GET {relpath:path}`` detail catchall —
-the ``:path`` converter is greedy (``.*``, includes ``/``) and would shadow them,
-turning adopt/revive/reject/trail into 400 "not a top-level proposal file" (measured).
+Proposal routes are id-addressed (``{id}`` path parameter, int-validated
+at the endpoint signature, spec 2026-12-07): it matches a single path
+segment only — no greedy catchall swallows the adopt/revive/reject/
+trail subpaths, so registration order is convention, not a correctness
+requirement. Non-integer id → 422 (endpoint validation); unknown id →
+404 (the record lookup carries the not-found semantics).
 """
 from __future__ import annotations
 
@@ -79,27 +81,6 @@ def _sort_key(item: dict) -> float:
     return -item["created_ts"]
 
 
-def _guard_proposal_relpath(relpath: str) -> str:
-    """Validate a proposal relpath is a top-level file under suggestions/.
-
-    Returns the normalized posix relpath; raises HTTPException otherwise
-    (unsafe path or not a top-level proposal file → 400).
-    """
-    from ..services import proposals
-
-    safe = _safe_rel_path(relpath)
-    if safe is None:
-        raise HTTPException(status_code=400, detail="invalid path")
-    parts = safe.parts
-    if (
-        len(parts) != 2
-        or parts[0] != proposals.PROPOSALS_DIR
-        or not parts[1].endswith(".md")
-    ):
-        raise HTTPException(status_code=400, detail="not a top-level proposal file")
-    return safe.as_posix()
-
-
 def _guard_report_relpath(relpath: str) -> str:
     """Validate a report relpath lives under the machine-zone report channel.
 
@@ -140,7 +121,7 @@ def register(app, ctx) -> None:
             created_iso = datetime.fromtimestamp(p["created_at"]).strftime("%Y-%m-%d")
             age_days = int((now - p["created_at"]) // 86400)
             items.append({
-                "relpath": p["relpath"], "type": p["type"], "actor": p["actor"],
+                "id": p["id"], "type": p["type"], "actor": p["actor"],
                 "run_id": p["run_id"], "status": p["status"],
                 "reversible": p["type"] in proposals.AUTO_TYPES,
                 "source_refs": p["source_refs"],
@@ -161,8 +142,8 @@ def register(app, ctx) -> None:
             it["trail_count"] = len(tr)
         return {"proposals": items}
 
-    @app.post("/api/memory/proposals/{relpath:path}/adopt")
-    async def memory_proposal_adopt(relpath: str) -> dict:
+    @app.post("/api/memory/proposals/{id}/adopt")
+    async def memory_proposal_adopt(id: int) -> dict:
         """Move an awaiting_review proposal to adopted (actor "human").
 
         The API never applies the change; the executor merges adopted
@@ -170,8 +151,7 @@ def register(app, ctx) -> None:
         """
         from ..services import proposals
 
-        rel = _guard_proposal_relpath(relpath)
-        rec = proposals.record_by_relpath(ctx.ledger_conn, rel)
+        rec = proposals.record(ctx.ledger_conn, id)
         if rec is None:
             raise HTTPException(status_code=404, detail="proposal not found")
         if rec["status"] != "awaiting_review":
@@ -179,15 +159,15 @@ def register(app, ctx) -> None:
                 status_code=400,
                 detail=f"status is {rec['status']!r}, must be awaiting_review")
         try:
-            proposals.advance(ctx.ledger_conn, ctx.vault_dir, rec["id"], "adopted", actor="human")
+            proposals.advance(ctx.ledger_conn, ctx.vault_dir, id, "adopted", actor="human")
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="proposal not found")
-        return {"relpath": rel, "status": "adopted"}
+        return {"id": id, "status": "adopted"}
 
-    @app.post("/api/memory/proposals/{relpath:path}/revive")
-    async def memory_proposal_revive(relpath: str) -> dict:
+    @app.post("/api/memory/proposals/{id}/revive")
+    async def memory_proposal_revive(id: int) -> dict:
         """Revive an expired proposal back into the review queue (invariant
         12: expired → awaiting_review is human-only — the agent tool surface
         has no revive entry; proposals.revive seals it at the state layer).
@@ -198,8 +178,7 @@ def register(app, ctx) -> None:
         """
         from ..services import proposals
 
-        rel = _guard_proposal_relpath(relpath)
-        rec = proposals.record_by_relpath(ctx.ledger_conn, rel)
+        rec = proposals.record(ctx.ledger_conn, id)
         if rec is None:
             raise HTTPException(status_code=404, detail="proposal not found")
         if rec["status"] != "expired":
@@ -207,21 +186,20 @@ def register(app, ctx) -> None:
                 status_code=400,
                 detail=f"status is {rec['status']!r}, must be expired")
         try:
-            proposals.revive(ctx.ledger_conn, ctx.vault_dir, rec["id"])
+            proposals.revive(ctx.ledger_conn, ctx.vault_dir, id)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="proposal not found")
-        return {"relpath": rel, "status": "awaiting_review"}
+        return {"id": id, "status": "awaiting_review"}
 
-    @app.post("/api/memory/proposals/{relpath:path}/reject")
-    async def memory_proposal_reject(relpath: str, request: Request) -> dict:
+    @app.post("/api/memory/proposals/{id}/reject")
+    async def memory_proposal_reject(id: int, request: Request) -> dict:
         """Move an awaiting_review proposal to rejected, threading the reason
         into reject_reason (the trust-upgrade data source)."""
         from ..services import proposals
 
-        rel = _guard_proposal_relpath(relpath)
-        rec = proposals.record_by_relpath(ctx.ledger_conn, rel)
+        rec = proposals.record(ctx.ledger_conn, id)
         if rec is None:
             raise HTTPException(status_code=404, detail="proposal not found")
         try:
@@ -236,26 +214,30 @@ def register(app, ctx) -> None:
             raise HTTPException(
                 status_code=400, detail=f"status is {rec['status']!r}, must be awaiting_review")
         try:
-            proposals.advance(ctx.ledger_conn, ctx.vault_dir, rec["id"], "rejected",
+            proposals.advance(ctx.ledger_conn, ctx.vault_dir, id, "rejected",
                               actor="human", reject_reason=reason)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="proposal not found")
-        return {"relpath": rel, "status": "rejected", "reject_reason": reason}
+        return {"id": id, "status": "rejected", "reject_reason": reason}
 
-    @app.get("/api/memory/proposals/{relpath:path}/trail")
-    async def memory_proposal_trail(relpath: str) -> dict:
+    @app.get("/api/memory/proposals/{id}/trail")
+    async def memory_proposal_trail(id: int) -> dict:
         """Read-only trail for one proposal (newest first, max 12 rows).
 
         Delegates to ``proposals.trail`` (the state ledger + batch row
-        match, D25); this route adds the path guard and the 12-row cap."""
-        rel = _guard_proposal_relpath(relpath)
-        rows = proposals.trail(ctx.ledger_conn, ctx.db_conn, rel)
-        return {"relpath": rel, "trail": rows[:12]}
+        match, D25); this route adds the 404 check (the record lookup
+        carries the not-found semantics — trail() itself returns [] for a
+        missing record) and the 12-row cap."""
+        rec = proposals.record(ctx.ledger_conn, id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="proposal not found")
+        rows = proposals.trail(ctx.ledger_conn, ctx.db_conn, id)
+        return {"id": id, "trail": rows[:12]}
 
-    @app.get("/api/memory/proposals/{relpath:path}")
-    async def memory_proposal_detail(relpath: str) -> dict:
+    @app.get("/api/memory/proposals/{id}")
+    async def memory_proposal_detail(id: int) -> dict:
         """Read one proposal record — the console detail pane's content
         excerpt data source (D25: the projections/ files are gone; the
         excerpt body is the record's ``justification`` — byte-identical
@@ -267,13 +249,12 @@ def register(app, ctx) -> None:
         """
         from ..services import proposals
 
-        rel = _guard_proposal_relpath(relpath)
-        rec = proposals.record_by_relpath(ctx.ledger_conn, rel)
+        rec = proposals.record(ctx.ledger_conn, id)
         if rec is None:
             raise HTTPException(status_code=404, detail="proposal not found")
         return {
             "id": rec["id"],
-            "relpath": rec["relpath"], "type": rec["type"],
+            "type": rec["type"],
             "status": rec["status"], "actor": rec["actor"],
             "run_id": rec["run_id"], "payload": rec["payload"],
             "justification": rec["justification"],

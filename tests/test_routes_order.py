@@ -4,9 +4,11 @@ the /static mount, and the no-duplicate invariant.
 Starlette matches the FIRST fully-matching route in registration order
 and silently shadows later duplicates (reviewer-measured), so order IS
 behavior: within console, manage must precede the upload catchall and
-docs/changes must precede get_doc; within memory, the {relpath}/subpath
-routes must precede the detail catchall. This snapshot pins the whole
-table — a missing, moved, or duplicated route turns it red.
+docs/changes must precede get_doc; within memory, the {id} subpath
+routes precede the detail route (convention since spec 2026-12-07 —
+single-segment matching, so the detail route cannot shadow them). This
+snapshot pins the whole table — a missing, moved, or duplicated route
+turns it red.
 """
 from __future__ import annotations
 
@@ -45,13 +47,14 @@ EXPECTED = (
     # egress (2).
     (("GET",), "/api/egress"),                          # 19 ts DESC feed
     (("GET",), "/api/egress/status"),                   # 20 cloud set + last_ts
-    # memory (13): {relpath}/subpath ⪯ detail (all four ⪯ the catchall).
+    # memory (13): {id} subpath routes precede the detail route
+    # (convention — single-segment matching; no shadowing).
     (("GET",), "/api/memory/proposals"),               # 21 list
-    (("POST",), "/api/memory/proposals/{relpath:path}/adopt"),   # 22 ⪯ detail
-    (("POST",), "/api/memory/proposals/{relpath:path}/revive"),  # 23 ⪯ detail
-    (("POST",), "/api/memory/proposals/{relpath:path}/reject"),  # 24 ⪯ detail
-    (("GET",), "/api/memory/proposals/{relpath:path}/trail"),    # 25 ⪯ detail
-    (("GET",), "/api/memory/proposals/{relpath:path}"),          # 26 detail (catchall)
+    (("POST",), "/api/memory/proposals/{id}/adopt"),      # 22
+    (("POST",), "/api/memory/proposals/{id}/revive"),     # 23
+    (("POST",), "/api/memory/proposals/{id}/reject"),     # 24
+    (("GET",), "/api/memory/proposals/{id}/trail"),       # 25
+    (("GET",), "/api/memory/proposals/{id}"),             # 26 detail
     (("POST",), "/api/memory/rollback"),                # 27
     (("GET",), "/api/memory/rollback-calls"),           # 28
     (("GET",), "/api/memory/reports"),                  # 29
