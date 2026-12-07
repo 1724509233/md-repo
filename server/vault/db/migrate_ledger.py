@@ -17,6 +17,13 @@ RENAMED (``sessions_pre_ledger_migration``), never dropped: the rollback
 window = rename back (spec §2.1-4; closed by the first recovery drill,
 which wipes index.db — spec §6).
 
+The 2026-12-07 suggestions-retirement adds :func:`retire_card_addressing`
+(same standing: both entry points, after :func:`promote_sessions`), a
+column-level cleanup on OLD databases — ``proposals.relpath`` (+ its index)
+dropped from ledger.db, ``notifications.proposal_paths`` renamed to
+``proposal_ids`` in index.db. PRAGMA-probed per side, so fresh databases
+are a no-op.
+
 Per-table branches:
 
 - source table in main, target empty  → ``INSERT ... SELECT`` + ``DROP TABLE``
@@ -245,6 +252,103 @@ def promote_sessions(index_conn: sqlite3.Connection,
                 "ledger.db; source renamed sessions_pre_ledger_migration "
                 "(first boot after the 2026-11-20 promotion)", src_rows,
             )
+        index_conn.execute("COMMIT")
+    except BaseException:
+        index_conn.execute("ROLLBACK")
+        raise
+    finally:
+        index_conn.execute("DETACH DATABASE ledger")
+    return report
+
+
+def retire_card_addressing(index_conn: sqlite3.Connection,
+                           ledger_path: Path) -> dict[str, str]:
+    """Retire the synthetic card-addressing layer (spec
+    2026-12-07-suggestions-retirement): the numeric proposal id IS the card
+    address; the old ``relpath`` addressing keys are dropped, not migrated.
+
+    Two independent column-level retirements, each PRAGMA-probed so a fresh
+    (post-retirement) database is a no-op:
+
+    - ``ledger.db`` ``proposals.relpath`` (+ the ``sidx_proposals_relpath``
+      index) → DROPPED (no backfill — the id is the address);
+    - ``index.db`` ``notifications.proposal_paths`` → RENAMED to
+      ``proposal_ids`` (the run payload carries proposal ids now; the JSON
+      value survives the rename untouched).
+
+    The two tables live in DIFFERENT files (R6): proposals is in ledger.db
+    (reached via the ``ledger`` ATTACH), notifications in index.db — each
+    side is probed on its OWN file; probing the wrong one always finds
+    nothing.
+
+    Version floor: the proposals branch needs SQLite >= 3.35 (``ALTER TABLE
+    ... DROP COLUMN``); below that floor WITH relpath still present the
+    function raises RuntimeError with guidance instead of booting
+    half-migrated. (The rename branch alone would only need >= 3.25; the
+    floor is set by the DROP.) A fresh database never reaches the floor —
+    the probe short-circuits before the guard.
+
+    Returns a report of the actions taken (``"proposals.relpath":
+    "dropped"``, ``"notifications.proposal_paths":
+    "renamed-to-proposal_ids"``); a no-op returns ``{}``. Same transaction
+    discipline as :func:`migrate_ledger`: ONE explicit ``BEGIN IMMEDIATE``
+    on the index connection (ledger via ATTACH), so a concurrent main+MCP
+    boot arbitrates on the write lock and the loser re-probes into a no-op.
+    """
+    ledger_path = Path(ledger_path)
+    _attach_ledger(index_conn, ledger_path)
+    report: dict[str, str] = {}
+    try:
+        index_conn.execute("BEGIN IMMEDIATE")
+        # ledger side: proposals.relpath + its index (the table lives in
+        # ledger.db — probing index.db would always find nothing).
+        if _table_exists(index_conn, "ledger", "proposals"):
+            cols = {
+                r[1]
+                for r in index_conn.execute(
+                    "PRAGMA ledger.table_info(proposals)")
+            }
+            if "relpath" in cols:
+                if sqlite3.sqlite_version_info < (3, 35, 0):
+                    raise RuntimeError(
+                        "retire_card_addressing: dropping "
+                        "proposals.relpath requires SQLite >= 3.35 (this "
+                        f"runtime: {sqlite3.sqlite_version}) — upgrade the "
+                        "Python/SQLite runtime, or drop the column manually "
+                        "on a >= 3.35 runtime "
+                        "(ALTER TABLE proposals DROP COLUMN relpath) and "
+                        "reboot"
+                    )
+                index_conn.execute(
+                    "DROP INDEX IF EXISTS ledger.sidx_proposals_relpath")
+                index_conn.execute(
+                    "ALTER TABLE ledger.proposals DROP COLUMN relpath")
+                report["proposals.relpath"] = "dropped"
+                logger.warning(
+                    "retire_card_addressing: dropped proposals.relpath "
+                    "(+ sidx_proposals_relpath) from ledger.db — the "
+                    "numeric id is the card address now (first boot after "
+                    "the 2026-12-07 suggestions-retirement)")
+        # index side: notifications.proposal_paths → proposal_ids (the
+        # table lives in index.db — probing ledger.db would always find
+        # nothing).
+        if _table_exists(index_conn, "main", "notifications"):
+            cols = {
+                r[1]
+                for r in index_conn.execute(
+                    "PRAGMA main.table_info(notifications)")
+            }
+            if "proposal_paths" in cols:
+                index_conn.execute(
+                    "ALTER TABLE notifications "
+                    "RENAME COLUMN proposal_paths TO proposal_ids")
+                report["notifications.proposal_paths"] = (
+                    "renamed-to-proposal_ids")
+                logger.warning(
+                    "retire_card_addressing: renamed "
+                    "notifications.proposal_paths → proposal_ids in "
+                    "index.db (first boot after the 2026-12-07 "
+                    "suggestions-retirement)")
         index_conn.execute("COMMIT")
     except BaseException:
         index_conn.execute("ROLLBACK")

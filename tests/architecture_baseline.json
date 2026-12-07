@@ -11,7 +11,7 @@
     "server/mcp_server.py:124:get_ledger_conn",
     "server/mcp_server.py:163:get_ledger_conn",
     "server/mcp_server.py:267:get_index_conn",
-    "server/mcp_server.py:445:get_ledger_conn",
+    "server/mcp_server.py:449:get_ledger_conn",
     "server/services/snapshots.py:386:get_index_conn",
     "server/services/snapshots.py:530:get_index_conn",
     "server/services/snapshots.py:547:get_index_conn",

@@ -26,7 +26,8 @@ from .config.core import lan_gate_check
 from .routes import SettingsDeps
 from .services.egress import log_model_endpoints
 from .core.privacy import PrivacyConfig
-from .vault.db.migrate_ledger import migrate_ledger, promote_sessions
+from .vault.db.migrate_ledger import (migrate_ledger, promote_sessions,
+                                      retire_card_addressing)
 from .vault.db.schema import init_db, init_ledger_db
 from .vault.orchestration.file_ops import reconcile
 from .vault.orchestration.indexer import ensure_indexed
@@ -220,6 +221,9 @@ def main(argv: list[str] | None = None) -> None:
     ledger_conn = init_ledger_db(ledger_path)
     migrate_ledger(conn, ledger_path)
     promote_sessions(conn, ledger_path)
+    # Card-addressing retirement (2026-12-07): old DBs get proposals.relpath
+    # dropped + notifications.proposal_paths renamed; fresh DBs no-op.
+    retire_card_addressing(conn, ledger_path)
 
     # Register the module-level DB handle pair for lazy access
     # (agent tools, reminders).

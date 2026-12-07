@@ -26,7 +26,8 @@ from pathlib import Path
 
 import pytest
 
-from server.vault.db.migrate_ledger import TABLES, migrate_ledger
+from server.vault.db.migrate_ledger import (TABLES, migrate_ledger,
+                                            retire_card_addressing)
 from server.vault.db.schema import init_db, init_ledger_db
 
 
@@ -388,3 +389,172 @@ def test_transition_rows_for_ids(ledger_conn):
     # ts order across both records
     ts_list = [r["ts"] for r in rows]
     assert ts_list == sorted(ts_list)
+
+
+# ── retire_card_addressing (Task 2, spec 2026-12-07-suggestions-retirement) ──
+#
+# The old-shape pair (post-split, pre-retirement): ``proposals.relpath`` +
+# ``sidx_proposals_relpath`` live in LEDGER.db, ``notifications.proposal_paths``
+# lives in INDEX.db (R6: each side is probed on its own file — a probe on the
+# wrong one always finds nothing). The migration drops/renames per PRAGMA
+# probe; a fresh (Task 1) DB is a no-op.
+
+
+def _build_retire_old_pair(vault_dir: Path) -> tuple[Path, Path]:
+    """Old-shape DB pair: index.db with ``notifications.proposal_paths``
+    (1 row, JSON string) + ledger.db with ``proposals.relpath`` and its
+    index (2 rows). Built on the current init functions, then INVERTED to
+    the pre-retirement shape (Task 1's two schema changes undone): the
+    notifications column is renamed proposal_ids → proposal_paths (the old
+    table never had proposal_ids), and proposals gets relpath + its index
+    back. The migration probes column NAMES, so this reproduces every shape
+    it sees. Returns ``(index_path, ledger_path)``."""
+    index_path = vault_dir / ".sync" / "index.db"
+    ledger_path = vault_dir / ".sync" / "ledger.db"
+    now = time.time()
+
+    ic = init_db(index_path)
+    ic.execute("ALTER TABLE notifications "
+               "RENAME COLUMN proposal_ids TO proposal_paths")
+    ic.execute(
+        "INSERT INTO notifications (ts, alias, name, status, report_path, "
+        "summary, proposal_paths) VALUES (?, 'bg1', 'Run', 'done', '', '', "
+        "?)",
+        (now, '["suggestions/a.md", "suggestions/b.md"]'),
+    )
+    ic.commit()
+    ic.close()
+
+    lc = init_ledger_db(ledger_path)
+    lc.execute("ALTER TABLE proposals ADD COLUMN relpath TEXT NOT NULL "
+               "DEFAULT ''")
+    lc.execute("CREATE INDEX sidx_proposals_relpath ON proposals(relpath)")
+    for pid, typ, rp in ((11, "summary", "suggestions/a.md"),
+                         (22, "decision", "suggestions/b.md")):
+        lc.execute(
+            "INSERT INTO proposals (id, type, actor, run_id, status, "
+            "payload, source_refs, justification, reject_reason, "
+            "created_at, updated_at, merged_at, title, relpath) VALUES "
+            "(?, ?, 't', ?, 'awaiting_review', '', '[]', 'j', '', ?, ?, "
+            "'', ?, ?)",
+            (pid, typ, f"r{pid}", now + pid, now + pid, f"T{pid}", rp),
+        )
+    lc.commit()
+    lc.close()
+    return index_path, ledger_path
+
+
+_RETAINED_PROPOSAL_COLS = (
+    "id, type, actor, run_id, status, payload, source_refs, justification, "
+    "reject_reason, created_at, updated_at, merged_at, title")
+
+
+def _retire_state(index_path: Path, ledger_path: Path, notif_col: str):
+    """(retained proposal rows, notification row) for before/after compare.
+    ``notif_col`` is the notifications payload column under its CURRENT name
+    (``proposal_paths`` pre-retirement, ``proposal_ids`` post)."""
+    ic = sqlite3.connect(str(index_path))
+    ic.row_factory = sqlite3.Row
+    notif = tuple(ic.execute(
+        "SELECT ts, alias, name, status, report_path, summary, "
+        f"{notif_col} FROM notifications").fetchone())
+    ic.close()
+    lc = _ledger_conn(ledger_path)
+    props = [tuple(r) for r in lc.execute(
+        f"SELECT {_RETAINED_PROPOSAL_COLS} FROM proposals ORDER BY id"
+    ).fetchall()]
+    lc.close()
+    return props, notif
+
+
+def test_retire_drops_relpath_and_renames_notifications(vault_dir):
+    index_path, ledger_path = _build_retire_old_pair(vault_dir)
+    props_before, notif_before = _retire_state(
+        index_path, ledger_path, "proposal_paths")
+    assert len(props_before) == 2  # fixture sanity
+
+    index_conn = init_db(index_path)
+    result = retire_card_addressing(index_conn, ledger_path)
+
+    # result describes what was done (non-empty on the old shape)
+    assert result
+
+    # ledger side: relpath column gone, its index gone, rows otherwise intact
+    lconn = _ledger_conn(ledger_path)
+    cols = {r[1] for r in lconn.execute("PRAGMA table_info(proposals)")}
+    assert "relpath" not in cols
+    assert lconn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = "
+        "'sidx_proposals_relpath'").fetchone() is None
+    props_after = [tuple(r) for r in lconn.execute(
+        f"SELECT {_RETAINED_PROPOSAL_COLS} FROM proposals ORDER BY id"
+    ).fetchall()]
+    assert props_after == props_before
+    lconn.close()
+
+    # index side: proposal_paths renamed to proposal_ids, value + rest intact
+    ncols = {r[1] for r in index_conn.execute(
+        "PRAGMA table_info(notifications)")}
+    assert "proposal_ids" in ncols and "proposal_paths" not in ncols
+    _, notif_after = _retire_state(index_path, ledger_path, "proposal_ids")
+    assert notif_after == notif_before
+    index_conn.close()
+
+
+def test_retire_second_run_noop(vault_dir):
+    index_path, ledger_path = _build_retire_old_pair(vault_dir)
+    index_conn = init_db(index_path)
+    assert retire_card_addressing(index_conn, ledger_path)  # first run acts
+    before = _retire_state(index_path, ledger_path, "proposal_ids")
+
+    assert retire_card_addressing(index_conn, ledger_path) == {}
+    assert _retire_state(index_path, ledger_path, "proposal_ids") == before
+    index_conn.close()
+
+
+def test_retire_fresh_db_noop(vault_dir):
+    """Task 1's new schema (no relpath, column already ``proposal_ids``) →
+    the migration is a pure no-op returning {}."""
+    index_path = vault_dir / ".sync" / "index.db"
+    ledger_path = vault_dir / ".sync" / "ledger.db"
+    ic = init_db(index_path)
+    ic.close()
+    lc = init_ledger_db(ledger_path)
+    lc.close()
+
+    index_conn = init_db(index_path)
+    assert retire_card_addressing(index_conn, ledger_path) == {}
+    index_conn.close()
+
+
+def test_retire_relpath_branch_requires_sqlite_335(vault_dir, monkeypatch):
+    """Version floor (docstring-declared): with relpath still present, a
+    runtime below SQLite 3.35 raises RuntimeError with guidance instead of
+    half-migrating — and the old shape survives the failed boot (rollback)."""
+    index_path, ledger_path = _build_retire_old_pair(vault_dir)
+    index_conn = init_db(index_path)
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 34, 0))
+    with pytest.raises(RuntimeError, match="3\\.35"):
+        retire_card_addressing(index_conn, ledger_path)
+    # nothing was renamed/dropped: the old shape is still intact
+    cols = {r[1] for r in index_conn.execute(
+        "PRAGMA table_info(notifications)")}
+    assert "proposal_paths" in cols
+    lconn = _ledger_conn(ledger_path)
+    assert "relpath" in {r[1] for r in
+                         lconn.execute("PRAGMA table_info(proposals)")}
+    lconn.close()
+    index_conn.close()
+
+
+def test_boot_sequence_retires_card_addressing_at_both_entries():
+    """启动站位：main / mcp 双入口都在 promote_sessions 之后调用
+    retire_card_addressing（2026-12-07 suggestions-retirement 双入口站位）。
+    静态钉防「某入口漏登记」的静默回归——迁移是每机一次性动作，运行态测试
+    （走 fixture）抓不到入口接线缺失。镜像 test_sessions_promotion 的同款钉。"""
+    repo_root = Path(__file__).resolve().parents[1]
+    for name in ("main.py", "mcp_server.py"):
+        src = (repo_root / "server" / name).read_text(encoding="utf-8")
+        assert "retire_card_addressing" in src, name
+        assert src.index("promote_sessions(") < src.index(
+            "retire_card_addressing("), name
