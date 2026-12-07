@@ -11,6 +11,7 @@ Pins:
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -342,13 +343,24 @@ def test_generated_manifest_passes_manifest_error():
 
 
 def test_register_idempotent_normcase(tmp_path):
-    """P1-4b：大小写异/正反斜杠异 → 归一为同一条，重复注册跳过（零写入）。"""
+    """P1-4b：大小写异/正反斜杠异 → 归一为同一条，重复注册跳过（零写入）。
+
+    平台契约分叉（normcase 只在 Windows 折叠大小写，POSIX 恒等）：
+    Windows——大小写异 = 同一条（跳过零写入）；POSIX——大小写异路径是
+    不同条目（追加，钉住实际行为；将来若要 macOS 大小写去重，此钉会报警）。
+    正反斜杠形态在 POSIX 为 no-op（路径本无反斜杠），两平台殊途同归。"""
     repo = _mk(tmp_path, "Repo")
     cfg = write_flat_client_yaml(tmp_path, [str(repo)])
     before = cfg.read_bytes()
-    # 大小写不同的同一路径 → 归一相同 → 跳过。
-    register_repo(cfg, tmp_path / "repo")
-    assert cfg.read_bytes() == before
+    if sys.platform.startswith("win"):
+        # 大小写不同的同一路径 → normcase 折叠 → 归一相同 → 跳过。
+        register_repo(cfg, tmp_path / "repo")
+        assert cfg.read_bytes() == before
+    else:
+        # POSIX normcase 恒等：大小写异 = 不同条目 → 追加（真实契约）。
+        register_repo(cfg, tmp_path / "repo")
+        assert cfg.read_bytes() != before
+        before = cfg.read_bytes()  # 追加后刷新基线，供斜杠形态断言
     # 正斜杠形态 → resolve 后同一条 → 跳过。
     register_repo(cfg, Path(str(repo).replace("\\", "/")))
     assert cfg.read_bytes() == before
