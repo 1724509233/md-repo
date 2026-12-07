@@ -7,6 +7,7 @@ import { renderMarkdown } from '../utils/markdown.js'
 import { mapHistory } from '../utils/chatRestore.js'
 import { fmtRel, fmtMD } from '../utils/format.js'
 import { applyEvent } from '../utils/chatEvents.js'
+import { onCodeCopyClick } from '../utils/codeCopy.js'
 import { api } from '../api.js'
 
 const toolShortNames = {
@@ -33,6 +34,19 @@ const toolShortNames = {
   reject_proposal: { icon: ICONS.x, label: '拒绝提案' }
 }
 
+/* 组件局部指令 codehl：对 v-html 产物里的代码块执行 hljs 高亮。
+   预览区（#preview）走 postProcessPreview（markdown.js），聊天面板的 v-html
+   产物无人跑 hljs → 代码块一直无色盲版（无调色板着色）。
+   :not(.hljs) 守卫防 updated 重复高亮（highlightElement 会给 code 加 hljs 类）。 */
+function highlightCodeBlocks(el) {
+  if (!window.hljs) return
+  el.querySelectorAll('pre code:not(.hljs)').forEach(code => window.hljs.highlightElement(code))
+}
+const codehl = {
+  mounted(el) { highlightCodeBlocks(el) },
+  updated(el) { highlightCodeBlocks(el) }
+}
+
 export const AIChatPanel = {
   name: 'AIChatPanel',
   props: {
@@ -48,6 +62,7 @@ export const AIChatPanel = {
     // （snapshot 帧 → chatRestore 前缀渲染管线），app 层不再「先取数后原子换」喂入
   },
   emits: ['toolResult', 'newSession', 'switchSession', 'sessionActive', 'runDone', 'togglePin', 'askConsumed'],
+  directives: { codehl },
   setup(props, { emit }) {
     const ICONS_LOCAL = ICONS
     const toolNames = toolShortNames
@@ -820,7 +835,7 @@ export const AIChatPanel = {
 
     return {
       ICONS_LOCAL, toolNames, appState, messages, inputText, status, aiMode, tokenUsage,
-      inputEl, messagesEl, streamTextEl, thinkingTextEl, streamDisplayText, sendChat, sendConfirm, toggleBlock, toggleMode, onKeydown, stopChat, newSession,
+      inputEl, messagesEl, streamTextEl, thinkingTextEl, streamDisplayText, sendChat, sendConfirm, toggleBlock, onCodeCopyClick, toggleMode, onKeydown, stopChat, newSession,
       citationSummary, citationWarn, toggleFeedback,
       autoApprove, toggleAutoApprove, ctxDocsMode,
       toggleInject, injectBody,
@@ -945,8 +960,8 @@ export const AIChatPanel = {
         </div>
       </div>
 
-      <!-- 消息列表 -->
-      <div v-else id="ai-messages" ref="messagesEl" class="flex-1 overflow-y-auto p-4 space-y-4" role="log">
+      <!-- 消息列表（@click 委托代码块复制按钮，共享 utils/codeCopy.js） -->
+      <div v-else id="ai-messages" ref="messagesEl" class="flex-1 overflow-y-auto p-4 space-y-4" role="log" @click="onCodeCopyClick">
         <!-- :key="msg.id"（§4.1）：客户端单调 nonce（addMsg 打戳），流式行 remount 炸反馈行/滚动锚的根治。
              blocks 内层 :key="bi" 不动：blocks 为消息内 append-only（push + blocksLen 镜像），无重排——YAGNI -->
         <div v-for="msg in messages" :key="msg.id"
@@ -982,7 +997,7 @@ export const AIChatPanel = {
                 → 与 ① 同用 streamDisplayText 归一，分支切换零高度差 -->
               <div v-if="block.type === 'text'">
                 <div v-if="msg.streaming && bi === msg.blocksLen - 1" ref="streamTextEl" class="turn-text stream-cursor" style="white-space: pre-wrap">{{ streamDisplayText(block.text) }}</div>
-                <div v-else-if="msg.rendered" class="turn-text" v-html="renderedHtml(msg, bi)"></div>
+                <div v-else-if="msg.rendered" class="turn-text" v-html="renderedHtml(msg, bi)" v-codehl></div>
                 <div v-else-if="block.text.trim()" class="turn-text" style="white-space: pre-wrap">{{ streamDisplayText(block.text) }}</div>
               </div>
               <!-- 工具块 -->

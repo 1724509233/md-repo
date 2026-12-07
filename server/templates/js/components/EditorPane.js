@@ -4,6 +4,7 @@ import { renderMarkdown, postProcessPreview, writeSrcLineMapping } from '../util
 import { highlightDocTerms, clearDocHits } from '../utils/bodyHighlight.js'
 import { dirOf } from '../utils/vaultLinks.js'
 import { EDITOR_LINE_HEIGHT, LAND_ANCHOR, measureEditorLineTopY } from '../utils/editorGeom.js'
+import { onCodeCopyClick } from '../utils/codeCopy.js'
 
 export const EditorPane = {
   name: 'EditorPane',
@@ -156,24 +157,6 @@ export const EditorPane = {
         previewEl.value.addEventListener('animationend', () => previewEl.value.classList.remove('view-fade'))
       }
     })
-
-    // 代码块复制按钮（事件委托）
-    function onPreviewClick(e) {
-      const btn = e.target.closest('.code-copy-btn')
-      if (!btn) return
-      const pre = btn.closest('.code-block').querySelector('pre code')
-      if (!pre) return
-      const text = pre.textContent
-      function done() {
-        btn.textContent = '✓'
-        setTimeout(() => { btn.textContent = '复制' }, 1500)
-      }
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done))
-      } else {
-        fallbackCopy(text, done)
-      }
-    }
 
     /* ============ 选区 → 源码落位（spec 2026-11-09 §2.2 / §4.1 / §5.1 / §9.3 / §9.7）============
        预览是只读投影、markdown 源码是唯一事实源；编辑永远发生在 textarea 上。
@@ -466,19 +449,7 @@ export const EditorPane = {
       return previewEl.value ? previewEl.value.parentElement : null
     }
 
-    function fallbackCopy(text, done) {
-      const ta = document.createElement('textarea')
-      ta.value = text
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      try { document.execCommand('copy') } catch (e) { }
-      document.body.removeChild(ta)
-      done()
-    }
-
-    return { editorEl, previewEl, previewHtmlEl, ebtnEl, docWrapEl, localContent, renderedHtml, onInput, onPreviewClick, onPreviewPointerDown, onPreviewPointerUp, onPreviewDblClick, landingSel, clearBlockSel, onEditBtnClick, ebtnOn, onPreviewHoverIn, onPreviewHoverOut, triggerPageTurn, getScrollerEl }
+    return { editorEl, previewEl, previewHtmlEl, ebtnEl, docWrapEl, localContent, renderedHtml, onInput, onPreviewClick: onCodeCopyClick, onPreviewPointerDown, onPreviewPointerUp, onPreviewDblClick, landingSel, clearBlockSel, onEditBtnClick, ebtnOn, onPreviewHoverIn, onPreviewHoverOut, triggerPageTurn, getScrollerEl }
   },
   template: `
     <div ref="docWrapEl" class="doc-wrap max-w-[var(--col-measure)] mx-auto min-h-full flex flex-col">
