@@ -194,9 +194,10 @@ def test_propose_result_has_no_path(...):  # 工具结果串匹配 r"proposal #\
 ### Task 6: 前端——ppId 与 URL 构造器
 
 **Files:**
-- Modify: `server/templates/js/api.js`（:271-300 提案方法、:438-441 `_proposalUrl`）、`server/templates/js/app.js`（:76 `ppRel`、:236/:241、:1070/:1111 hash 处理）、`server/templates/js/components/ProposalsPage.js`（relpath find/`data-rel`/pick/`:key`/trail 渲染）、`server/templates/js/components/MonitorPage.js`（:164 Set、:456/:461/:598）
-- Modify: `server/templates/js/utils/vaultLinks.js`（:17-18 `EXCLUDED_TOP` 摘 `'suggestions'` 条目 + 注释改写——:17 的 PROPOSALS_DIR 同值注记随常量删除改写）
-- Test: 无单测面——`node --check` 逐文件 + functional 套件（如可跑）
+- Modify: `server/templates/js/api.js`（:271-300 提案方法、:438-441 `_proposalUrl`）、`server/templates/js/app.js`（:76 `ppRel`、:236/:241、:1070/:1111 hash 处理）、`server/templates/js/components/ProposalsPage.js`（relpath find/`data-rel`/pick/`:key`/trail 渲染）、`server/templates/js/components/MonitorPage.js`（:164 Set、:456/:461/:598）、`server/templates/js/utils/vaultLinks.js`（:17-18 `EXCLUDED_TOP` 摘 `'suggestions'` 条目 + 注释改写——:17 的 PROPOSALS_DIR 同值注记随常量删除改写）
+- Modify: `tests/test_immersive_shell.py`（:359/:367 peekFeed `proposal_paths` fixture → `proposal_ids` 同族机械更新，裁定 R16）、`tests/test_proposals_page.py`（:135 `openProposals(paths[0])` 串钉同族更新，R16）
+- Modify: `tests/functional/seed.py`、`tests/functional/config.example.fun.yaml`、`tests/functional/mock_llm.py`、`tests/functional/run_sentinel_once.py`（:88 `proposal_paths` 循环头 + :89 死引用，R12/R16）
+- Test: 静态 JS 钉测试两文件（test_immersive_shell / test_proposals_page）+ `node --check` + functional 套件（如可跑）
 
 **Interfaces:**
 - Consumes: Task 4 id 路由、Task 5 `proposal_ids` 通知载荷
@@ -216,7 +217,7 @@ def test_propose_result_has_no_path(...):  # 工具结果串匹配 r"proposal #\
 - Modify: `GLOSSARY.md`（3 处：relpath/suggestions 条目 → id 寻址）
 - Modify: `server/vault/db/proposal_records.py`（`get_change_log_rows_by_batch_excluding_path` / `get_change_log_rows_by_path` 两个零消费者死函数删除——grep 确认后执行，裁定 R12）
 - Modify: `server/config/bgagent.py`（:398 PROPOSALS_DIR 消费——target_dir 校验/豁免逻辑按「区死」收编，裁定 R15）、`server/mcp_server.py`（:89 `McpExternalGate.check` 的「首段 == PROPOSALS_DIR」例外子句死逻辑 → 收为平拒，裁定 R15）
-- Modify: 注释波补遗（裁定 R15/Task 3-4 转交）：`server/core/constants.py:11-13` stale 头注、`server/routes/memory.py:89` stale docstring 引用、`server/bgagent/executor.py:9` docstring 与 `server/bgagent/runner.py:45` 事故复盘注释的带斜杠残留（Task 9 探测器 B 零命中依赖此清扫）
+- Modify: 注释波补遗（裁定 R15/Task 3-4 转交）：`server/core/constants.py:11-13` stale 头注、`server/routes/memory.py:89` stale docstring 引用、`server/bgagent/executor.py:9` docstring 与 `server/bgagent/runner.py:45` 事故复盘注释的带斜杠残留（Task 9 探测器 B 零命中依赖此清扫）、`server/bgagent/README.md:30/:100`（`RunReport.proposal_paths` 文档 stale → proposal_ids，Task 5 评审转交）
 - Test: `tests/test_privacy_gates.py`、`test_invariants_v2.py`、`test_architecture.py`（import 边钉）
 
 **Interfaces:**
