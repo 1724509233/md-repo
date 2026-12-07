@@ -722,3 +722,140 @@ def test_move_docs_into_suggestions_rejected(vault_dir):
     )
     assert err is not None
     assert "propose" in err
+
+
+# ── id 寻址（spec 2026-12-07-suggestions-retirement：relpath 列退役，
+#    数字 id 接管卡片寻址）──────────────────────────────────────────────────
+
+def test_display_title_three_layers():
+    """三层链：title → justification 首非空行（≤40 截断加…）→ type。
+    stem 层与 _SYN_STEM 已退役（relpath 列删除）——legacy dict 携带
+    非合成 stem 也不再出镜，直落 type。"""
+    assert proposals.display_title(
+        {"title": "T", "justification": "j", "type": "summary"}) == "T"
+    assert proposals.display_title(
+        {"title": "", "justification": "  首行\n第二行", "type": "summary"}
+    ) == "首行"
+    assert proposals.display_title(
+        {"title": "", "justification": "", "type": "summary"}) == "summary"
+    # 截断层：首非空行 >40 → [:40] + "…"
+    assert proposals.display_title(
+        {"title": "", "justification": "x" * 41}) == "x" * 40 + "…"
+    # stem 层退役钉：relpath 键即使在场也不再被读取
+    assert proposals.display_title(
+        {"title": "", "justification": "",
+         "relpath": "suggestions/同步通道术语勘误.md",
+         "type": "errata"}) == "errata"
+
+
+def test_no_record_by_relpath():
+    """record 是唯一查找面：id 寻址（record_by_relpath 已删）。"""
+    assert not hasattr(proposals, "record_by_relpath")
+
+
+def test_record_dict_has_no_relpath_key(vault_dir, ledger_conn):
+    """记录 dict 无 relpath 键（:132 输出去键）；id 查找照常。"""
+    rec = _create(vault_dir, ledger_conn)
+    assert "relpath" not in rec
+    assert proposals.record(ledger_conn, rec["id"])["id"] == rec["id"]
+
+
+def test_trail_by_id_no_path_key_on_transitions(vault_dir, ledger_conn, db_conn):
+    """trail(ledger, index, record_id)：签名按 id；transition 行形状
+    {seq, ts, source, op}——无 path 键（卡片无文件，spec 2026-12-07）。"""
+    rec = _create(vault_dir, ledger_conn, type="entity_index")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "adopted", actor="t")
+    rows = proposals.trail(ledger_conn, db_conn, rec["id"])
+    assert rows
+    # 最新在前：首行 = adopted transition（同 tick 平票由 seq 裁决）
+    assert rows[0]["op"] == "adopted"
+    assert {r["op"] for r in rows} == {"pending", "processing", "adopted"}
+    for r in rows:
+        assert "path" not in r
+        assert set(r) == {"seq", "ts", "source", "op"}
+
+
+def test_trail_batch_row_keeps_path(vault_dir, ledger_conn, db_conn):
+    """trail() 的 batch 行（executor 落地 change_log，batch_id=run_id）
+    保留 path 键；transition 行无 path。"""
+    rec = _create(vault_dir, ledger_conn, type="entity_index", run_id="run-X")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "adopted", actor="t")
+    db_conn.execute(
+        "INSERT INTO change_log (ts, source, op, path, batch_id) "
+        "VALUES (?, 'executor', 'update', 'index/entities.md', 'run-X')",
+        (time.time() + 5.0,))  # 晚于 transition → 排序居首
+    db_conn.commit()
+    rows = proposals.trail(ledger_conn, db_conn, rec["id"])
+    batch = [r for r in rows if "path" in r]
+    transitions = [r for r in rows if "path" not in r]
+    assert len(batch) == 1
+    assert batch[0]["path"] == "index/entities.md"
+    assert set(batch[0]) == {"seq", "ts", "source", "op", "path"}
+    assert len(transitions) == 3
+
+
+def test_trail_missing_id(vault_dir, ledger_conn, db_conn):
+    """防御钉：不存在 id → 空列表；404 语义由路由层承担（服务层不抛）。"""
+    assert proposals.trail(ledger_conn, db_conn, 99999) == []
+
+
+def test_list_trails_keyed_by_id(vault_dir, ledger_conn, db_conn):
+    """list_trails 按 it["id"] 键控：transition 行归位到正确记录；
+    batch 行（run_id 匹配、带 path）只进对应记录的 trail。"""
+    rec_a = _create(vault_dir, ledger_conn, type="entity_index", run_id="run-A")
+    rec_b = _create(vault_dir, ledger_conn, type="relatedness", run_id="run-B")
+    proposals.advance(ledger_conn, vault_dir, rec_a["id"], "processing", actor="a1")
+    proposals.advance(ledger_conn, vault_dir, rec_b["id"], "processing", actor="b1")
+    db_conn.execute(
+        "INSERT INTO change_log (ts, source, op, path, batch_id) "
+        "VALUES (?, 'executor', 'update', 'index/entities.md', 'run-A')",
+        (time.time(),))
+    db_conn.commit()
+    items = [{"id": rec_a["id"], "run_id": "run-A"},
+             {"id": rec_b["id"], "run_id": "run-B"}]
+    trails = proposals.list_trails(ledger_conn, db_conn, items)
+    assert len(trails) == 2
+    # A：2 条 transition（无 path）+ 1 条 batch（带 path，只进 A）
+    a_batch = [r for r in trails[0] if "path" in r]
+    assert len(a_batch) == 1 and a_batch[0]["path"] == "index/entities.md"
+    # B：只有自己的 transition，无 batch（run_id 不同）
+    assert all("path" not in r for r in trails[1])
+    # 归位精确：a1/b1 各归各
+    a_src = {r["source"] for r in trails[0] if "path" not in r}
+    b_src = {r["source"] for r in trails[1] if "path" not in r}
+    assert "a1" in a_src and "b1" not in a_src
+    assert "b1" in b_src and "a1" not in b_src
+
+
+def test_list_trails_empty_items(vault_dir, ledger_conn, db_conn):
+    """空 items 前置守卫：返回 []（不触达 IN () 空列表 SQL）。"""
+    assert proposals.list_trails(ledger_conn, db_conn, []) == []
+
+
+def test_event_payload_has_id_not_relpath(vault_dir, ledger_conn, monkeypatch):
+    """事件载荷 = {"id": int, "status": str}（id 寻址；relpath 已退役）。
+    只在 adopted 触发（执行器的唯一可行动状态）。"""
+    captured = []
+    monkeypatch.setattr(
+        proposals.events, "publish",
+        lambda topic, payload: captured.append((topic, payload)))
+    rec = _create(vault_dir, ledger_conn, type="entity_index")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing", actor="t")
+    assert captured == []  # processing 不触发
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "adopted", actor="t")
+    assert captured == [("proposal", {"id": rec["id"], "status": "adopted"})]
+
+
+def test_status_summary_awaiting_no_relpath(vault_dir, ledger_conn):
+    """status_summary 的 awaiting 项去 relpath 键（:553，id 寻址面）。"""
+    rec = _create(vault_dir, ledger_conn, type="summary")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "awaiting_review", actor="t")
+    out = proposals.status_summary(ledger_conn)
+    ar = out["awaiting_review"]
+    assert len(ar) == 1
+    assert "relpath" not in ar[0]
+    assert ar[0]["type"] == "summary"
+    assert ar[0]["title"] == "notes/test.md"  # title() = 首 source ref

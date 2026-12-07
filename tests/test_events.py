@@ -299,7 +299,7 @@ def test_advance_publishes_only_adopted(ledger_conn, vault_dir):
             proposals.advance(ledger_conn, vault_dir, crec["id"], dst, actor=act)
             if dst == "adopted":
                 assert prop_events() == [
-                    {"relpath": crec["relpath"], "status": "adopted"}], (src, dst, rec)
+                    {"id": crec["id"], "status": "adopted"}], (src, dst, rec)
             else:
                 assert prop_events() == [], (src, dst, rec)  # no self-wake
     finally:

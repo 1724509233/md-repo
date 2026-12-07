@@ -82,8 +82,9 @@ def test_list_shape_sort_age(client, vault_dir, ledger_conn):
 
 
 def test_short_title_unit_rule():
-    # display_title 四级链（plan 2026-11-26-proposal-title-column）：
-    # title 列主源 → justification 首非空行截 40 加“…” → 非合成 stem → type。
+    # display_title 三级链（plan 2026-11-26-proposal-title-column；stem 层
+    # 2026-12-07 随 relpath 列退役）：title 列主源 → justification 首非空行
+    # 截 40 加“…” → type。
     # ① 列为主源：title 列非空即胜出，即使 justification 不同。
     assert proposals.display_title({
         "title": "列标题优先", "justification": "理由正文不该出镜",
@@ -111,11 +112,12 @@ def test_short_title_unit_rule():
     assert proposals.display_title(
         {"justification": c40 + "多", "type": "t"}
     ) == c40 + "…"
-    # ③ title + justification 均空 → 非合成 stem 仍然出镜（存量投影文件口径）。
+    # ③ title + justification 均空 → type 兜底（stem 层已退役——spec
+    # 2026-12-07：relpath 列删除，茎不再是回退源；非合成茎同落 type）。
     assert proposals.display_title(
         {"relpath": "suggestions/同步通道术语勘误.md", "type": "errata"}
-    ) == "同步通道术语勘误"
-    # ④ 合成 slug relpath（^\d{4}-\d{2}-\d{2}_.+_p\d+$）不落 stem → 落 type。
+    ) == "errata"
+    # ④ relpath 在场但 title/justification 均空 → type（relpath 已不再被读取）。
     assert proposals.display_title(
         {"relpath": "suggestions/2026-01-01_summary_p14.md", "type": "summary"}
     ) == "summary"

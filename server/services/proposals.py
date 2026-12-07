@@ -6,14 +6,15 @@ projection under ``suggestions/``, no change_log row. The record plus the
 ``proposal_transitions`` state ledger are the whole state (the console is
 the sole human face; the channel produces zero file rows).
 
-Card address: ``relpath`` = ``suggestions/YYYY-MM-DD_<type>_p<id>.md``
-(date = creation date, ``id`` = the record primary key — deterministic and
-collision-free). The relpath is the card's addressing identifier (console
-URLs, notification deep links); it is a *synthetic* value — v2a records
-have no backing file and the directory stays zero-change end to end.
-Legacy projection files from pre-v2a runs are inert artifacts: never
-re-rendered, never imported, and direct writes into ``suggestions/`` are
-refused by the vault gate.
+Card address: the numeric ``id`` (the record primary key) IS the card's
+addressing identifier — console URLs, notification deep links, and the
+trail/list_trails keying all address by id (spec 2026-12-07-suggestions-
+retirement). The synthetic ``relpath`` card-address layer
+(``suggestions/YYYY-MM-DD_<type>_p<id>.md``) is retired: the column is
+dropped, and v2a records never had a backing file — the suggestions/
+directory stays zero-change end to end. Legacy projection files from
+pre-v2a runs are inert artifacts: never re-rendered, never imported, and
+direct writes into ``suggestions/`` are refused by the vault gate.
 
 State machine (illegal transitions raise ``ValueError``):
 
@@ -49,15 +50,11 @@ only; internal tool surface retired, D6).
 from __future__ import annotations
 
 import json
-import re
 import time
 from datetime import datetime
 
 from ..core import events
-from ..core.constants import (  # noqa: F401  public re-export: consumers import these names from HERE (card 13 族一: the literals moved to core)
-    PROPOSALS_DIR,
-    VALID_TYPES,
-)
+from ..core.constants import VALID_TYPES
 from ..vault.db import proposal_records
 from .proposal_schema import normalize_title
 
@@ -129,7 +126,6 @@ def _row_to_record(row) -> dict:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "merged_at": row["merged_at"],
-        "relpath": row["relpath"],
         # Display title (plan 2026-11-26-proposal-title-column): the column
         # is the primary source; '' = legacy/absent → display_title's
         # fallback chain. ``or ""`` guards NULL on externally-shaped rows.
@@ -138,19 +134,9 @@ def _row_to_record(row) -> dict:
 
 
 def record(conn, record_id: int) -> dict | None:
-    """Fetch one proposal record by id, or None when absent."""
+    """Fetch one proposal record by id, or None when absent. The sole
+    lookup face: the numeric id IS the card address (spec 2026-12-07)."""
     row = proposal_records.get_proposal_row(conn, record_id)
-    return _row_to_record(row) if row is not None else None
-
-
-def record_by_relpath(conn, relpath: str) -> dict | None:
-    """Fetch the proposal record owning a card relpath, or None.
-
-    The console URLs stay relpath-based; this is the record lookup behind
-    them (v2a: the row is the state; the relpath is a synthetic card
-    identifier with no backing file).
-    """
-    row = proposal_records.get_proposal_row_by_relpath(conn, relpath)
     return _row_to_record(row) if row is not None else None
 
 
@@ -203,8 +189,8 @@ def create(
 
     Returns the created record dict. v2a (D25): no file is written — the
     channel books no change_log row; the record + the creation transition
-    row are the whole state. ``now`` is injectable (tests) and fixes both
-    created_at and the card relpath's date. ``title`` is the card's short
+    row are the whole state. ``now`` is injectable (tests) and fixes
+    ``created_at``. ``title`` is the card's short
     display title — accepted RAW and normalized here via
     ``proposal_schema.normalize_title`` (spec 2026-11-26 §3.1: the old
     contract "create only ever receives the finished product" is revised to
@@ -220,8 +206,9 @@ def create(
     title = normalize_title(title)
 
     now = now if now is not None else time.time()
-    # The row-write section (INSERT → relpath → creation transition, ONE
-    # lock) is proposal_records.create (card 5: the vault.db write face
+    # The row-write section (pure INSERT + creation transition, ONE lock —
+    # the synthetic card-address step is retired, spec 2026-12-07) is
+    # proposal_records.create (card 5: the vault.db write face
     # holds the lock internally); this module keeps the policy + shaping.
     record_id = proposal_records.create(
         conn, type, actor, str(run_id or ""),
@@ -292,9 +279,11 @@ def advance(
 
     updated = record(conn, record_id)
 
-    # Event wakeup: only adopted (executor's sole actionable state).
+    # Event wakeup: only adopted (executor's sole actionable state). The
+    # payload carries the record id (id addressing; spec 2026-12-07) — the
+    # scheduler treats it as a wake hint (the scan is the authority).
     if new_status == "adopted":
-        events.publish("proposal", {"relpath": updated["relpath"], "status": new_status})
+        events.publish("proposal", {"id": updated["id"], "status": new_status})
 
     return updated
 
@@ -396,21 +385,16 @@ def title(record: dict) -> str:
     return refs[0] if refs else (record.get("type") or "")
 
 
-# Synthetic card-slug stem (v2a: ``suggestions/YYYY-MM-DD_<type>_p<id>.md``)
-# — never a meaningful heading, so the stem fallback layer skips it.
-_SYN_STEM = re.compile(r"^\d{4}-\d{2}-\d{2}_.+_p\d+$")
-
-
 def display_title(record: dict) -> str:
     """Human-facing short title for queue cards and the co-review reminder:
-    the four-level chain (plan 2026-11-26-proposal-title-column) — the
-    persisted ``title`` column is the primary source (propose 必填保证新行
-    恒命中此层), and the three fallback layers only serve legacy/abnormal
-    rows: justification's first non-empty stripped line (truncated to 40
-    chars + ``…``), the card relpath's stem unless it is a synthetic slug,
-    and the type. Distinct from ``title()`` (the source-ref pointer) — the
-    proposals page never shows a bare ref path as a heading. Pure; tolerant
-    of partial record dicts.
+    the three-level chain (plan 2026-11-26-proposal-title-column; the stem
+    layer retired 2026-12-07 with the relpath column) — the persisted
+    ``title`` column is the primary source (propose 必填保证新行恒命中此
+    层), and the two fallback layers only serve legacy/abnormal rows:
+    justification's first non-empty stripped line (truncated to 40 chars +
+    ``…``), and the type. Distinct from ``title()`` (the source-ref pointer)
+    — the proposals page never shows a bare ref path as a heading. Pure;
+    tolerant of partial record dicts.
     """
     t = (record.get("title") or "").strip()
     if t:
@@ -419,9 +403,6 @@ def display_title(record: dict) -> str:
         line = line.strip()
         if line:
             return line if len(line) <= 40 else line[:40] + "…"
-    stem = (record.get("relpath") or "").split("/")[-1].removesuffix(".md")
-    if stem and not _SYN_STEM.match(stem):
-        return stem
     return record.get("type") or ""
 
 
@@ -430,29 +411,28 @@ def list_trails(ledger_conn, index_conn, items: list[dict]) -> list[list[dict]]:
 
     Same match as the /trail endpoint: each record's state-machine
     transitions (the ``proposal_transitions`` rows — the authoritative
-    per-record state ledger; pre-D25 the change_log tail of the projection
-    file under-reported them, back-to-back re-projections coalescing into
-    one file row) plus executor changes carrying the record's run_id as
-    batch_id on other paths. One query per source for the whole list —
-    a per-item query would be N round-trips; a batch row matching several
-    items (a shared run_id) is repeated for each of them.
+    per-record state ledger) plus executor changes carrying the record's
+    run_id as batch_id on other paths. One query per source for the whole
+    list — a per-item query would be N round-trips; a batch row matching
+    several items (a shared run_id) is repeated for each of them.
 
-    ``proposal_transitions`` (JOIN ``proposals``) reads on ``ledger_conn``;
-    the ``change_log`` batch read on ``index_conn`` — the sole dual-domain
-    query in the codebase, now expressed as two explicit conns. Returns a
-    list of row lists parallel to ``items``; each row dict is shaped like
-    the /trail endpoint's (seq/ts/source/op/path, no batch_id).
+    Items are keyed by ``it["id"]`` (id addressing — spec 2026-12-07: the
+    synthetic relpath card layer is retired). ``proposal_transitions``
+    reads on ``ledger_conn``; the ``change_log`` batch read on
+    ``index_conn`` — the sole dual-domain query in the codebase, now
+    expressed as two explicit conns. Returns a list of row lists parallel
+    to ``items``; transition rows are {seq, ts, source, op} (no path —
+    the card has no file), batch rows keep their ``path`` (the executor's
+    real landing); no batch_id in either shape.
     """
     if not items:
         return []
-    paths = [it["relpath"] for it in items]
-    tr_map: dict[str, list[dict]] = {}
-    for t in proposal_records.get_transition_rows_for_relpaths(
-        ledger_conn, paths
-    ):
-        tr_map.setdefault(t["relpath"], []).append(
+    ids = [it["id"] for it in items]
+    tr_map: dict[int, list[dict]] = {}
+    for t in proposal_records.get_transition_rows_for_ids(ledger_conn, ids):
+        tr_map.setdefault(t["proposal_id"], []).append(
             {"seq": t["id"], "ts": t["ts"], "source": t["actor"],
-             "op": t["to_status"], "path": t["relpath"]})
+             "op": t["to_status"]})
 
     run_ids = sorted({it["run_id"] for it in items if it.get("run_id")})
     batch_map: dict[str, list[dict]] = {}
@@ -465,41 +445,37 @@ def list_trails(ledger_conn, index_conn, items: list[dict]) -> list[list[dict]]:
 
     out: list[list[dict]] = []
     for it in items:
-        rel = it["relpath"]
         # 排序键 (ts, domain, seq) 降序——与 trail() 同一平票裁决（见其注释：
         # seq 跨 id 空间不可比，batch 行生命周期恒晚于状态迁移行，同 tick 压后）。
         merged: list[tuple[tuple[float, int, int], dict]] = [
-            ((x["ts"], 0, x["seq"]), x) for x in tr_map.get(rel, [])
+            ((x["ts"], 0, x["seq"]), x) for x in tr_map.get(it["id"], [])
         ]
         if it.get("run_id"):
-            # Legacy (pre-D25) projection-file rows are the coalesced shadow
-            # of the record's transitions (never a source); keep other paths.
             merged += [((d["ts"], 1, d["seq"]), d)
-                       for d in batch_map.get(it["run_id"], [])
-                       if d["path"] != rel]
+                       for d in batch_map.get(it["run_id"], [])]
         merged.sort(key=lambda x: x[0], reverse=True)
         out.append([d for _, d in merged])
     return out
 
 
-def trail(ledger_conn, index_conn, relpath: str) -> list[dict]:
+def trail(ledger_conn, index_conn, record_id: int) -> list[dict]:
     """The full trail for one proposal record (newest first, untruncated).
 
     The transition segment is the record's state-machine history from
-    ``proposal_transitions`` (the authoritative per-record state ledger
-    — pre-D25 the change_log tail of the projection file under-reported
-    it: back-to-back re-projections coalesced into one file row), plus
-    executor changes that carry the record's run_id as batch_id on
+    ``proposal_transitions`` (the authoritative per-record state ledger),
+    plus executor changes that carry the record's run_id as batch_id on
     other paths (the API only moves state; the executor lands the
-    change). Record-less (legacy) projection files fall back to the
-    change_log tail on the file itself.
+    change). A missing record yields an empty list (defensive — the 404
+    semantics belong to the route layer).
 
-    Row dict keys: {seq, ts, source, op, path} — the /trail endpoint's
-    shape. ``proposals`` / ``proposal_transitions`` read on ``ledger_conn``;
-    ``change_log`` reads on ``index_conn`` (the dual-domain query's seam is
-    the two-conn signature). The route layer calls in.
+    Row dict keys: transition rows {seq, ts, source, op} (no path — the
+    card has no file); batch rows {seq, ts, source, op, path} (the
+    executor's real landing). ``proposals`` / ``proposal_transitions``
+    read on ``ledger_conn``; ``change_log`` reads on ``index_conn`` (the
+    dual-domain query's seam is the two-conn signature). The route layer
+    calls in.
     """
-    rec = record_by_relpath(ledger_conn, relpath)
+    rec = record(ledger_conn, record_id)
     # 排序键 (ts, domain, seq) 降序。Windows 时钟 tick（~15.6ms）下同一串状态
     # 迁移常落同 ts——只按 ts 平票即乱序（r8/r9 裁定同族：never sort NTP ties）。
     # domain 处理跨 id 空间平票：seq 在 change_log.seq 与 proposal_transitions.id
@@ -514,18 +490,15 @@ def trail(ledger_conn, index_conn, relpath: str) -> list[dict]:
         ):
             rows.append(((t["ts"], 0, t["id"]),
                          {"seq": t["id"], "ts": t["ts"],
-                          "source": t["actor"], "op": t["to_status"],
-                          "path": relpath}))
+                          "source": t["actor"], "op": t["to_status"]}))
         if rec["run_id"]:
-            for r in proposal_records.get_change_log_rows_by_batch_excluding_path(
-                index_conn, rec["run_id"], relpath
+            # 排除参数已无意义（v2a 记录无投影文件可排）——run_id 的 batch 行全收。
+            for r in proposal_records.get_change_log_rows_by_batches(
+                index_conn, [rec["run_id"]]
             ):
                 d = dict(r)
+                d.pop("batch_id", None)
                 rows.append(((d["ts"], 1, d["seq"]), d))
-    else:
-        for r in proposal_records.get_change_log_rows_by_path(index_conn, relpath):
-            d = dict(r)
-            rows.append(((d["ts"], 1, d["seq"]), d))
     rows.sort(key=lambda x: x[0], reverse=True)
     return [d for _, d in rows]
 
@@ -550,7 +523,7 @@ def status_summary(conn, now: float | None = None) -> dict:
         by_status[p["status"]] = by_status.get(p["status"], 0) + 1
         if p["status"] == "awaiting_review":
             awaiting.append({
-                "relpath": p["relpath"], "type": p["type"], "actor": p["actor"],
+                "type": p["type"], "actor": p["actor"],
                 "age_days": age_days, "title": title(p),
             })
     awaiting.sort(key=lambda x: -x["age_days"])
