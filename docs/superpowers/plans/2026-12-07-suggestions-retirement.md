@@ -169,7 +169,7 @@ def test_list_output_has_no_relpath(...):
 ### Task 5: bgagent 链路 + MCP/prompt 文案
 
 **Files:**
-- Modify: `server/bgagent/notify.py`（:43 字段、:62 载荷）、`server/bgagent/runner.py`（:546 采集）、`server/bgagent/readback.py`（:97-122）、`server/bgagent/executor.py`（:492）、`server/vault/db/notifications.py`（`proposal_paths` 列读写 ~10 处 → `proposal_ids`；Task 1 起该列已改名，此处为记录在案的破窗收口）、`server/mcp_server.py`（propose docstring、`_mcp_propose` 结果串、`McpExternalGate` 措辞——共 8 处 suggestions 引用）
+- Modify: `server/bgagent/notify.py`（:43 字段、:62 载荷）、`server/bgagent/runner.py`（:546 采集）、`server/bgagent/readback.py`（:97-122）、`server/bgagent/executor.py`（:492）、`server/agent/tools/propose_tools.py`（:151 结果串——裁定 R10 补列）、`server/vault/db/notifications.py`（`proposal_paths` 列读写 ~10 处 → `proposal_ids`；Task 1 起该列已改名，此处为记录在案的破窗收口）、`server/mcp_server.py`（propose docstring、`_mcp_propose` 结果串、`McpExternalGate` 措辞——共 8 处 suggestions 引用）
 - Modify: `server/prompts/executor.md`、`config.example.yaml`（注释面，spec §5）
 - Test: `tests/test_bgagent_notify.py`、`test_notify_tiers.py`、`test_readback.py`、`test_prompt_consistency.py`、`test_mcp_gate.py`、`test_proposals.py`（propose 结果文案钉）
 
@@ -205,7 +205,7 @@ def test_propose_result_has_no_path(...):  # 工具结果串匹配 r"proposal #\
 
 - [ ] **Step 1: 按 Interfaces 改写五个 JS 文件**（ppRel→ppId 全改名、hash 格式、`data-rel`→`data-id` 选择器、`:key`、调用参数、trail path 守卫、MonitorPage 容错分支）
 - [ ] **Step 2: vaultLinks.js EXCLUDED_TOP 摘条目 + 注释改写**
-- [ ] **Step 3: functional fixture 对齐**（spec §7）——`tests/functional/seed.py`（relpath 示例 → id）、`config.example.fun.yaml`（`target_dir: suggestions` fixture 对齐活配置新口径 + 注释除名）、`mock_llm.py`（如含 suggestions 引用则同步）
+- [ ] **Step 3: functional fixture 对齐**（spec §7 + 裁定 R12）——`tests/functional/seed.py`（relpath 示例 → id）、`config.example.fun.yaml`（`target_dir: suggestions` fixture 对齐活配置新口径 + 注释除名）、`mock_llm.py`（如含 suggestions 引用则同步）、`run_sentinel_once.py:89`（死引用 record_by_relpath → id 或删除）
 - [ ] **Step 4: 验证** — `node --check` 五文件逐一；`grep -n 'relpath\|ppRel\|suggestions/' server/templates/js/` 只剩不动清单面（DocRelated 的 suggestions 字段）；functional 套件如可跑则跑
 - [ ] **Step 5: 提交** — `refactor(ui): 提案寻址 ppId——_proposalUrl(id)、#prop/<id> 深链、MonitorPage 旧串容错；EXCLUDED_TOP 摘除 suggestions 条目`
 
@@ -214,6 +214,7 @@ def test_propose_result_has_no_path(...):  # 工具结果串匹配 r"proposal #\
 **Files:**
 - Modify: `server/agent/policy.py`（:96-141 `SuggestionsGate` 删、:198 `VAULT_GATES`）、`server/core/constants.py`（`PROPOSALS_DIR` 删 + 头注改写；`VALID_TYPES`/`PROPOSE_FAMILY`/`PROPOSAL_ALIAS` 保留）、`server/core/privacy.py`（:29 import、:49 `_RESERVED_FIRST`）、`server/vault/fs/vault_ops.py`（:17 `EXCLUDED_INDEX_DIRS` + 相关注释）、`server/routes/console.py`（:219-238 注释）、spec §5 其余注释面（`relatedness_rank.py:36/45`、`file_ops.py`、`vault/fs/README.md`、`graph_sql.py` 仅注释核对）
 - Modify: `GLOSSARY.md`（3 处：relpath/suggestions 条目 → id 寻址）
+- Modify: `server/vault/db/proposal_records.py`（`get_change_log_rows_by_batch_excluding_path` / `get_change_log_rows_by_path` 两个零消费者死函数删除——grep 确认后执行，裁定 R12）
 - Test: `tests/test_privacy_gates.py`、`test_invariants_v2.py`、`test_architecture.py`（import 边钉）
 
 **Interfaces:**
