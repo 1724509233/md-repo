@@ -400,7 +400,9 @@ def test_transition_rows_for_ids(ledger_conn):
 # probe; a fresh (Task 1) DB is a no-op.
 
 
-def _build_retire_old_pair(vault_dir: Path) -> tuple[Path, Path]:
+def _build_retire_old_pair(vault_dir: Path,
+                           relpath_index: str = "sidx_proposals_relpath",
+                           ) -> tuple[Path, Path]:
     """Old-shape DB pair: index.db with ``notifications.proposal_paths``
     (1 row, JSON string) + ledger.db with ``proposals.relpath`` and its
     index (2 rows). Built on the current init functions, then INVERTED to
@@ -408,7 +410,10 @@ def _build_retire_old_pair(vault_dir: Path) -> tuple[Path, Path]:
     notifications column is renamed proposal_ids → proposal_paths (the old
     table never had proposal_ids), and proposals gets relpath + its index
     back. The migration probes column NAMES, so this reproduces every shape
-    it sees. Returns ``(index_path, ledger_path)``."""
+    it sees. ``relpath_index`` carries the index naming variant — production
+    has carried BOTH the legacy ``idx_`` prefix and the schema.py ``sidx_``
+    prefix (2026-12-07 prod crash: the hardcoded ``sidx_`` drop missed the
+    legacy-named index). Returns ``(index_path, ledger_path)``."""
     index_path = vault_dir / ".sync" / "index.db"
     ledger_path = vault_dir / ".sync" / "ledger.db"
     now = time.time()
@@ -428,7 +433,7 @@ def _build_retire_old_pair(vault_dir: Path) -> tuple[Path, Path]:
     lc = init_ledger_db(ledger_path)
     lc.execute("ALTER TABLE proposals ADD COLUMN relpath TEXT NOT NULL "
                "DEFAULT ''")
-    lc.execute("CREATE INDEX sidx_proposals_relpath ON proposals(relpath)")
+    lc.execute(f"CREATE INDEX {relpath_index} ON proposals(relpath)")
     for pid, typ, rp in ((11, "summary", "suggestions/a.md"),
                          (22, "decision", "suggestions/b.md")):
         lc.execute(
@@ -467,8 +472,12 @@ def _retire_state(index_path: Path, ledger_path: Path, notif_col: str):
     return props, notif
 
 
-def test_retire_drops_relpath_and_renames_notifications(vault_dir):
-    index_path, ledger_path = _build_retire_old_pair(vault_dir)
+@pytest.mark.parametrize("relpath_index",
+                         ["sidx_proposals_relpath", "idx_proposals_relpath"])
+def test_retire_drops_relpath_and_renames_notifications(vault_dir,
+                                                        relpath_index):
+    index_path, ledger_path = _build_retire_old_pair(vault_dir,
+                                                     relpath_index)
     props_before, notif_before = _retire_state(
         index_path, ledger_path, "proposal_paths")
     assert len(props_before) == 2  # fixture sanity
@@ -479,13 +488,18 @@ def test_retire_drops_relpath_and_renames_notifications(vault_dir):
     # result describes what was done (non-empty on the old shape)
     assert result
 
-    # ledger side: relpath column gone, its index gone, rows otherwise intact
+    # ledger side: relpath column gone, its index gone (BOTH naming variants
+    # — the legacy ``idx_`` prefix is the prod shape), rows otherwise intact
     lconn = _ledger_conn(ledger_path)
     cols = {r[1] for r in lconn.execute("PRAGMA table_info(proposals)")}
     assert "relpath" not in cols
     assert lconn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = "
-        "'sidx_proposals_relpath'").fetchone() is None
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?",
+        (relpath_index,)).fetchone() is None
+    assert lconn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' "
+        "AND tbl_name = 'proposals' AND sql LIKE '%relpath%'"
+    ).fetchone()[0] == 0  # naming-agnostic: no relpath-referencing index left
     props_after = [tuple(r) for r in lconn.execute(
         f"SELECT {_RETAINED_PROPOSAL_COLS} FROM proposals ORDER BY id"
     ).fetchall()]

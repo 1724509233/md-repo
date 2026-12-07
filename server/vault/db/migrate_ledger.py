@@ -316,21 +316,38 @@ def retire_card_addressing(index_conn: sqlite3.Connection,
                         f"runtime: {sqlite3.sqlite_version}) — upgrade the "
                         "Python/SQLite runtime, or do it manually on a "
                         ">= 3.35 runtime in this exact order: "
-                        "(1) DROP INDEX sidx_proposals_relpath; "
+                        "(1) DROP INDEX every index on proposals whose "
+                        "definition references relpath (names in "
+                        "sqlite_master — production has carried both the "
+                        "legacy `idx_` and the `sidx_` prefix); "
                         "(2) ALTER TABLE proposals DROP COLUMN relpath — "
-                        "the column drop fails while the index still "
+                        "the column drop fails while such an index still "
                         "references it; then reboot"
                     )
-                index_conn.execute(
-                    "DROP INDEX IF EXISTS ledger.sidx_proposals_relpath")
+                # Drop EVERY index referencing the column, by its actual
+                # name from sqlite_master — never a hardcoded prefix: the
+                # live ledger carried the legacy `idx_proposals_relpath`
+                # while the code dropped `sidx_proposals_relpath` (2026-12-07
+                # prod crash: DROP COLUMN then hit the index-reference wall).
+                blocking = [
+                    r[0] for r in index_conn.execute(
+                        "SELECT name FROM ledger.sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = 'proposals' "
+                        "AND sql IS NOT NULL AND sql LIKE '%relpath%'")
+                ]
+                for idx_name in blocking:
+                    index_conn.execute(
+                        f'DROP INDEX ledger."{idx_name}"')
                 index_conn.execute(
                     "ALTER TABLE ledger.proposals DROP COLUMN relpath")
                 report["proposals.relpath"] = "dropped"
                 logger.warning(
                     "retire_card_addressing: dropped proposals.relpath "
-                    "(+ sidx_proposals_relpath) from ledger.db — the "
-                    "numeric id is the card address now (first boot after "
-                    "the 2026-12-07 suggestions-retirement)")
+                    "(indexes: %s) from ledger.db — the numeric id is the "
+                    "card address now (first boot after the 2026-12-07 "
+                    "suggestions-retirement)",
+                    ", ".join(blocking) if blocking else "none",
+                )
         # index side: notifications.proposal_paths → proposal_ids (the
         # table lives in index.db — probing ledger.db would always find
         # nothing).
