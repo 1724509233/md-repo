@@ -215,6 +215,8 @@ def test_propose_result_has_no_path(...):  # 工具结果串匹配 r"proposal #\
 - Modify: `server/agent/policy.py`（:96-141 `SuggestionsGate` 删、:198 `VAULT_GATES`）、`server/core/constants.py`（`PROPOSALS_DIR` 删 + 头注改写；`VALID_TYPES`/`PROPOSE_FAMILY`/`PROPOSAL_ALIAS` 保留）、`server/core/privacy.py`（:29 import、:49 `_RESERVED_FIRST`）、`server/vault/fs/vault_ops.py`（:17 `EXCLUDED_INDEX_DIRS` + 相关注释）、`server/routes/console.py`（:219-238 注释）、spec §5 其余注释面（`relatedness_rank.py:36/45`、`file_ops.py`、`vault/fs/README.md`、`graph_sql.py` 仅注释核对）
 - Modify: `GLOSSARY.md`（3 处：relpath/suggestions 条目 → id 寻址）
 - Modify: `server/vault/db/proposal_records.py`（`get_change_log_rows_by_batch_excluding_path` / `get_change_log_rows_by_path` 两个零消费者死函数删除——grep 确认后执行，裁定 R12）
+- Modify: `server/config/bgagent.py`（:398 PROPOSALS_DIR 消费——target_dir 校验/豁免逻辑按「区死」收编，裁定 R15）、`server/mcp_server.py`（:89 `McpExternalGate.check` 的「首段 == PROPOSALS_DIR」例外子句死逻辑 → 收为平拒，裁定 R15）
+- Modify: 注释波补遗（裁定 R15/Task 3-4 转交）：`server/core/constants.py:11-13` stale 头注、`server/routes/memory.py:89` stale docstring 引用、`server/bgagent/executor.py:9` docstring 与 `server/bgagent/runner.py:45` 事故复盘注释的带斜杠残留（Task 9 探测器 B 零命中依赖此清扫）
 - Test: `tests/test_privacy_gates.py`、`test_invariants_v2.py`、`test_architecture.py`（import 边钉）
 
 **Interfaces:**
