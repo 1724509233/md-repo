@@ -411,6 +411,11 @@ async def _executor_loop(vault_dir: Path, conn,
             summary = await asyncio.to_thread(executor_fn, vault, conn)
             logger.info("[executor] merged=%d expired=%d errors=%d",
                         summary["merged"], summary["expired"], len(summary["errors"]))
+            # 计数行只答「有几个」，详情行答「为什么」——errors 列表是
+            # executor 构造的描述性字符串（如 no-handler / merge-failed 原因），
+            # 不打出来则 errors=1 无从排查。
+            for e in summary["errors"]:
+                logger.warning("[executor] error: %s", e)
             if index_conn is not None and \
                     (summary["merged"] or summary["expired"] or summary["errors"]):
                 trigger_db.ensure_row(index_conn, "executor")

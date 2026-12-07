@@ -61,6 +61,15 @@ def _resolve_dir_case_insensitive(vault: Path, rel: str) -> Path:
 class ListFilesArgs(BaseModel):
     """List all .md files in the vault. Returns relative paths only (no size or date metadata)."""
     dir: str = Field(default="", description="Subdirectory path, defaults to root")
+    max_results: int = Field(
+        default=500,
+        description="Cap on returned files (sorted order); non-positive = no cap. "
+                    "A truncation note is appended when the cap bites.")
+    max_depth: int | None = Field(
+        default=None,
+        description="Limit recursion depth relative to dir, counted in path "
+                    "components below it (1 = files directly in dir, 2 = one "
+                    "subdirectory deep); None = unlimited.")
 
 
 class ListFilesTool(Tool):
@@ -82,11 +91,22 @@ class ListFilesTool(Tool):
             for f in base.rglob("*.md")
             if ".sync" not in f.parts and ".trash" not in f.parts
             and ".obsidian" not in f.parts and not _index_excluded(f, ctx.vault_dir)
+            and (args.max_depth is None
+                 or len(f.relative_to(base).parts) <= args.max_depth)
         ]
         # 隐私读边界（spec 2026-11-18 §2.3）：磁盘扫描循环过滤首段命中；
         # 空名单原样返回（字节等价）。
         privacy_dirs = ctx.privacy.dirs if ctx.privacy is not None else ()
         if privacy_dirs:
             files = [p for p in files if not is_privacy(privacy_dirs, p)]
-        ctx.last_meta = {"count": len(files)}
-        return "\n".join(sorted(files)) if files else self.list_empty(args.dir)
+        ordered = sorted(files)
+        total = len(ordered)
+        if args.max_results > 0 and total > args.max_results:
+            ordered = ordered[:args.max_results]
+        ctx.last_meta = {"count": total}
+        if not ordered:
+            return self.list_empty(args.dir)
+        out = "\n".join(ordered)
+        if len(ordered) < total:
+            out += f"\n... (truncated: showing {len(ordered)} of {total} files)"
+        return out

@@ -11,6 +11,7 @@ import { TYPE_ICONS, TYPE_ICON_DEFAULT, TYPE_ZH, TYPE_ZH_DEFAULT } from '../util
 import { fmtRel, fmtMD, fmtHM } from '../utils/format.js'
 import { showToast } from '../utils/toast.js'
 import { renderMarkdown } from '../utils/markdown.js'
+import { useSkeletonGate } from '../utils/skel.js'
 
 const { ref, reactive, computed, inject, onMounted, onBeforeUnmount, watch, nextTick } = Vue
 
@@ -85,6 +86,11 @@ export const ProposalsPage = {
     const all = ref([])
     const loading = ref(true)
     const loadError = ref('')
+
+    // 骨架屏阈值门（backlog #20）：首拉超 200ms 才显形卡片骨架（照 .pp-card 刻度）；
+    // 门限窗内「正在载入…」文字兜底（同 DocRelated 连续性口径）。重拉（进页 watch）
+    // 不置 loading → 旧队列保留不闪骨架，与搜索页「有旧结果压暗保留」同律。
+    const skelOn = useSkeletonGate(loading)
 
     async function refresh() {
       try {
@@ -659,7 +665,7 @@ export const ProposalsPage = {
     const detailTitle = computed(() => (detail.value && detail.value.short_title) || (selected.value && selected.value.short_title) || '')
 
     return {
-      state, all, items, selected, mini, select, refresh, loading, loadError,
+      state, all, items, selected, mini, select, refresh, loading, skelOn, loadError,
       ppCols, ppQueue, ppHead, ppBody, ppDetail,   // 让位动效/队头热区寻址用模板 ref
       relTime, iconOf, zhOf, dotOf, spillOf, STATUS_LABEL, TYPE_ICON_DEFAULT,
       filters, optTypes, optActors, optStatuses, toggleFilter, resetFilters, filterCount, shownCount,
@@ -734,8 +740,43 @@ export const ProposalsPage = {
         <div class="pp-hnote">点卡看详情；屏底胶囊采纳或驳回。再点当前迷你卡可滑回列表。</div>
       </div>
 
-      <div class="pp-q-body" ref="ppBody">
-        <p v-if="loading" class="pp-quiet" role="status">正在载入…</p>
+      <div class="pp-q-body" ref="ppBody" :aria-busy="loading">
+        <!-- 骨架屏（backlog #20）：首拉超 200ms 才显形——卡照 .pp-card 刻度（meta 行 + 标题两行，
+             状态 pill 黄铜淡染 = 全骨架唯一 brass 点缀之一）；门限窗内「正在载入…」文字兜底
+             （role=status 读屏播报不断） -->
+        <div v-if="skelOn" class="pp-skel" aria-hidden="true">
+          <div class="pp-skel-card">
+            <div class="pp-skel-meta">
+              <span class="sk-bar sk-thin" style="width:34px; border-radius:999px"></span>
+              <span class="sk-bar sk-faint sk-thin" style="width:44px"></span>
+              <span class="sk-bar sk-brass sk-thin" style="width:26px; border-radius:999px"></span>
+              <span class="sk-bar sk-faint sk-thin pp-skel-tm" style="width:30px"></span>
+            </div>
+            <span class="sk-bar pp-skel-t1" style="width:86%"></span>
+            <span class="sk-bar pp-skel-t2" style="width:52%"></span>
+          </div>
+          <div class="pp-skel-card">
+            <div class="pp-skel-meta">
+              <span class="sk-bar sk-thin" style="width:34px; border-radius:999px"></span>
+              <span class="sk-bar sk-faint sk-thin" style="width:38px"></span>
+              <span class="sk-bar sk-brass sk-thin" style="width:26px; border-radius:999px"></span>
+              <span class="sk-bar sk-faint sk-thin pp-skel-tm" style="width:30px"></span>
+            </div>
+            <span class="sk-bar pp-skel-t1" style="width:72%"></span>
+            <span class="sk-bar pp-skel-t2" style="width:44%"></span>
+          </div>
+          <div class="pp-skel-card">
+            <div class="pp-skel-meta">
+              <span class="sk-bar sk-thin" style="width:34px; border-radius:999px"></span>
+              <span class="sk-bar sk-faint sk-thin" style="width:48px"></span>
+              <span class="sk-bar sk-brass sk-thin" style="width:26px; border-radius:999px"></span>
+              <span class="sk-bar sk-faint sk-thin pp-skel-tm" style="width:30px"></span>
+            </div>
+            <span class="sk-bar pp-skel-t1" style="width:80%"></span>
+            <span class="sk-bar pp-skel-t2" style="width:50%"></span>
+          </div>
+        </div>
+        <p v-else-if="loading" class="pp-quiet" role="status">正在载入…</p>
         <p v-else-if="loadError" class="pp-quiet pp-err" role="alert">{{ loadError }}</p>
         <p v-else-if="!items.length" class="pp-quiet">暂无提案</p>
         <button v-if="!mini" v-for="p in items" :key="p.relpath" type="button"

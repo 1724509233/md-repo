@@ -165,7 +165,7 @@ def test_execute_read_doc_offset_limit(tmp_path: Path):
     result = execute_tool(
         "read_doc", {"path": "notes/big.md", "offset": 2, "limit": 2}, ToolContext(vault_dir=vault))
     assert "lines 2-3 of 5" in result
-    assert "line2\nline3" in result
+    assert "2: line2\n3: line3" in result
     assert "line1" not in result
     assert "line4" not in result
 
@@ -173,7 +173,7 @@ def test_execute_read_doc_offset_limit(tmp_path: Path):
     result = execute_tool(
         "read_doc", {"path": "notes/big.md", "offset": 4}, ToolContext(vault_dir=vault))
     assert "lines 4-5 of 5" in result
-    assert "line4\nline5" in result
+    assert "4: line4\n5: line5" in result
 
     # Offset beyond file
     result = execute_tool(
@@ -222,7 +222,38 @@ def test_execute_read_doc_small_no_truncation(tmp_path: Path):
 
     result = execute_tool("read_doc", {"path": "notes/small.md"}, ToolContext(vault_dir=vault))
     assert "truncated" not in result
-    assert "hello\nworld" in result
+    assert "1: hello\n2: world" in result
+
+
+def test_execute_read_doc_numbered_format(tmp_path: Path):
+    """read_doc numbers every line with its ABSOLUTE line number (`N: ` prefix)."""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    notes = vault / "notes"
+    notes.mkdir(parents=True)
+    (notes / "big.md").write_bytes(b"line1\nline2\nline3\nline4\nline5\n")
+
+    # Full read: numbering starts at 1.
+    result = execute_tool("read_doc", {"path": "notes/big.md"}, ToolContext(vault_dir=vault))
+    assert "1: line1\n" in result
+    assert "5: line5" in result
+
+    # Offset-aware: a read at offset=3 numbers lines 3, 4, 5 (not 1, 2, 3).
+    result = execute_tool(
+        "read_doc", {"path": "notes/big.md", "offset": 3}, ToolContext(vault_dir=vault))
+    assert "3: line3\n4: line4\n5: line5" in result
+    assert "1: line1" not in result
+    assert "2: line2" not in result
+
+
+def test_edit_doc_description_teaches_prefix_stripping():
+    """edit_doc's schema tells the LLM to strip read_doc's `N: ` prefixes."""
+    from server.agent.tools.edit_doc import EditDocArgs
+
+    desc = EditDocArgs.model_fields["old_string"].description or ""
+    assert "1: " in desc  # explicit example, OpenChamber-style clarity
+    assert "raw" in desc.lower()
 
 
 def test_execute_read_doc_not_found(tmp_path: Path):
@@ -369,6 +400,53 @@ def test_execute_move_docs_updates_references(tmp_path: Path):
     assert "[[old]]" not in linker_content
 
 
+def test_move_docs_dir_rename_rewrites_all_variants(tmp_path: Path):
+    """Issue 2026-11-20 沙箱复现：目录改名（stem 不变）后 0/20 链接被改写。
+    正文断言覆盖 issue 要求的链接变体；裸名链接因 stem 未变仍有效，保持。"""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "disccussions").mkdir()
+    (vault / "disccussions" / "MOC.md").write_bytes(b"# MOC")
+    (vault / "ref.md").write_bytes(
+        b"1:[[disccussions/MOC.md]]\n"
+        b"2:[[disccussions/MOC|alias]]\n"
+        b"3:[[disccussions/MOC.md#sec]]\n"
+        b"4:[[disccussions/MOC.md\\|tbl]]\n"
+        b"5:[[MOC]]\n")
+
+    result = execute_tool(
+        "move_docs",
+        {"moves": [{"from_path": "disccussions/MOC.md",
+                    "to_path": "discussions/MOC.md"}]},
+        ToolContext(vault_dir=vault))
+    assert "Updated references in 1 file(s)" in result
+    text = (vault / "ref.md").read_bytes().decode()
+    assert "[[discussions/MOC.md]]" in text
+    assert "[[discussions/MOC|alias]]" in text
+    assert "[[discussions/MOC.md#sec]]" in text
+    assert "[[discussions/MOC.md\\|tbl]]" in text
+    assert "[[MOC]]" in text  # 目录改名不改 stem，裸名链接依旧解析
+    assert "disccussions" not in text
+
+
+def test_move_docs_reports_zero_ref_updates(tmp_path: Path):
+    """建议 1（可见事件）：无引用可改时也必须报告 refs_updated=0——
+    静默与「pass 没跑」不可区分正是 22 条死链无人察觉的成因。"""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    (vault / "lonely.md").write_bytes(b"x")
+
+    result = execute_tool(
+        "move_docs",
+        {"moves": [{"from_path": "lonely.md", "to_path": "sub/lonely.md"}]},
+        ToolContext(vault_dir=vault))
+    assert "Updated references in 0 file(s)" in result
+
+
 def test_execute_move_docs_missing_source(tmp_path: Path):
     from server.agent import execute_tool
 
@@ -453,6 +531,44 @@ def test_execute_list_files(tmp_path: Path):
     assert "notes/a.md" in result
     assert "notes/b.md" in result
     assert ".sync" not in result
+
+
+def test_execute_list_files_depth_and_cap(tmp_path: Path):
+    """max_depth 按 base 以下路径分量计数；max_results 排序后截断并附注
+    （backlog #16 scoped-down：仅参数面，输出仍为扁平排序路径列表）。"""
+    from server.agent import execute_tool
+
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    (vault / "notes" / "deep" / "deeper").mkdir(parents=True)
+    (vault / "top.md").write_bytes(b"t")
+    (vault / "notes" / "a.md").write_bytes(b"a")
+    (vault / "notes" / "deep" / "b.md").write_bytes(b"b")
+    (vault / "notes" / "deep" / "deeper" / "c.md").write_bytes(b"c")
+    ctx = ToolContext(vault_dir=vault)
+
+    # max_depth=1（dir=notes）：仅 notes 直属文件
+    result = execute_tool("list_files", {"dir": "notes", "max_depth": 1}, ctx)
+    assert result == "notes/a.md"
+
+    # max_depth=2：+ 一层子目录；deeper/ 被排除
+    result = execute_tool("list_files", {"dir": "notes", "max_depth": 2}, ctx)
+    assert result == "notes/a.md\nnotes/deep/b.md"
+
+    # max_depth 缺省 = 不限深（向后兼容）
+    result = execute_tool("list_files", {"dir": "notes"}, ctx)
+    assert result == "notes/a.md\nnotes/deep/b.md\nnotes/deep/deeper/c.md"
+
+    # max_results 截断：排序后取前 2，附截断注记；count 仍报全量
+    ctx.last_meta = None
+    result = execute_tool("list_files", {"dir": "notes", "max_results": 2}, ctx)
+    assert result == ("notes/a.md\nnotes/deep/b.md\n"
+                      "... (truncated: showing 2 of 3 files)")
+    assert ctx.last_meta == {"count": 3}
+
+    # max_results 大于总数 → 无注记（字节等价旧输出）
+    result = execute_tool("list_files", {"dir": "notes", "max_results": 50}, ctx)
+    assert result == "notes/a.md\nnotes/deep/b.md\nnotes/deep/deeper/c.md"
 
 
 def test_execute_search_docs(tmp_path: Path):
@@ -794,6 +910,9 @@ def test_agent_loop_confirm_reject_by_id(tmp_path: Path):
 
     assert any('"type": "confirm_request"' in e for e in events)
     assert any('"rejected": true' in e for e in events)
+    # 人工拒绝路径文案钉（backlog #15）：与超时自动拒文案互斥
+    assert any('"type": "tool_result"' in e and '"rejected": true' in e
+               and "User rejected this operation." in e for e in events)
     assert not (vault / "r.md").exists()
 
 
@@ -1864,8 +1983,10 @@ async def _collect_chat(agent, on_line=None) -> list[str]:
 
 
 def test_confirm_timeout_auto_rejects(tmp_path: Path):
-    """无人应答 → confirm_timeout 后自动落 rejected，拒绝文本与既有逐字一致
-    （spec M2 ③），随后正常 done；pending_confirms 不残留（M2 ①）。"""
+    """无人应答 → confirm_timeout 后自动落 rejected，注入文案为超时专用
+    「Operation auto-rejected: …」（backlog #15：与人工拒绝区分；M2 ③ 的
+    rejected 旗标/单条 tool_result/done 收尾语义不变），随后正常 done；
+    pending_confirms 不残留（M2 ①）。"""
     agent, vault, mock_client = _timeout_confirm_agent(tmp_path, 0.05)
 
     async def main():
@@ -1877,7 +1998,10 @@ def test_confirm_timeout_auto_rejects(tmp_path: Path):
 
     assert any('"type": "confirm_request"' in e and "call_x" in e for e in events)
     assert any('"type": "tool_result"' in e and '"rejected": true' in e
-               and "User rejected this operation." in e for e in events)
+               and "Operation auto-rejected: no confirmation within" in e
+               for e in events)
+    # 超时路径绝不得吐人工拒绝文案（两路文案互斥 = #15 的区分本体）
+    assert not any("User rejected this operation." in e for e in events)
     assert any('"type": "done"' in e for e in events)
     assert agent.pending_confirms == {}
     assert not (vault / "x.md").exists()  # 超时≠批准

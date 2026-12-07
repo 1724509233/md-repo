@@ -1024,6 +1024,8 @@ import(%r).then(m=>{
   if('messageId' in c||'citations' in c)process.exit(15);
   // 用例6 空 content 且无 tool_calls → 不产出空 turn 描述符
   if(m.mapHistory([{role:'user',content:'q'},{role:'assistant',content:''}]).length!==1)process.exit(16);
+  // 用例8 超时自动拒前缀 → rejected（runtime.py 区分超时/人工文案，恢复态同等判）
+  if(m.mapHistory([{role:'assistant',content:'',tool_calls:[{id:'t9',type:'function',function:{name:'write_doc',arguments:'{}'}}]},{role:'tool',tool_call_id:'t9',content:'Operation auto-rejected: no confirmation within 30s.'}])[0].blocks[0].status!=='rejected')process.exit(17);
   process.exit(0);
 },()=>process.exit(1))
 """ % (TPL / "js/utils/chatRestore.js").as_uri()

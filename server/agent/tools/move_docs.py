@@ -134,6 +134,9 @@ class MoveDocsTool(DocTool):
         lines = [f"Moved {len(moves)} file(s):"]
         for from_path, to_path in moves:
             lines.append(f"  {from_path} → {to_path}")
-        if ref_count:
-            lines.append(f"Updated references in {ref_count} file(s)")
+        # 可见事件（issue 2026-11-20 move-docs-dir-rename-ref-not-updated 建议 1）：
+        # 引用改写结果恒报告，N=0 也说出——静默与「pass 没跑」不可区分正是
+        # 当时 22 条死链无人察觉的成因。last_meta 同步携带结构化 refs_updated。
+        lines.append(f"Updated references in {ref_count} file(s)")
+        ctx.last_meta = {"moved": len(moves), "refs_updated": ref_count}
         return "\n".join(lines)

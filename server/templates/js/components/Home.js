@@ -7,6 +7,7 @@ import {
   LS_KEYS, HOME_COPY, tierOf, greetingOf, absentPhrase, cnCount,
   groupHead, OP_VERB, OP_SUM, OP_ORDER,
 } from '../utils/homeVoice.js'
+import { useSkeletonGate } from '../utils/skel.js'
 
 /* S0 判据：运行时标志（spec §6.1）——本会话首次 mount 后置真；「离开」的定义
    收紧为两次 boot 之间的空窗。模块级：跨 Home 挂载/卸载存续，随刷新归零。 */
@@ -21,6 +22,9 @@ export const Home = {
 
     const data = ref(null)
     const loadFailed = ref(false)
+    // 骨架屏阈值门（backlog #20）：G2–G4 等 fetchHome（最重聚合查询）——按真实行刻度铺灰条；
+    // G1 纯前端合成恒真身不骨架化。取数失败即收（降级行接管），骨架不常驻。
+    const skelOn = useSkeletonGate(() => !data.value && !loadFailed.value)
     const expanded = ref(new Set())
     const summary = ref('')
     const summing = ref(false)
@@ -291,7 +295,7 @@ export const Home = {
     watch(() => state.homeRefreshSeq, load)   // 监控页退场 → 重取（§6.3）
 
     return {
-      state, HOME_COPY, groupHead, data, loadFailed, groups, g2Groups, myDays, g4Rows, expanded,
+      state, HOME_COPY, groupHead, data, loadFailed, skelOn, groups, g2Groups, myDays, g4Rows, expanded,
       shortStay, g1, g2Title, g3Title, summary, summing, sumNote,
       canLookback, lookback, toggleLookback,
       G2_DAY_CAP, expandedG2, g2Base, g2Fold, g2DayKey, toggleG2Day,
@@ -314,6 +318,32 @@ export const Home = {
             <span v-if="sumNote" class="hb-g1-note">{{ sumNote }}</span>
           </div>
         </section>
+
+        <!-- 骨架屏（backlog #20）：fetchHome 在途时 G2–G4 按真实行刻度铺灰条——段容器复用
+             .hb-sec（段距 46/38px 免费继承，零新增 @media），G4 盒复用 .hb-g4 卡面；
+             黄铜淡染链接条 = 全骨架唯一 brass 点缀（呼应 hb-g4-link 链接色） -->
+        <div v-if="skelOn" class="hb-skel" aria-hidden="true">
+          <section class="hb-sec">
+            <span class="sk-bar sk-head" style="width:34%"></span>
+            <span class="sk-bar sk-faint sk-thin hb-skel-grphead" style="width:24%"></span>
+            <div class="hb-skel-frow"><span class="sk-bar" style="width:30%"></span><span class="sk-bar sk-faint sk-thin" style="width:15%"></span><span class="sk-bar sk-faint sk-thin hb-skel-tm" style="width:34px"></span></div>
+            <div class="hb-skel-frow"><span class="sk-bar" style="width:38%"></span><span class="sk-bar sk-faint sk-thin" style="width:20%"></span><span class="sk-bar sk-faint sk-thin hb-skel-tm" style="width:34px"></span></div>
+            <div class="hb-skel-frow"><span class="sk-bar" style="width:26%"></span><span class="sk-bar sk-faint sk-thin" style="width:13%"></span><span class="sk-bar sk-faint sk-thin hb-skel-tm" style="width:34px"></span></div>
+          </section>
+          <section class="hb-sec">
+            <span class="sk-bar sk-head" style="width:30%; margin-bottom:14px"></span>
+            <div class="hb-skel-dayrow"><span class="sk-bar sk-faint sk-thin" style="width:34px"></span><span class="sk-bar sk-thin" style="width:46%"></span></div>
+            <div class="hb-skel-dayrow"><span class="sk-bar sk-faint sk-thin" style="width:34px"></span><span class="sk-bar sk-thin" style="width:38%"></span></div>
+          </section>
+          <section class="hb-sec">
+            <span class="sk-bar sk-head" style="width:26%; margin-bottom:14px"></span>
+            <div class="hb-g4">
+              <div class="hb-skel-g4row"><span class="sk-bar" style="width:42%"></span><span class="sk-bar sk-brass sk-thin hb-skel-g4lk" style="width:44px"></span></div>
+              <div class="hb-skel-g4row"><span class="sk-bar" style="width:36%"></span><span class="sk-bar sk-brass sk-thin hb-skel-g4lk" style="width:44px"></span></div>
+              <div class="hb-skel-g4row"><span class="sk-bar" style="width:46%"></span><span class="sk-bar sk-brass sk-thin hb-skel-g4lk" style="width:44px"></span></div>
+            </div>
+          </section>
+        </div>
 
         <!-- 取数失败：G1 照常（纯前端合成），G2–G4 收进降级行（§6.2） -->
         <p v-if="loadFailed" class="hb-quiet">{{ HOME_COPY.loadFail }}

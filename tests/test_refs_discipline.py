@@ -69,3 +69,65 @@ def test_prepare_skips_non_utf8_referrer(vault_dir, db_conn):
     assert "notes/gbk.md" not in rels  # 跳过，不写回
     assert (vault_dir / "notes" / "gbk.md").read_bytes() == \
         b"also [[notes/moved.md]] \xd6\xd0"
+
+
+# ── link-variant matrix (issue 2026-11-20 move-docs-dir-rename-ref-not-updated) ──
+
+def test_dir_rename_rewrites_all_link_variants(vault_dir, db_conn):
+    """目录改名（文件名不变）场景：五种链接拼写全部改写，锚点/别名/表格
+    转义管道原样保留；裸名链接因 stem 未变而仍然有效，刻意不改写。"""
+    (vault_dir / "old_dir").mkdir()
+    (vault_dir / "old_dir" / "MOC.md").write_bytes(b"payload")
+    (vault_dir / "ref.md").write_bytes(
+        b"A:[[old_dir/MOC.md]]\n"          # 全路径含 .md
+        b"B:[[old_dir/MOC|alias]]\n"      # 全路径无 .md + 别名（事故主形态）
+        b"C:[[old_dir/MOC.md#sec]]\n"     # 锚点
+        b"D:[[old_dir/MOC.md#sec|anchored]]\n"  # 锚点 + 别名
+        b"E:[[old_dir/MOC.md\\|table]]\n"  # 表格转义管道
+        b"F:[[old_dir/MOC#tail|t]]\n"     # 无 .md 全路径 + 锚点 + 别名
+        b"G:[[MOC]]\n"                    # 裸名（stem 未变 → 保持）
+    )
+    prepared = prepare_reference_updates(
+        db_conn, vault_dir, [("old_dir/MOC.md", "new_dir/MOC.md")])
+    assert prepared, "ref.md must be a referrer"
+    apply_reference_updates(vault_dir, prepared)
+    text = (vault_dir / "ref.md").read_bytes().decode()
+    assert "[[new_dir/MOC.md]]" in text
+    assert "[[new_dir/MOC|alias]]" in text
+    assert "[[new_dir/MOC.md#sec]]" in text
+    assert "[[new_dir/MOC.md#sec|anchored]]" in text
+    assert "[[new_dir/MOC.md\\|table]]" in text
+    assert "[[new_dir/MOC#tail|t]]" in text
+    assert "[[MOC]]" in text  # 目录改名不改 stem，裸名链接依旧解析
+    assert "old_dir" not in text
+
+
+def test_stem_change_rewrites_bare_name(vault_dir, db_conn):
+    """stem 改变时裸名链接必须跟随改写（issue 沙箱 t3→t3x 对照）。"""
+    (vault_dir / "t3.md").write_bytes(b"x")
+    (vault_dir / "ref.md").write_bytes(b"see [[t3]] and [[t3|a]] and [[t3#s|b]]")
+    prepared = prepare_reference_updates(db_conn, vault_dir,
+                                         [("t3.md", "t3x.md")])
+    apply_reference_updates(vault_dir, prepared)
+    text = (vault_dir / "ref.md").read_bytes().decode()
+    assert "[[t3x]]" in text
+    assert "[[t3x|a]]" in text
+    assert "[[t3x#s|b]]" in text
+    # 旧拼写逐一消失（注意 [[t3x 含子串 [[t3，须按完整链接形断言）
+    assert "[[t3]]" not in text
+    assert "[[t3|" not in text
+    assert "[[t3#" not in text
+
+
+def test_sibling_names_not_collaterally_rewritten(vault_dir, db_conn):
+    """边界：目标名是另一存活文件名的前缀时不得误伤（MOC vs MOCX）。"""
+    (vault_dir / "notes" / "MOC.md").write_bytes(b"x")
+    (vault_dir / "notes" / "MOCX.md").write_bytes(b"x")
+    (vault_dir / "ref.md").write_bytes(b"[[notes/MOC]] [[notes/MOCX]] [[MOCX]]")
+    prepared = prepare_reference_updates(
+        db_conn, vault_dir, [("notes/MOC.md", "notes/archive/MOC.md")])
+    apply_reference_updates(vault_dir, prepared)
+    text = (vault_dir / "ref.md").read_bytes().decode()
+    assert "[[notes/archive/MOC]]" in text
+    assert "[[notes/MOCX]]" in text  # 兄弟文件原样
+    assert "[[MOCX]]" in text        # 裸名兄弟文件原样

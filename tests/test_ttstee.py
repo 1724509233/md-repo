@@ -440,6 +440,13 @@ def test_pin7b_barge_in_interrupt_really_stops_run(tmp_path):
         ws.push({"type": "interrupt", "run_id": rid})
         await pump(lambda: hub.hub._runs["s1"].state == "stopped",
                    "barge_in really stopped the run")
+        # 同步点必须在「帧落地」而非 run 状态：interrupt 帧由 tee 订阅腿
+        # （独立任务）在终帧广播后才置就绪——state==stopped 时它可能尚未
+        # 获得循环批次（_run_once 就绪队列按固定 nready 计数，批次内新就绪
+        # 项排下一轮；Windows 定时器分辨率下测试任务确定性抢跑，wait_idle
+        # 首查即真零 yield 放大之）。pin7c 同款范式：泵到最后一帧为止。
+        await pump(lambda: ws.sent and ws.sent[-1]["type"] == "interrupt",
+                   "interrupt frame landed on the ws")
         await hub.wait_idle("s1")
         assert ws.sent[-1] == {"type": "interrupt", "run_id": rid}
         assert sum(1 for f in ws.sent if f["type"] == "interrupt") == 1

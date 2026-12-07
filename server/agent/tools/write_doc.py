@@ -10,7 +10,7 @@ from .tool import Tool, ToolContext, _check_md_path
 class WriteDocArgs(BaseModel):
     """Create a new document or fully overwrite an existing one. Use edit_doc for small changes instead."""
     path: str = Field(description="Relative path")
-    content: str = Field(description="Full document content (markdown)")
+    content: str = Field(description="Full document content (markdown). Raw text only — do NOT paste read_doc's `N: ` line-number prefixes into a rewrite.")
 
     @field_validator("path")
     @classmethod

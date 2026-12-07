@@ -32,6 +32,7 @@
 const { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, getCurrentInstance } = Vue
 import { api } from '../api.js'
 import { fileName, dupBasenames, dirText, tagChip, rowTitle } from '../utils/docRelFormat.js'
+import { useSkeletonGate } from '../utils/skel.js'
 
 /* 块标题图标（单色线条，stroke: currentColor；.c-sec-h .b-ic 槽 13px）
  * 仅存「AI 建议」块题 = relatedness 图标（.b-ic-hot 黄铜 = 机器层专属强调色）；
@@ -64,6 +65,10 @@ export const DocRelated = {
 
     const loading = computed(() =>
       props.path !== null && data.value === null && !error.value)
+
+    // 骨架屏阈值门（backlog #20）：读取超 200ms 才显形——行骨架照 .doc-row 刻度（名行+目录次行）；
+    // 门限窗内保留「读取中…」文字兜底（连续性先例 = 搜索页 meta 行文字与骨架并存），假空态零新增
+    const skelOn = useSkeletonGate(loading)
 
     // 用户层 = data.links 本体（wikilink + related + tag 中介混排，R1 不分块；R7 后端 score 降序即终序，
     // 前端不二次排序）。userCount = 头徽标 .pcount 计数（为 0 徽标不渲染）。
@@ -147,7 +152,7 @@ export const DocRelated = {
     onBeforeUnmount(() => clearTimeout(leavingT))
 
     return {
-      data, error, actionError, loading, machLeaving, faceEl,
+      data, error, actionError, loading, skelOn, machLeaving, faceEl,
       fold, toggleFold, userCount, dirFor,
       fileName, tagChip, rowTitle,
       ignoreSuggestion, IC_REL, foldId
@@ -161,8 +166,16 @@ export const DocRelated = {
         <span v-if="userCount" class="pcount">{{ userCount }}</span>
         <span class="pacts"><button class="ibtn" title="关闭" aria-label="关闭" @click="$emit('close')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></button></span>
       </div>
-      <div class="rel-scroll">
-        <div v-if="loading" class="q-empty" style="padding-top: 40px">
+      <div class="rel-scroll" :aria-busy="loading">
+        <!-- 骨架屏（backlog #20）：读取超 200ms 才显形——行照 .doc-row 刻度（名行 + 目录次行）；
+             门限窗内「读取中…」文字兜底（连续性先例 = 搜索页 meta 行文字与骨架并存） -->
+        <div v-if="skelOn" class="rel-skel" aria-hidden="true">
+          <div class="rel-skel-row"><span class="sk-bar" style="width:62%"></span><span class="sk-bar sk-faint sk-thin" style="width:40%"></span></div>
+          <div class="rel-skel-row"><span class="sk-bar" style="width:54%"></span><span class="sk-bar sk-faint sk-thin" style="width:34%"></span></div>
+          <div class="rel-skel-row"><span class="sk-bar" style="width:68%"></span><span class="sk-bar sk-faint sk-thin" style="width:44%"></span></div>
+          <div class="rel-skel-row"><span class="sk-bar" style="width:48%"></span><span class="sk-bar sk-faint sk-thin" style="width:30%"></span></div>
+        </div>
+        <div v-else-if="loading" class="q-empty" style="padding-top: 40px">
           <div class="t1">读取中…</div>
         </div>
         <div v-else-if="error" class="q-empty" style="padding-top: 40px">

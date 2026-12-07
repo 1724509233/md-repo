@@ -39,6 +39,14 @@ RETENTION = 30          # keep the N newest reports per alias
 # 不再白烧 token / 产 reminder egress 行。不进配置（用户裁定），法源 = spec §6。
 _INTERRUPT_ROLES = frozenset({"abort-analyzer"})
 
+# 触发句 = 中性唤醒（issue 2026-12-06 bgagent-deprecated-target-dir-leak 建议 1）：
+# 任务入口由各角色 prompt 定义（执行顺序/唯一任务节），runner 只发唤醒。旧句
+# 「开始整理 {target_dir}/」把名义 scope 插值成本轮唯一任务指令——v1 遗留的废弃
+# target_dir（suggestions/）经此通道劫持任务定义，整轮叙事被带偏（prompt-only
+# enforcement 反模式实证）。target_dir 仍是 write_scope 与报告 frontmatter 的
+# 事实元数据，只是不再进模型上下文。
+_TRIGGER_WAKEUP = "开始本轮工作"
+
 
 def filter_tools(names: tuple[str, ...] | list[str]) -> list:
     """Apply a tool whitelist: registry tools whose name is in ``names``.
@@ -466,7 +474,7 @@ async def run_once(cfg: BackgroundAgentConfig, vault_dir: Path, *,
 
     try:
         reason, consume_err = await asyncio.wait_for(
-            _consume(agent, f"开始整理 {target_rel}/", stats, cfg.alias),
+            _consume(agent, _TRIGGER_WAKEUP, stats, cfg.alias),
             timeout=cfg.timeout_s)
         if reason == "round_limit":
             status = "round_limit"

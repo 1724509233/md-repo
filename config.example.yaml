@@ -1,4 +1,5 @@
-# 服务端配置 (Win PC)
+# 服务端配置 (Win PC) — client 配置已分家：机器级 ~/.config/md-repo/client.yaml
+# （模板见 client.yaml.example；旧 config.yaml 的 client: 节走解析器兼容支）
 server:
   host: 127.0.0.1  # 监听地址；0.0.0.0（局域网暴露）需显式加下方 lan_exposure: true，否则启动报错退出
   # lan_exposure: true  # 非回环 host 的显式开闸（缺省 false；开启 = 局域网内任何人可读写 vault）
@@ -7,23 +8,6 @@ server:
   log_level: INFO  # 可选: DEBUG / INFO / WARNING / ERROR / CRITICAL（非法值启动报错）；DEBUG 含 watcher 事件/IO 细节
   log_dir: .sync/logs  # 日志目录，相对 vault_dir 或绝对路径，默认 .sync/logs
   log_retention_days: 30  # 清理超过 N 天的 .log（每日 3am）
-
-# 客户端配置 (Mac)
-client:
-  server_url: http://192.168.1.100:9888
-  vault_dir: ./vault
-  device_name: mac
-  poll_interval: 300
-  # 归档飞轮 client-archiver（可选，默认关；spec 2026-12-01 §3.1）：到点扫仓库
-  # 根 archive.manifest.yaml 组清单 → server /api/archive/*（映射权威在仓库，
-  # 这里只是机器本地旋钮）；对本地 vault 副本零读写。同一仓库只许在一台的
-  # repos 清单里出现（A5.2 单归档机纪律）。无 archive 段 = 归档关闭。
-  # archive:
-  #   enabled: false
-  #   interval_minutes: 15     # 独立节拍（与 poll_interval 解耦），∈[5,1440]
-  #   api_token: ""            # 对应 server.archive.api_token；server URL 复用上方 server_url
-  #   repos:
-  #     - ~/AI/md-repo         # 列了 = 本机对该仓库启用；manifest 缺失则跳过+日志
 
 # AI 配置 (可选) — 支持 tool calling（agent 工具调用）
 ai:

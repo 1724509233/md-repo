@@ -9,7 +9,7 @@ from .tool import DocTool, ToolContext, _check_md_path
 
 
 class ReadDocArgs(BaseModel):
-    """Read a markdown document. By default returns the full content. Use offset/limit to read a specific line range (e.g. after an edit failure, re-read the affected section)."""
+    """Read a markdown document. By default returns the full content. Use offset/limit to read a specific line range (e.g. after an edit failure, re-read the affected section). Each returned content line is prefixed with its absolute line number as `N: ` (e.g. `1: `); strip the prefix before editing."""
     path: str = Field(description="Relative path, e.g. 'notes/Skill-Scanner.md'")
     offset: int = Field(default=1, description="Line number to start from (1-indexed). Default 1.")
     limit: int | None = Field(default=None, description="Number of lines to read. Default: all remaining lines.")
@@ -45,18 +45,28 @@ class ReadDocTool(DocTool):
         else:
             selected = lines[offset - 1:]
 
-        # Truncate by char budget (tail truncation, no partial lines)
+        # Number every line with its ABSOLUTE line number (offset-aware),
+        # mirroring OpenChamber's read tool: "{n}: {line}". Applied to both
+        # the full and the partial/truncated branch (single `text` builder).
+        def _numbered(lineno: int, line: str) -> str:
+            body = line.rstrip("\r\n")
+            return f"{lineno}: {body}{line[len(body):]}"
+
+        numbered = [_numbered(offset + i, ln) for i, ln in enumerate(selected)]
+
+        # Truncate by char budget (tail truncation, no partial lines).
+        # Budget applies to the DISPLAYED (numbered) text — a true output cap.
         char_count = 0
-        cut = len(selected)
+        cut = len(numbered)
         truncated = False
-        for i, line in enumerate(selected):
+        for i, line in enumerate(numbered):
             char_count += len(line)
             if char_count > ctx.read_doc_max_chars:
                 cut = i
                 truncated = True
                 break
 
-        shown_lines = selected[:cut]
+        shown_lines = numbered[:cut]
         text = "".join(shown_lines)
         end_line = offset + len(shown_lines) - 1
 

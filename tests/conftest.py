@@ -78,6 +78,17 @@ def _ledger_registry_clean():
     ledger._registry.clear()
 
 
+@pytest.fixture(autouse=True)
+def _machine_home_isolation(tmp_path: Path, monkeypatch):
+    """Point ``MD_REPO_HOME`` at a tmp SUBDIRECTORY for every test
+    (spec 2026-12-05 §1.2 测试缝 / D12): 零真实 home 触碰——任何测试都
+    不得读写开发者的真实 ``~/.config/md-repo``。子目录（而非 tmp_path
+    本身）避免与直接往 tmp_path 放 config 的测试撞 D13 机器级判定
+    （``path.parent == _machine_config_dir()``）。
+    """
+    monkeypatch.setenv("MD_REPO_HOME", str(tmp_path / "machine-home"))
+
+
 @pytest.fixture
 def vault_dir(tmp_path: Path) -> Path:
     """Temp vault dir with .sync/ subdir and a sample notes/test.md file.

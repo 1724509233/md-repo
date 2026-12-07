@@ -9,11 +9,17 @@ Windows 上碰 CDP 前先读 `docs/superpowers/notes/2026-10-13-agent-browser-cd
 ## Commands
 
 ```bash
-pip install -e ".[dev]"          # install (do this first)
+# 安装按角色（依赖已拆分：core=httpx+pyyaml 客户端底座；[server] 服务器重依赖）
+pip install -e .                # 客户端机（sync + md-archive）
+pip install -e ".[server]"      # 服务器机
+pip install -e ".[all]"         # 开发机（server+dev+mcp 全量）
+# 一键脚本（装依赖+注册PATH+注入archive配置+活体验证token配对）：
+#   Windows: ./scripts/install.ps1 -Role server|client|dev
+#   Unix:    ./scripts/install.sh -r server|client|dev
 pytest tests/ -v                 # run all tests
 pytest tests/test_api.py::test_health -v  # single test
 python -m server.main config.yaml   # start server (default port 9888)
-python -m client.main config.yaml   # start client polling loop
+python -m client.main             # start client polling loop (machine-level client.yaml)
 md-vault-mcp                     # MCP stdio server (installed via [mcp] extra)
 md-archive                       # vault archive CLI tool
 ```
@@ -47,7 +53,7 @@ The vault directory is both the data store and the Obsidian vault. `.sync/` insi
 
 - **Conflict files**: saved as `{stem}.conflict-{device_name}{suffix}` (e.g. `notes/test.conflict-mac.md`). The local version is kept untouched.
 
-- **Config**: both server and client read a single `config.yaml` with both `server:` and `client:` sections. Each side only reads its own section. Copy `config.example.yaml` to `config.yaml` and edit.
+- **Config**: server reads `config.yaml` (copy `config.example.yaml` → `config.yaml`); client/CLI reads the machine-level `~/.config/md-repo/client.yaml` (flat top-level keys, no `client:` shell; template `client.yaml.example`). The old `config.yaml` `client:` section still loads via the resolver's fallback (prints a migration hint).
 
 - **Sync lane**——机制全文、三层择级、re-seed 与残余盲区 → `docs/superpowers/specs/2026-11-16-sync-lane-baseline.md`。铁律：① 三方分类基于客户端 baseline（缺省/畸形 = 旧 conflict 行为）。② 客户端 baseline_files 只存 server-AGREED hash——**绝不用周期收尾重扫 hash 充当 agreed**（push/pull 之后文件可能又被编辑）。③ 三层择级顺序承重：非 agreed 守卫必须先于 untouched 判定评估（颠倒即让冲突从冲突入口复活）。④ 删除门全量回放 change_log move/delete 行（seq ASC 无界——不受 last_sync/200 行窗口约束），move 链归并到原路径。⑤ `to_delete` 路径中途被编辑 → 只跳过不删（下周期再分类；外部删除 `""` 条目恒删除外）。⑥ move 规则先判，两规则同时认领同一路径时 move 赢。
 

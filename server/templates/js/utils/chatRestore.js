@@ -20,8 +20,11 @@ const HIDDEN_REMINDER_PREFIXES = ['[当前打开:', '[当前共审:'];
 // interrupts.py（import 同源）↔ reminders.py 类前缀；一致性由 tests/test_db.py 同源钉 +
 // test_web_ui_audit 镜像钉 + 本模块行为测试守住。
 const INJECT_REMINDER_PREFIXES = ['[个人记忆]', '[维护指南]'];
-// 拒绝结果逐字（agent 确认通道写入的 tool 结果文案）
+// 拒绝结果（agent 确认通道写入的 tool 结果文案）：人工拒绝逐字 + 超时自动拒前缀。
+// runtime.py 确认超时按拒绝落定但文案区别于人工拒绝（LLM 须分辨「没人应答」vs「人主动拒」）；
+// 恢复态只有 tool 消息文本（无 rejected 旗标），故两种拒绝文案都须判 rejected。
 const REJECTED_RESULT = 'User rejected this operation.';
+const AUTO_REJECTED_PREFIX = 'Operation auto-rejected:';
 
 // 注入折叠条描述符（context-docs-injection §3.5-B）：与 chatEvents context_inject 帧
 // 产出同形——label = 首行方括号内文字，content = 标记行+正文全文（与帧 content 同源同文），
@@ -109,7 +112,7 @@ export function mapHistory(raw) {
       if (!block) continue; // 无对应 tool_call 的散 tool 行：无归属，丢
       block.result = msg.content == null ? '' : msg.content;
       const r = String(block.result);
-      block.status = block.result === REJECTED_RESULT ? 'rejected'
+      block.status = (r === REJECTED_RESULT || r.startsWith(AUTO_REJECTED_PREFIX)) ? 'rejected'
         : r.startsWith('Error') ? 'error' : 'done';
     }
   }

@@ -3,11 +3,18 @@ name = "md-sync"
 version = "0.1.0"
 description = "LAN multi-device Markdown document sync"
 requires-python = ">=3.10"
+# 客户端最小底座：client/（sync 轮询 + md-archive CLI）与 server/ 共用的第三方依赖。
+# 客户端机 `pip install -e .` 即得完整客户端能力；服务器/开发机用下方 extras。
 dependencies = [
+    "httpx>=0.24.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# 服务器运行时：server/ 专属重依赖（FastAPI 应用、watcher、LLM SDK、分词、调度）
+server = [
     "fastapi>=0.100.0",
     "uvicorn>=0.23.0",
-    "pyyaml>=6.0",
-    "httpx>=0.24.0",
     "watchdog>=3.0.0",
     "jinja2>=3.1.0",
     "openai>=1.0",
@@ -16,13 +23,26 @@ dependencies = [
     "ruamel.yaml>=0.17",
     "websockets>=12.0",
 ]
-
-[project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
 ]
 mcp = ["mcp[cli]>=2.0"]
+# 开发机一键全量。extras 不能自引用同包，故显式列全（与 server+dev+mcp 同步维护）。
+all = [
+    "fastapi>=0.100.0",
+    "uvicorn>=0.23.0",
+    "watchdog>=3.0.0",
+    "jinja2>=3.1.0",
+    "openai>=1.0",
+    "jieba>=0.21",
+    "croniter>=1.3.0",
+    "ruamel.yaml>=0.17",
+    "websockets>=12.0",
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "mcp[cli]>=2.0",
+]
 
 [project.scripts]
 md-vault-mcp = "server.mcp_server:main"
