@@ -147,7 +147,7 @@ def test_event_payload_has_id_not_relpath(...):  # publish 捕获 {"id":…, "st
 
 **Interfaces:**
 - Consumes: Task 3 `record`/`trail(…, record_id)`
-- Produces: 路由 `/api/memory/proposals`（输出无 relpath 键）、`/api/memory/proposals/{id:int}`（详情）、`/{id:int}/adopt|revive|reject`（POST）、`/{id:int}/trail`（GET）；响应统一携 `"id"`；记录不存在 → 404；非整数 id → 422
+- Produces: 路由 `/api/memory/proposals`（输出无 relpath 键）、`/api/memory/proposals/{id}`（详情；`id: int` 注记——非整数 → 422 校验错，裁定 R13：不用 `{id:int}` 显式转换器，其与 422 钉互斥）、`/{id}/adopt|revive|reject`（POST）、`/{id}/trail`（GET）；响应统一携 `"id"`；记录不存在 → 404；非整数 id → 422
 - **不动**（spec §1）：`_guard_report_relpath`、`/api/memory/reports/*`、`/api/memory/doc/*`（通用 relpath 参数名 + 报告路径语义）
 
 - [ ] **Step 1: 写失败测试**（test_memory_api.py）
@@ -162,7 +162,7 @@ def test_list_output_has_no_relpath(...):
 ```
 
 - [ ] **Step 2: 跑红** — `pytest tests/test_memory_api.py -v`，Expected: FAIL
-- [ ] **Step 3: 实现** — 六路由 `{relpath:path}` → `{id:int}`；删 `_guard_proposal_relpath`（int 路径参数天然安全；404 语义由记录查找承担）；响应键 `"relpath"` → `"id"`（:143/:187/:215/:245/:255/:276）；模块 docstring :3-6 顺序敏感注记改写（int 匹配无 catchall 吞噬坑，注册顺序保留为惯例非必需）；list_proposals 工具输出去 relpath 键 + docstring 更新
+- [ ] **Step 3: 实现** — 六路由 `{relpath:path}` → `{id}` + `id: int` 注记（R13：非整数 → 422）；删 `_guard_proposal_relpath`（int 参数天然安全；404 语义由记录查找承担）；响应键 `"relpath"` → `"id"`（:143/:187/:215/:245/:255/:276）；模块 docstring :3-6 顺序敏感注记改写（int 匹配无 catchall 吞噬坑，注册顺序保留为惯例非必需）；list_proposals 工具输出去 relpath 键 + docstring 更新；`tests/test_routes_order.py` 路由表钉同族机械更新（R14）
 - [ ] **Step 4: 跑绿** — `pytest tests/test_memory_api.py -v`
 - [ ] **Step 5: 提交** — `refactor(memory): 提案控制台路由按 id——{id:int} 替代 {relpath:path}，guard 删除，响应携 id`
 
