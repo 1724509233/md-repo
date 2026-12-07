@@ -51,16 +51,20 @@ logger = logging.getLogger("md-vault.migrate")
 
 TABLES = ("proposals", "proposal_transitions", "snapshots", "relatedness")
 
-# Explicit column list (plan 2026-11-26-proposal-title-column; the
-# _SESSION_COLS idiom): the ledger target gained the ``title`` column, but
-# a pre-split index.db's proposals table is still the OLD 13-column shape —
-# a positional ``SELECT *`` copy mismatches the 14-column target
-# (OperationalError). ``title`` migrates as '' (no backfill, same rule as
-# the read-side fallback chain). The other three tables gained no column,
-# so the generic positional copy stays correct for them.
+# Explicit column list (the _SESSION_COLS idiom; relpath retired per spec
+# 2026-12-07-suggestions-retirement): the ledger target no longer carries
+# ``relpath`` — the pre-split copy DISCARDS it (the synthetic card address
+# is re-derivable from the row's own created_at/type/id columns; no
+# backfill). ``title`` is not copied either: the target column defaults to
+# '' (no backfill — same rule as _ensure_proposal_cols). Naming the columns
+# on BOTH sides keeps the copy correct across every historical source
+# shape (13-col pre-title, 14-col post-title, 13-col post-retirement); a
+# positional ``SELECT *`` would mismatch (OperationalError). The other
+# three tables gained no column, so the generic positional copy stays
+# correct for them.
 _PROPOSAL_COLS = ("id", "type", "actor", "run_id", "status", "payload",
                   "source_refs", "justification", "reject_reason",
-                  "created_at", "updated_at", "merged_at", "relpath")
+                  "created_at", "updated_at", "merged_at")
 
 
 def _table_exists(conn: sqlite3.Connection, schema: str, name: str) -> bool:

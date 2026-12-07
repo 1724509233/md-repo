@@ -48,24 +48,18 @@ def _planted_retired(vault_dir, conn, type, payload=None, source_refs=None, now=
     (no migration). The executor must park them, not crash.
     """
     now = now if now is not None else time.time()
-    date = time.strftime("%Y-%m-%d", time.localtime(now))
     cur = conn.execute(
         """
         INSERT INTO proposals
             (type, actor, run_id, status, payload, source_refs, justification,
-             reject_reason, created_at, updated_at, merged_at, relpath)
-        VALUES (?, ?, ?, 'adopted', ?, ?, ?, '', ?, ?, '', '')
+             reject_reason, created_at, updated_at, merged_at)
+        VALUES (?, ?, ?, 'adopted', ?, ?, ?, '', ?, ?, '')
         """,
         (type, "legacy", "legacy-run",
          _json.dumps(payload) if payload is not None else "",
          _json.dumps(source_refs or []), "legacy", now, now),
     )
-    rid = cur.lastrowid
-    conn.execute(
-        "UPDATE proposals SET relpath = ? WHERE id = ?",
-        (f"suggestions/{date}_{type}_p{rid}.md", rid),
-    )
-    return rid
+    return cur.lastrowid
 
 
 # ── entity_index (machine zone, D7) ───────────────────────────────────────
@@ -484,7 +478,6 @@ def test_merge_ledgered_with_executor_source(vault_dir, db_conn, ledger_conn):
     assert rows
     # The artifact file change is ledgered…
     assert any(r["path"] == "index/entities.md" for r in rows)
-    assert all(r["path"] != rec["relpath"] for r in rows)
     # …and the merge is ledgered in the state ledger.
     assert ledger_conn.execute(
         "SELECT COUNT(*) FROM proposal_transitions "
@@ -532,10 +525,10 @@ def test_merge_artifact_rows_carry_batch_id(vault_dir, db_conn, ledger_conn):
     # merge, the artifact file rows carry the batch id. v2a (D25): the
     # proposal channel books no file rows — the batch id on state-ledger
     # rows lives in proposal_transitions via the record's run_id.
-    rec_e = _adopted(vault_dir, ledger_conn, "entity_index",
-                     payload={"entity": "batch-e", "attrs": {"f": "v1"}})
-    rec_s = _adopted(vault_dir, ledger_conn, "summary",
-                     payload={"form": "cache", "body": "body text"})
+    _adopted(vault_dir, ledger_conn, "entity_index",
+             payload={"entity": "batch-e", "attrs": {"f": "v1"}})
+    _adopted(vault_dir, ledger_conn, "summary",
+             payload={"form": "cache", "body": "body text"})
     summary = run_executor(vault_dir, ledger_conn)
     assert summary["merged"] == 2
     simulate_consumer(db_conn, vault_dir, "index/entities.md", "created")
@@ -545,11 +538,6 @@ def test_merge_artifact_rows_carry_batch_id(vault_dir, db_conn, ledger_conn):
             "SELECT batch_id FROM change_log WHERE path = ?", (path,))]
         assert rows
         assert all(b == "batch-test" for b in rows)
-    # No change_log row exists on the (synthetic) proposal relpaths.
-    for rec in (rec_e, rec_s):
-        assert db_conn.execute(
-            "SELECT COUNT(*) FROM change_log WHERE path = ?",
-            (rec["relpath"],)).fetchone()[0] == 0
 
 
 # ── path traversal guard ─────────────────────────────────────────────────

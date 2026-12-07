@@ -38,24 +38,18 @@ def _planted_retired(conn, type, payload=None, source_refs=None, now=None):
     process (no migration).
     """
     now = now if now is not None else time.time()
-    date = time.strftime("%Y-%m-%d", time.localtime(now))
     cur = conn.execute(
         """
         INSERT INTO proposals
             (type, actor, run_id, status, payload, source_refs, justification,
-             reject_reason, created_at, updated_at, merged_at, relpath)
-        VALUES (?, ?, ?, 'adopted', ?, ?, ?, '', ?, ?, '', '')
+             reject_reason, created_at, updated_at, merged_at)
+        VALUES (?, ?, ?, 'adopted', ?, ?, ?, '', ?, ?, '')
         """,
         (type, "sentinel", "legacy-run",
          _json.dumps(payload) if payload is not None else "",
          _json.dumps(source_refs or []), "legacy", now, now),
     )
-    rid = cur.lastrowid
-    conn.execute(
-        "UPDATE proposals SET relpath = ? WHERE id = ?",
-        (f"suggestions/{date}_{type}_p{rid}.md", rid),
-    )
-    return rid
+    return cur.lastrowid
 
 
 # ── write gate: retired types are outside the verb table ─────────────────
@@ -155,9 +149,6 @@ def test_legacy_archive_adopted_parked_no_moves(vault_dir, ledger_conn):
 
     assert (vault_dir / "notes" / "test.md").read_bytes() == user_before
     assert not (vault_dir / "archive").is_dir()
-    # v2a (D25): the transition books no projection file — the state ledger
-    # row is the whole state (the relpath is a synthetic card identifier).
-    assert not (vault_dir / p["relpath"]).is_file()
 
 
 def test_retired_park_reasons_name_replacements(vault_dir, ledger_conn):

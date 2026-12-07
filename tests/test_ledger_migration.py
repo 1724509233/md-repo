@@ -36,9 +36,8 @@ def _seed_rows(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT INTO proposals (type, actor, run_id, status, payload, "
         "source_refs, justification, reject_reason, created_at, updated_at, "
-        "merged_at, relpath) VALUES "
-        "('summary', 't', 'r', 'awaiting_review', '', '[]', 'j', '', "
-        "?, ?, '', 'suggestions/2026-10-31_summary_p1.md')",
+        "merged_at) VALUES "
+        "('summary', 't', 'r', 'awaiting_review', '', '[]', 'j', '', ?, ?, '')",
         (now, now),
     )
     conn.execute(
@@ -314,7 +313,9 @@ def test_legacy_proposals_without_title_migrates(vault_dir):
     assert d["created_at"] == now
     assert d["updated_at"] == now
     assert d["merged_at"] == ""
-    assert d["relpath"] == "suggestions/legacy.md"
+    # relpath retired (spec 2026-12-07): the pre-split copy DISCARDS the
+    # old column — the migrated row carries no relpath key at all.
+    assert "relpath" not in d
     assert d["title"] == ""
     # source table dropped from index.db
     assert "proposals" not in _index_tables(index_path)
@@ -326,3 +327,64 @@ def test_legacy_proposals_without_title_migrates(vault_dir):
     assert _all_rows(lconn, "proposals") == before
     lconn.close()
     index_conn.close()
+
+
+# ── fresh-schema pins (Task 1, spec 2026-12-07-suggestions-retirement) ─────
+#
+# The synthetic card-addressing layer is retired: ``proposals`` carries no
+# relpath column/index (the numeric id IS the address), and the
+# notifications run-payload column is named ``proposal_ids``. The record
+# layer's create() is a pure INSERT (no relpath derivation step) and the
+# bulk transition read keys on proposal_id.
+
+def test_fresh_schema_has_no_relpath(ledger_conn, db_conn):
+    cols = {r[1] for r in ledger_conn.execute("PRAGMA table_info(proposals)")}
+    assert "relpath" not in cols
+    # notifications lives in index.db (init_db face) — check it there
+    ncols = {r[1] for r in db_conn.execute("PRAGMA table_info(notifications)")}
+    assert "proposal_ids" in ncols and "proposal_paths" not in ncols
+
+
+def test_create_returns_id_without_relpath(ledger_conn):
+    """create() = pure INSERT: the row is fetchable by id, its key set
+    carries no relpath, and the creation transitions row landed."""
+    from server.vault.db import proposal_records
+
+    now = time.time()
+    record_id = proposal_records.create(
+        ledger_conn, "summary", "t", "r", "{}", "[]", "j", now, title="T")
+    assert isinstance(record_id, int)
+    row = proposal_records.get_proposal_row(ledger_conn, record_id)
+    assert row is not None
+    assert row["id"] == record_id
+    assert "relpath" not in dict(row).keys()
+    ts = ledger_conn.execute(
+        "SELECT from_status, to_status, actor, reason FROM proposal_transitions "
+        "WHERE proposal_id = ?", (record_id,)).fetchall()
+    assert len(ts) == 1
+    assert ts[0]["from_status"] is None
+    assert ts[0]["to_status"] == "pending"
+    assert ts[0]["actor"] == "t"
+    assert ts[0]["reason"] == "created"
+
+
+def test_transition_rows_for_ids(ledger_conn):
+    """Two records → the bulk transition read hits per proposal_id and
+    every row carries its proposal_id (no relpath, no JOIN needed)."""
+    from server.vault.db import proposal_records
+
+    now = time.time()
+    id1 = proposal_records.create(
+        ledger_conn, "summary", "t", "r1", "", "[]", "j", now)
+    id2 = proposal_records.create(
+        ledger_conn, "summary", "t", "r2", "", "[]", "j", now + 1)
+    rows = proposal_records.get_transition_rows_for_ids(ledger_conn, [id1, id2])
+    by_pid: dict[int, list] = {}
+    for r in rows:
+        assert "proposal_id" in r.keys()
+        by_pid.setdefault(r["proposal_id"], []).append(r)
+    assert set(by_pid) == {id1, id2}
+    assert all(len(v) == 1 for v in by_pid.values())
+    # ts order across both records
+    ts_list = [r["ts"] for r in rows]
+    assert ts_list == sorted(ts_list)

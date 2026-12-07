@@ -23,17 +23,8 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import datetime
 
-from ...core.constants import PROPOSALS_DIR
 from .schema import _ledger_lock
-
-# The synthetic card addressing directory — single source of truth is
-# ``server/core/constants.PROPOSALS_DIR`` (card 15 consolidation): importing
-# core from db is a live edge (4 modules already do; card 13b moved the
-# vocabulary to core). What stays forbidden is importing
-# ``server/services/proposals.py`` (cycle — see the module docstring); it
-# publicly re-exports the same constant.
 
 
 def create(
@@ -49,9 +40,10 @@ def create(
 ) -> int:
     """Insert a new proposal record with ``status='pending'``; returns the id.
 
-    Compound in ONE lock: INSERT → lastrowid → relpath UPDATE (the card
-    relpath derives from the PK: deterministic, collision-free) → the
-    creation ``proposal_transitions`` row. The caller validates the type /
+    Compound in ONE lock: the proposals INSERT + the creation
+    ``proposal_transitions`` row — a pure INSERT (the synthetic card
+    addressing column is retired, spec 2026-12-07-suggestions-retirement:
+    the numeric id IS the card address). The caller validates the type /
     source_refs and shapes the JSON before calling. ``title`` is the card's
     short display title (plan 2026-11-26-proposal-title-column); ``""`` =
     absent/legacy, stored verbatim (normalization lives in the tool layer).
@@ -61,18 +53,13 @@ def create(
             """
             INSERT INTO proposals
                 (type, actor, run_id, status, payload, source_refs, justification,
-                 reject_reason, created_at, updated_at, merged_at, relpath, title)
-            VALUES (?, ?, ?, 'pending', ?, ?, ?, '', ?, ?, '', '', ?)
+                 reject_reason, created_at, updated_at, merged_at, title)
+            VALUES (?, ?, ?, 'pending', ?, ?, ?, '', ?, ?, '', ?)
             """,
             (type, actor, run_id, payload_json, source_refs_json,
              justification, now, now, title),
         )
         record_id = cur.lastrowid
-        date = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
-        relpath = f"{PROPOSALS_DIR}/{date}_{type}_p{record_id}.md"
-        conn.execute(
-            "UPDATE proposals SET relpath = ? WHERE id = ?", (relpath, record_id)
-        )
         conn.execute(
             """
             INSERT INTO proposal_transitions
@@ -154,13 +141,6 @@ def get_proposal_row(conn: sqlite3.Connection, record_id: int):
     ).fetchone()
 
 
-def get_proposal_row_by_relpath(conn: sqlite3.Connection, relpath: str):
-    """The ``proposals`` row owning a card relpath, or None."""
-    return conn.execute(
-        "SELECT * FROM proposals WHERE relpath = ?", (relpath,)
-    ).fetchone()
-
-
 def get_proposal_rows(conn: sqlite3.Connection, status: str | None = None):
     """All ``proposals`` rows (id order); optionally filtered by status."""
     if status is None:
@@ -181,14 +161,14 @@ def get_proposal_rows_by_run(
     ).fetchall()
 
 
-def get_transition_rows_for_relpaths(ledger_conn: sqlite3.Connection, relpaths):
-    """Transitions JOIN proposals for many card relpaths (ts order)."""
-    marks = ",".join("?" * len(relpaths))
+def get_transition_rows_for_ids(ledger_conn: sqlite3.Connection, ids):
+    """Transitions for many proposal ids (ts order)."""
+    marks = ",".join("?" * len(ids))
     return ledger_conn.execute(
-        "SELECT t.id, t.ts, t.actor, t.to_status, p.relpath "
-        "FROM proposal_transitions t JOIN proposals p ON p.id = t.proposal_id "
-        f"WHERE p.relpath IN ({marks}) ORDER BY t.ts",
-        relpaths,
+        "SELECT t.id, t.ts, t.actor, t.to_status, t.proposal_id "
+        "FROM proposal_transitions t "
+        f"WHERE t.proposal_id IN ({marks}) ORDER BY t.ts",
+        ids,
     ).fetchall()
 
 

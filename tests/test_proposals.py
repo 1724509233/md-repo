@@ -28,7 +28,6 @@ from server.agent.tools.propose_tools import (ProposeEntityIndexTool,
                                               ProposeReminderTool,
                                               ProposeSummaryTool)
 from server.agent.tools.tool import ToolContext
-from server.vault.db.changes import get_changes
 
 
 def _create(vault_dir, conn, type="entity_index", source_refs=None,
@@ -70,11 +69,6 @@ def test_create_record(vault_dir, ledger_conn):
     assert rec["reject_reason"] == ""
     assert rec["merged_at"] == ""
     assert rec["created_at"] > 0
-    # relpath shape: suggestions/YYYY-MM-DD_<type>_p<id>.md (id-derived).
-    # v2a (D25): a synthetic card identifier — no backing file exists.
-    date = time.strftime("%Y-%m-%d", time.localtime(now))
-    assert rec["relpath"] == f"suggestions/{date}_entity_index_p{rec['id']}.md"
-    assert not (vault_dir / rec["relpath"]).is_file()
 
 
 def test_create_unknown_type_rejected_zero_writes(vault_dir, ledger_conn):
@@ -363,7 +357,6 @@ def test_scan_returns_all_id_order(vault_dir, ledger_conn):
     out = proposals.scan(ledger_conn)
     assert len(out) == 2
     assert [p["id"] for p in out] == sorted(p["id"] for p in out)
-    assert out[0]["relpath"].startswith("suggestions/")
     assert all("status" in p and "payload" in p for p in out)
 
 
@@ -380,12 +373,9 @@ def test_scan_empty_when_no_records(vault_dir, ledger_conn):
     assert proposals.scan(ledger_conn) == []
 
 
-def test_record_and_record_by_relpath(vault_dir, ledger_conn):
-    rec = _create(vault_dir, ledger_conn)
-    assert proposals.record(ledger_conn, rec["id"])["relpath"] == rec["relpath"]
+def test_record_missing_returns_none(vault_dir, ledger_conn):
+    _create(vault_dir, ledger_conn)
     assert proposals.record(ledger_conn, 99999) is None
-    assert proposals.record_by_relpath(ledger_conn, rec["relpath"])["id"] == rec["id"]
-    assert proposals.record_by_relpath(ledger_conn, "suggestions/nope.md") is None
 
 
 def test_records_by_run(vault_dir, ledger_conn):
@@ -437,9 +427,7 @@ def test_creation_writes_no_change_log_row(vault_dir, db_conn, ledger_conn):
 
     Two-conn after the 2026-10-31 split: the record lands in ledger.db
     (ledger_conn); the change_log assertion reads index.db (db_conn)."""
-    rec = _create(vault_dir, ledger_conn, type="entity_index")
-    rows = get_changes(db_conn, since=0, path=rec["relpath"])
-    assert rows == []
+    _create(vault_dir, ledger_conn, type="entity_index")
     assert db_conn.execute(
         "SELECT COUNT(*) FROM change_log WHERE path LIKE 'suggestions/%'"
     ).fetchone()[0] == 0
@@ -500,10 +488,8 @@ def test_proposal_channel_zero_file_landing(vault_dir, db_conn, ledger_conn):
     proposals.advance(ledger_conn, vault_dir, review["id"], "merged", actor="executor")
 
     # The directory is zero-change end to end (no file created, no file
-    # re-rendered) and no record has a backing file.
+    # re-rendered).
     assert _suggestions_snapshot(vault_dir) == before
-    for rec in (auto, review):
-        assert not (vault_dir / rec["relpath"]).is_file()
     # The proposal channel books no file ledger row (index.db).
     assert db_conn.execute(
         "SELECT COUNT(*) FROM change_log WHERE path LIKE 'suggestions/%'"
@@ -648,8 +634,6 @@ def test_propose_success_auto_and_review(vault_dir, ledger_conn):
     assert rec["actor"] == "consolidator"  # stamped from ctx.write_source
     assert rec["run_id"] == "consolidator-20261026T000000"
     assert rec["title"] == "mirror-x 版本字段"  # title 进列（create 归一后成品）
-    # v2a (D25): the propose channel lands no projection file.
-    assert not (vault_dir / rec["relpath"]).is_file()
 
     out2 = ProposeSummaryTool().call(
         {"title": "决策草稿",

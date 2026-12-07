@@ -75,9 +75,11 @@ def _ensure_notification_cols(conn: sqlite3.Connection) -> None:
         ("ops_total", "ALTER TABLE notifications ADD COLUMN ops_total INTEGER NOT NULL DEFAULT 0"),
         ("files_changed", "ALTER TABLE notifications ADD COLUMN files_changed INTEGER NOT NULL DEFAULT 0"),
         ("kind", "ALTER TABLE notifications ADD COLUMN kind TEXT NOT NULL DEFAULT 'batch'"),
-        # JSON array string of vault-relative proposal paths the run produced
-        # ('' when none) — lets the console UI deep-link without parsing summary.
-        ("proposal_paths", "ALTER TABLE notifications ADD COLUMN proposal_paths TEXT DEFAULT ''"),
+        # No proposal_paths entry here by design: the column is born as
+        # ``proposal_ids`` in the CREATE above (spec 2026-12-07
+        # suggestions-retirement); an OLD db's rename belongs to the retire
+        # migration — an ALTER here would re-add the retired column on
+        # fresh dbs.
         # JSON array string of report-channel files (index/reports/**) the run
         # wrote ('' when none) — console report-view deep links (debt #8).
         ("report_paths", "ALTER TABLE notifications ADD COLUMN report_paths TEXT DEFAULT ''"),
@@ -461,7 +463,7 @@ def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
             ops_total INTEGER NOT NULL DEFAULT 0,
             files_changed INTEGER NOT NULL DEFAULT 0,
             kind TEXT NOT NULL DEFAULT 'batch',
-            proposal_paths TEXT DEFAULT '',
+            proposal_ids TEXT DEFAULT '',
             report_paths TEXT DEFAULT '',
             run_id TEXT DEFAULT '',
             trigger TEXT DEFAULT 'cron'
@@ -562,7 +564,9 @@ _LEDGER_DDL: tuple[str, ...] = (
     # single source of truth for proposal state — and its only carrier
     # (D25: v2a is zero file-landing; the suggestions/ projection file is
     # gone, existing files are inert, the channel books no file row).
-    # relpath is the synthetic card addressing key (no file behind it).
+    # The synthetic card-addressing layer is RETIRED (spec
+    # 2026-12-07-suggestions-retirement): the former ``relpath`` column
+    # (and its index) are gone — the numeric ``id`` IS the card address.
     # title is the card's short human-readable display title (plan
     # 2026-11-26-proposal-title-column): '' = legacy/absent, the read-side
     # fallback chain (display_title) serves those rows.
@@ -582,13 +586,11 @@ _LEDGER_DDL: tuple[str, ...] = (
         created_at REAL NOT NULL,
         updated_at REAL NOT NULL,
         merged_at TEXT NOT NULL DEFAULT '',
-        title TEXT NOT NULL DEFAULT '',
-        relpath TEXT NOT NULL
+        title TEXT NOT NULL DEFAULT ''
     )
     """,
     "CREATE INDEX IF NOT EXISTS %sidx_proposals_status ON proposals(status)",
     "CREATE INDEX IF NOT EXISTS %sidx_proposals_actor ON proposals(actor)",
-    "CREATE INDEX IF NOT EXISTS %sidx_proposals_relpath ON proposals(relpath)",
     """
     CREATE TABLE IF NOT EXISTS %sproposal_transitions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

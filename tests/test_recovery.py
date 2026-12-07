@@ -148,17 +148,15 @@ def _seed_ledger(vault_dir: Path) -> None:
     conn.execute(
         "INSERT INTO proposals (type, actor, run_id, status, payload, "
         "source_refs, justification, reject_reason, created_at, updated_at, "
-        "merged_at, relpath) VALUES "
-        "('summary', 't', 'r', 'awaiting_review', '', '[]', 'j', '', "
-        "?, ?, '', 'suggestions/2026-10-31_summary_p1.md')",
+        "merged_at) VALUES "
+        "('summary', 't', 'r', 'awaiting_review', '', '[]', 'j', '', ?, ?, '')",
         (now, now),
     )
     conn.execute(
         "INSERT INTO proposals (type, actor, run_id, status, payload, "
         "source_refs, justification, reject_reason, created_at, updated_at, "
-        "merged_at, relpath) VALUES "
-        "('entity_index', 't', 'r', 'adopted', '', '[]', 'j', '', "
-        "?, ?, '', 'suggestions/2026-10-31_entity_index_p2.md')",
+        "merged_at) VALUES "
+        "('entity_index', 't', 'r', 'adopted', '', '[]', 'j', '', ?, ?, '')",
         (now, now),
     )
     conn.execute(
