@@ -37,8 +37,10 @@ spec 暗示、单任务测试盖不住、最可能咬人的输入类（每条已
 
 **Files:**
 - Modify: `server/vault/db/schema.py`（:565 注释、:586 `relpath TEXT NOT NULL` 列、:591 `sidx_proposals_relpath` 索引、:464 notifications `proposal_paths` 列、:80 迁移表条目）
+- Modify: `server/vault/db/migrate_ledger.py`（:61 `_PROPOSAL_COLS` 与拷贝的显式目标列清单——列集落**源/target 共享的 12 列**（title 与 relpath 都不入列集：title 照旧规迁 ''、relpath 丢弃；字面 13 列含 title 会炸 pre-title 源——裁定 R7））
 - Modify: `server/vault/db/proposal_records.py`（:28 import、:31-36 注释块、:39-85 `create`、:157-161、:184-192）
-- Test: `tests/test_ledger_migration.py`（新库 schema 钉）
+- Modify: `tests/test_recovery.py`、`tests/test_archive_proposal.py`、`tests/test_executor.py`（直接 SQL 播种 relpath 列的死引用机械删除——裁定 R5，同族改动随本任务收口）
+- Test: `tests/test_ledger_migration.py`（新库 schema 钉 + pre-split 迁移回归）
 
 **Interfaces:**
 - Consumes: —
@@ -67,7 +69,7 @@ def test_transition_rows_for_ids(...):
 
 - [ ] **Step 2: 跑红** — `pytest tests/test_ledger_migration.py -v`，Expected: FAIL（relpath 仍在 / 函数不存在）
 - [ ] **Step 3: 实现** — schema.py：proposals CREATE 删 relpath 列 + `sidx_proposals_relpath` 索引行，:565 注释改述为历史事实（合成寻址层已退役，见 spec 2026-12-07）；notifications CREATE 列 `proposal_paths` → `proposal_ids`；**:80 迁移表条目删除**（旧库改名归 Task 2 迁移函数——留着会在新库上把旧列 ADD 回来）。proposal_records.py：删 `PROPOSALS_DIR` import + :31-36 注释块；`create()` 删 relpath 列/值/`lastrowid`→UPDATE 两步（保留单锁 + transitions INSERT + commit）；删 `get_proposal_row_by_relpath`；`get_transition_rows_for_relpaths` → `get_transition_rows_for_ids`（`WHERE t.proposal_id IN`，输出列 `t.id, t.ts, t.actor, t.to_status, t.proposal_id`，不再 JOIN proposals）
-- [ ] **Step 4: 跑绿** — `pytest tests/test_ledger_migration.py tests/test_proposals.py -v` 双绿；test_proposals.py 中 relpath 生成/断言的机械删除在本任务内完成（Task 3 只做 id 行为的新钉，不留破窗）
+- [ ] **Step 4: 跑绿** — `pytest tests/test_ledger_migration.py -v` 全绿（含 pre-split 迁移回归）；**记录在案的破窗**（执行期裁定 R1）：`test_proposals.py` 允许红至 Task 3（服务层 `_row_to_record` 仍读 relpath）、notifications 相关测试允许红至 Task 5（`server/vault/db/notifications.py` 列名切换）；提交前全量 `pytest tests/ -q` 一次，确认红仅落在这两个记录在案的窗口内、无其他新增失败
 - [ ] **Step 5: 提交** — `refactor(proposals): DB 层移除 relpath 生成与查找——schema 列/索引删、create() 纯 INSERT、transition 查询按 ids`
 
 ### Task 2: ledger 迁移 `retire_card_addressing` + 双入口
@@ -80,6 +82,7 @@ def test_transition_rows_for_ids(...):
 **Interfaces:**
 - Consumes: Task 1 的新库 schema（新库天然 no-op）
 - Produces: `retire_card_addressing(index_conn, ledger_path) -> dict[str, str]`（返回值描述已完成动作，同 `migrate_ledger` 风格；no-op 返回空 dict）
+- **双库事实（裁定 R6）**：`proposals.relpath` 在 **ledger.db**（沿 `_attach_ledger` ATTACH 模式）；`notifications` 表在 **index.db**——列改名的 PRAGMA 探测与 ALTER 必须走 index/db 句柄，查 ledger.db 恒假（Task 1 实现者已实证）
 
 - [ ] **Step 1: 写失败测试**
 
@@ -166,7 +169,7 @@ def test_list_output_has_no_relpath(...):
 ### Task 5: bgagent 链路 + MCP/prompt 文案
 
 **Files:**
-- Modify: `server/bgagent/notify.py`（:43 字段、:62 载荷）、`server/bgagent/runner.py`（:546 采集）、`server/bgagent/readback.py`（:97-122）、`server/bgagent/executor.py`（:492）、`server/mcp_server.py`（propose docstring、`_mcp_propose` 结果串、`McpExternalGate` 措辞——共 8 处 suggestions 引用）
+- Modify: `server/bgagent/notify.py`（:43 字段、:62 载荷）、`server/bgagent/runner.py`（:546 采集）、`server/bgagent/readback.py`（:97-122）、`server/bgagent/executor.py`（:492）、`server/vault/db/notifications.py`（`proposal_paths` 列读写 ~10 处 → `proposal_ids`；Task 1 起该列已改名，此处为记录在案的破窗收口）、`server/mcp_server.py`（propose docstring、`_mcp_propose` 结果串、`McpExternalGate` 措辞——共 8 处 suggestions 引用）
 - Modify: `server/prompts/executor.md`、`config.example.yaml`（注释面，spec §5）
 - Test: `tests/test_bgagent_notify.py`、`test_notify_tiers.py`、`test_readback.py`、`test_prompt_consistency.py`、`test_mcp_gate.py`、`test_proposals.py`（propose 结果文案钉）
 
