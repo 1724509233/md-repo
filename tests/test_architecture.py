@@ -711,6 +711,6 @@ def test_detector_r7_closing_wrap_synthetic() -> None:
 
 def test_proposals_dir_constant_gone() -> None:
     """PROPOSALS_DIR 常量随区退役删除——提案通道 ledger-only，目录名不再
-    有单一真源（除名波；字面量零残留钉见 test_suggestions_literal.py）。"""
+    有单一真源（除名波；退役词零残留钉见 test_retired_zone_pin.py）。"""
     from server.core import constants
     assert not hasattr(constants, "PROPOSALS_DIR")
