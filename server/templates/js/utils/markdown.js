@@ -447,10 +447,46 @@ function parseFrontmatter(raw) {
 }
 
 /**
- * value → HTML：`[a, b]` 流式列表 → tag 胶囊（design 稿样例 B）；其余按纯文本转义。
+ * frontmatter 值内 wikilink → 行内链接 HTML（正文同款机制，零新机制）：
+ * wikilinkToMd → marked.parseInline（renderer.link 经 _activeLinkCtx 解析）→ DOMPurify。
+ * 产出 href 与正文同形（#doc/… + data-vault-path / data-vault-anchor）→
+ * app.js 既有点击委托自动生效，不加新 handler。
+ * ADD_ATTR 与 renderMarkdownBody 同款（DOMPurify 默认剥 data-* 与 target）。
  */
-function frontmatterValueHtml(value) {
+function fmInlineLinkHtml(text, linkCtx) {
+  setupMarkdown()
+  _activeLinkCtx = linkCtx
+  let html
+  try {
+    html = marked.parseInline(wikilinkToMd(text))
+  } finally {
+    _activeLinkCtx = null
+  }
+  return window.DOMPurify
+    ? DOMPurify.sanitize(html, { ADD_ATTR: ['data-vault-path', 'data-vault-anchor', 'data-line', 'data-src-line', 'data-src-line-end', 'target'] })
+    : html
+}
+
+/**
+ * value → HTML 路由：
+ * - 含 wikilink 双括号：路由到正文同款链接机制（fmInlineLinkHtml）——
+ *   有 linkCtx：流式列表形态先按既有逻辑拆项、逐项路由（任一 wikilink → 整格走
+ *   链接/文本，不出胶囊，混合列表不混排）；无 linkCtx：escapeHtml 原样
+ *   （不产伪链接也不出胶囊——与正文「缺上下文时保留原样」同纪律）。
+ * - 不含：现行行为不动——`[a, b]` 流式列表 → tag 胶囊（design 稿样例 B）；其余转义文本。
+ */
+function frontmatterValueHtml(value, linkCtx) {
   const v = value.trim()
+  if (v.includes('[[')) {
+    if (!linkCtx) return escapeHtml(v)
+    if (v.startsWith('[') && v.endsWith(']')) {
+      const parts = v.slice(1, -1).split(',').map(s => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean)
+      if (parts.length && parts.some(p => p.includes('[['))) {
+        return parts.map(p => (p.includes('[[') ? fmInlineLinkHtml(p, linkCtx) : escapeHtml(p))).join('')
+      }
+    }
+    return fmInlineLinkHtml(v, linkCtx)
+  }
   if (v.startsWith('[') && v.endsWith(']')) {
     const parts = v.slice(1, -1).split(',').map(s => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean)
     if (parts.length) {
@@ -504,12 +540,13 @@ function fmFullWidth(e) {
 }
 /**
  * 子项渲染：缩进列表；list 项加 `–` 前缀，kv/text 项裸文本；d≥1 的子行多缩一档。
+ * 子项含 wikilink 双括号 → 同 frontmatterValueHtml 路由（有 ctx → 链接；无 → 纯文本）。
  */
-function fmSubsHtml(e) {
+function fmSubsHtml(e, linkCtx) {
   return `<ul class="v1-subs">` + e.subs.map(s =>
     `<li class="v1-s-li${s.d >= 1 ? ' v1-s-deep' : ''}">${
       s.t === 'list' ? '<span class="v1-s-bullet">–</span>' : ''
-    }${escapeHtml(s.text)}</li>`
+    }${s.text.includes('[[') ? (linkCtx ? fmInlineLinkHtml(s.text, linkCtx) : escapeHtml(s.text)) : escapeHtml(s.text)}</li>`
   ).join('') + `</ul>`
 }
 /**
@@ -517,16 +554,16 @@ function fmSubsHtml(e) {
  * 通栏行 label 排布：上方小字（与网格 cell 同一语言，v1-k 全角通栏）。
  * 多行 value（块标量）→ v1-v-pre 段落（white-space: pre-line 保留换行）。
  */
-function fmCellHtml(e) {
+function fmCellHtml(e, linkCtx) {
   if (!fmFullWidth(e)) {
     return `<span class="v1-cell"><span class="v1-k">${escapeHtml(e.key)}</span>` +
-      `<span class="v1-v">${frontmatterValueHtml(e.value)}</span></span>`
+      `<span class="v1-v">${frontmatterValueHtml(e.value, linkCtx)}</span></span>`
   }
   return `<span class="v1-cell v1-full"><span class="v1-k">${escapeHtml(e.key)}</span>` +
     (e.value ? `<span class="v1-v${e.value.includes('\n') ? ' v1-v-pre' : ''}">${
-      e.value.includes('\n') ? escapeHtml(e.value) : frontmatterValueHtml(e.value)
+      e.value.includes('\n') ? escapeHtml(e.value) : frontmatterValueHtml(e.value, linkCtx)
     }</span>` : '') +
-    (e.subs && e.subs.length ? fmSubsHtml(e) : '') +
+    (e.subs && e.subs.length ? fmSubsHtml(e, linkCtx) : '') +
     `</span>`
 }
 /**
@@ -534,9 +571,9 @@ function fmCellHtml(e) {
  * toggle 交互由 postProcessPreview 事件委托绑定，不用内联事件处理器）。
  * 默认态：≤6 key 展开，>6 key 折叠。
  */
-function buildFrontmatterCard(entries) {
+function buildFrontmatterCard(entries, linkCtx) {
   const open = entries.length <= 6
-  const cells = entries.map(fmCellHtml).join('')
+  const cells = entries.map(e => fmCellHtml(e, linkCtx)).join('')
   const summary = frontmatterSummary(entries)
     .map(s => escapeHtml(s)).join('<span class="sep">·</span>')
   return `<div class="fm-card v1-card${open ? ' open' : ''}">` +
@@ -569,7 +606,7 @@ export function renderMarkdown(text, opts) {
       if (entries.length) {
         // 标题 data-line 行号制 = 全文（编辑态 textarea 含 frontmatter 块）→
         // body 行号加 frontmatter 块占用行数偏移
-        return buildFrontmatterCard(entries) + renderMarkdownBody(split.rest, linkCtx, headingLineOffset(text, split))
+        return buildFrontmatterCard(entries, linkCtx) + renderMarkdownBody(split.rest, linkCtx, headingLineOffset(text, split))
       }
     }
   }
