@@ -35,6 +35,9 @@ Spec 2026-12-04-doc-supersession-lifecycle-design §3：frontmatter 是法源，
 
 删除路径**不清** supersession 边（D18 死端点先例——读面处理）；本模块只管
 写面。读面共享 helper（链推导/回显/降档/过滤）属 Task 4，不在此预埋。
+
+全量重建批 ``supersession_rebuild_all`` 在模块末尾：spec §3 重建面纪律——
+supersession 是 index.db 投影，全库重建/恢复演练须同批重建。
 """
 from __future__ import annotations
 
@@ -47,12 +50,14 @@ from pathlib import Path
 import yaml
 
 from ..db.supersession_sql import (
+    count_edges,
     delete_edges_within,
     edges_touching,
     insert_edge,
     set_invalidated,
 )
-from ..fs.link_parser import _resolve_wikilink
+from ..fs.link_parser import _clear_wikilink_cache, _resolve_wikilink
+from ..fs.vault_ops import _iter_vault_md
 
 logger = logging.getLogger(__name__)
 
@@ -310,3 +315,26 @@ def supersession_extract_file(
             "extracted", path)
 
     conn.commit()
+
+
+def supersession_rebuild_all(conn: sqlite3.Connection, vault_dir: Path) -> int:
+    """全量重建边表（``graph_rebuild_all`` 同形态）。返回重建后的边数。
+
+    Spec §3 重建面纪律：supersession 是 index.db 投影，全库重建/恢复演练须
+    同批重建。形态仿 ``graph_rebuild_all``：清 wikilink 缓存 → 遍历每个
+    ``_iter_vault_md`` → 逐文件 ``supersession_extract_file``。不做整表
+    clear——extract 自管删除与重建（邻域闭包 + ``delete_edges_within``
+    限定删除面，删除集 ⊆ 重建能力集），死端点边照 D18 留表。
+
+    幂等：重复跑结果不变（每文件的邻域重建自身幂等）。
+
+    ``files.invalidated`` 标记同批落（extract 步⑥），但**只落在已存在的
+    files 行上**（无行 → UPDATE no-op）：先播种 files 再调用本函数的消费方
+    （恢复演练的 ``_rebuild_files_table``）须在播种后**再跑一遍**本函数，
+    否则标记丢失——顺序承重（Review Focus #3）。
+    """
+    _clear_wikilink_cache()
+    for md_file in _iter_vault_md(vault_dir):
+        rel = md_file.relative_to(vault_dir).as_posix()
+        supersession_extract_file(conn, vault_dir, rel)
+    return count_edges(conn)

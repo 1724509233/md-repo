@@ -3,7 +3,10 @@ import sqlite3
 import pytest
 
 from server.vault.db.file_index import upsert_file
-from server.vault.orchestration.supersession import supersession_extract_file
+from server.vault.orchestration.supersession import (
+    supersession_extract_file,
+    supersession_rebuild_all,
+)
 from tests.conftest import simulate_consumer
 
 def test_supersession_table_shape(db_conn):
@@ -214,3 +217,90 @@ def test_dead_endpoint_edge_survives_declarer_edit(db_conn, vault_dir):
     (vault_dir / "F.md").unlink()
     supersession_extract_file(db_conn, vault_dir, "X.md")   # F 删后 X 任一次编辑
     assert _edge_rows(db_conn) == [("X.md", "F.md", "2026-12-05")]   # 边留表
+
+
+# ── Task 3: 重建批（supersession_rebuild_all + ensure_indexed 两分支 + 恢复演练）──
+
+def test_rebuild_all_restores_edges_and_marks(db_conn, vault_dir):
+    # 同批纪律钉（spec §3 重建面）：supersession 是 index.db 投影，全量重建
+    # 须同批复原。冷损模拟 = 清边表 + 清标记（files 行保留——等价 drill
+    # reseed 后）→ supersession_rebuild_all → 边与 files.invalidated 全部复原；
+    # 幂等：再跑一次结果不变。
+    _w(vault_dir, "old.md", "# Old document\n")
+    _w(vault_dir, "new.md", FRONT.format(target="old.md", date="2026-12-08"))
+    _w(vault_dir, "inv.md", "---\ninvalidated_at: 2026-12-08\n---\n# Invalidated note\n")
+    upsert_file(db_conn, "inv.md", "h-inv", 1.0)
+    for p in ("old.md", "new.md", "inv.md"):
+        supersession_extract_file(db_conn, vault_dir, p)
+    assert _edge_rows(db_conn) == [("old.md", "new.md", "2026-12-08")]
+    assert db_conn.execute(
+        "SELECT invalidated FROM files WHERE path='inv.md'").fetchone()[0] == 1
+    # 冷损：清边表 + 清标记
+    db_conn.execute("DELETE FROM supersession")
+    db_conn.execute("UPDATE files SET invalidated=0")
+    db_conn.commit()
+    assert supersession_rebuild_all(db_conn, vault_dir) == 1   # 返回边数
+    assert _edge_rows(db_conn) == [("old.md", "new.md", "2026-12-08")]
+    assert db_conn.execute(
+        "SELECT invalidated FROM files WHERE path='inv.md'").fetchone()[0] == 1
+    # 幂等钉：再跑一次，边与标记不变
+    assert supersession_rebuild_all(db_conn, vault_dir) == 1
+    assert _edge_rows(db_conn) == [("old.md", "new.md", "2026-12-08")]
+    assert db_conn.execute(
+        "SELECT invalidated FROM files WHERE path='inv.md'").fetchone()[0] == 1
+
+def test_rebuild_after_reseed_restores_marks(db_conn, vault_dir):
+    # 顺序契约钉（Review Focus #3）：invalidated 标记只落在**已存在**的 files
+    # 行上（extract 步⑥ UPDATE no-op 语义）。颠倒序（先抽取后播种）→ 标记
+    # 丢失；正确序（先播种后抽取）→ 标记落行。
+    # ⇒ 契约：drill 里 supersession_rebuild_all 必须在 _rebuild_files_table 之后。
+    _w(vault_dir, "inv.md", "---\ninvalidated_at: 2026-12-08\n---\n# Invalidated note\n")
+    # 颠倒序（反例钉）：先抽取（files 无行 → UPDATE no-op），后播种 → 标记丢
+    supersession_extract_file(db_conn, vault_dir, "inv.md")
+    upsert_file(db_conn, "inv.md", "h1", 1.0)
+    assert db_conn.execute(
+        "SELECT invalidated FROM files WHERE path='inv.md'").fetchone()[0] == 0
+    # 正确序：播种先行，抽取（再抽）在后 → 标记落行
+    supersession_extract_file(db_conn, vault_dir, "inv.md")
+    assert db_conn.execute(
+        "SELECT invalidated FROM files WHERE path='inv.md'").fetchone()[0] == 1
+
+def test_ensure_indexed_tokenizer_branch_rebuilds_supersession(tmp_path, db_conn):
+    # tokenizer-version 重建分支接线钉：版本失配走全量重建批时 supersession
+    # 同批重抽（边复原），且 meta 后写序不变（重建提交后才 bump）。
+    from server.vault.db.segments_sql import get_search_meta, set_search_meta
+    from server.vault.fs.segmenter import TOKENIZER_VERSION
+    from server.vault.orchestration.indexer import ensure_indexed, index_segments
+
+    _w(tmp_path, "old.md", "# Old document\n")
+    _w(tmp_path, "new.md", FRONT.format(target="old.md", date="2026-12-08"))
+    index_segments(db_conn, tmp_path, "new.md")       # segments 非空 → 绕开首跑分支
+    set_search_meta(db_conn, "tokenizer_version", "1")  # 假装旧代 → 触发版本重建分支
+    db_conn.commit()
+    ensure_indexed(db_conn, tmp_path)
+    assert _edge_rows(db_conn) == [("old.md", "new.md", "2026-12-08")]
+    assert get_search_meta(db_conn, "tokenizer_version") == TOKENIZER_VERSION
+
+def test_drill_restores_supersession_after_reseed(vault_dir):
+    # drill 接线钉：ensure_indexed 首跑重建发生在 files reseed **之前**
+    # （标记无处落），recovery drill 必须在 _rebuild_files_table 之后
+    # 重跑 supersession_rebuild_all——否则冷恢复后 invalidated 标记静默丢失。
+    from server.services.recovery import run_recovery_drill
+
+    _w(vault_dir, "old.md", "# Old document\n")
+    _w(vault_dir, "new.md", FRONT.format(target="old.md", date="2026-12-08"))
+    _w(vault_dir, "inv.md", "---\ninvalidated_at: 2026-12-08\n---\n# Invalidated note\n")
+
+    report = run_recovery_drill(vault_dir)
+    assert report["ok"] is True
+
+    conn = sqlite3.connect(vault_dir / ".sync" / "index.db")
+    try:
+        rows = [(r[0], r[1], r[2]) for r in conn.execute(
+            "SELECT source_path, target_path, supersession_on FROM supersession")]
+        inv = conn.execute(
+            "SELECT invalidated FROM files WHERE path='inv.md'").fetchone()
+    finally:
+        conn.close()
+    assert rows == [("old.md", "new.md", "2026-12-08")]
+    assert inv is not None and inv[0] == 1

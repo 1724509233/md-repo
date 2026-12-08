@@ -11,8 +11,11 @@ v1 "real recovery drill" as a repeatable, testable operation:
    drill NEVER touches ledger.db — zero rebuild is the preservation
    criterion itself (spec §3.4).
 3. Rebuild via the exact production startup path (``init_db`` →
-   ``ensure_indexed``, which performs the first-run segments+graph full
-   rebuild), then re-seed the ``files`` index from the production vault scan.
+   ``ensure_indexed``, which performs the first-run segments+graph+
+   supersession full rebuild), then re-seed the ``files`` index from the
+   production vault scan, then re-run ``supersession_rebuild_all`` — the
+   order is load-bearing: ``invalidated`` marks are UPDATEs onto ``files``
+   rows and can only land after the re-seed (spec 2026-12-04 §3).
    The ledger side rebuilds nothing.
 4. Verify the rebuilt index against disk, and report the ledger's row-wise
    preservation (before == after, per table).
@@ -43,6 +46,7 @@ from server.vault.db.schema import count_table_rows, init_db
 from server.vault.db.file_index import upsert_file
 from server.vault.db.changes import count_changes, log_change
 from server.vault.orchestration.indexer import ensure_indexed
+from server.vault.orchestration.supersession import supersession_rebuild_all
 from server.services.trash import list_trash
 
 logger = logging.getLogger("md-vault.recovery")
@@ -241,6 +245,11 @@ def run_recovery_drill(vault_dir: Path) -> dict:
     try:
         ensure_indexed(conn, vault_dir)
         _rebuild_files_table(conn, vault_dir)
+        # Supersession 同批重建（spec 2026-12-04 §3 重建面纪律）。顺序承重：
+        # 必须排在 _rebuild_files_table 之后——invalidated 标记是 files 行的
+        # UPDATE，ensure_indexed 首跑重建时 files 表还没播种（标记 no-op 丢失），
+        # 重播种后重跑一遍才落行（边幂等，重抽无副作用）。
+        supersession_rebuild_all(conn, vault_dir)
 
         # Cold-rebuild seeding (spec 2026-11-16): change_log was wiped with
         # index.db — re-book the delete rows the sync lane's stale-copy gate

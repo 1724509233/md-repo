@@ -105,6 +105,14 @@ def insert_edge(
     )
 
 
+def count_edges(conn: sqlite3.Connection) -> int:
+    """边表总行数——全量重建批（``supersession_rebuild_all``）的返回值。
+
+    纯 SQL（无盘 I/O）。SQL 驻 db 层是 R1 纪律。表不承诺次序。
+    """
+    return conn.execute("SELECT count(*) FROM supersession").fetchone()[0]
+
+
 def successors_of(
     conn: sqlite3.Connection, path: str
 ) -> list[tuple[str, str | None]]:
