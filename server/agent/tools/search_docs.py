@@ -16,6 +16,8 @@ class SearchDocsArgs(BaseModel):
     top_k: int = Field(default=5, description="Number of files to return")
     expand: bool = Field(default=True, description="Include segment content (False for location-only)")
     recall: str = Field(default="strict", description="Recall tier: strict (maximal keywords in one section), near (keywords within 5 words in one section), relaxed (keywords may span sections of the same doc), fuzzy (partial/prefix match, OR semantics)")
+    include_superseded: bool = Field(default=True, description="Include documents superseded by newer ones: True (default) keeps them but demotes them below current docs with a supersession echo; False excludes them")
+    include_invalidated: bool = Field(default=False, description="Include documents marked invalidated_at: False (default) hard-filters them out; True recalls them like normal results")
 
 
 # Auto-escalation chain (spec §5.2): strict → near → relaxed.
@@ -68,6 +70,13 @@ class SearchDocsTool(Tool):
         import html as _html
 
         from ...ai import rag_search
+        from ...vault.orchestration.supersession import (
+            demote_results,
+            echo_line,
+            filter_invalidated,
+            resolve_chain,
+            supersession_states,
+        )
 
         expand = args.expand
         tier = args.recall
@@ -93,17 +102,44 @@ class SearchDocsTool(Tool):
                 return self.fts_syntax_error(args.query)
             raise
         _log_recall(ctx, args.query, tier, results)
+        # 取代消费（spec §5，红线 4 工具层正解）：台账已记**原始**结果——
+        # 呈现层降档/过滤不回头改账。db_conn 未接线 → states 空：helper 的
+        # fail-open 面（路径不在 states → 过滤/降档原样保留），零扰动。
+        conn = ctx.db_conn
+        states = (supersession_states(conn, ctx.vault_dir,
+                                      [r["path"] for r in results])
+                  if conn is not None else {})
+        # invalidated 硬过滤（include=True 时 helper 原样返回——返回值勿就地变更）
+        results = filter_invalidated(results, states,
+                                     include=args.include_invalidated)
+        if not args.include_superseded:
+            results = [r for r in results
+                       if not (states.get(r["path"]) is not None
+                               and states[r["path"]].superseded)]
         # meta.paths = the surfaced document paths (UI side-channel; the
         # runtime lifts them into the session citation-grounding set, spec
         # 2026-11-13 §5.2 D9). Never enters the LLM channel (the result string
-        # is the only thing appended to agent.messages).
+        # is the only thing appended to agent.messages). 搜索零命中与过滤后
+        # 全空同走 no-match 文案（过滤后为空由调用方走文案——helper 契约）。
         if not results:
             ctx.last_meta = {"count": 0, "paths": []}
             return self.search_no_match(args.query)
-        ctx.last_meta = {"count": len(results), "paths": [r["path"] for r in results]}
+        # 确定性降档：被取代者沉底（不剔除——唯一细节仍可达）
+        results = demote_results(results, states)
+        # meta 用最终呈现序（降档后），非原始 score 序
+        ctx.last_meta = {"count": len(results),
+                         "paths": [r["path"] for r in results]}
         lines = [f'<results count="{len(results)}" query="{_html.escape(args.query, quote=False)}" tier="{tier}">']
         for r in results:
             lines.append(f'  <result path="{_html.escape(r["path"], quote=False)}" score="{r["score"]:.2f}">')
+            st = states.get(r["path"])
+            if st is not None and st.superseded:
+                # 首子元素回显：措辞逐字来自 helper（echo_line/resolve_chain
+                # display），勿手拼；html.escape 同既有形态（quote=False）。
+                chain = resolve_chain(conn, ctx.vault_dir, r["path"])
+                echo = f"{echo_line(st)}｜链：{chain['display']}"
+                lines.append(
+                    f'    <supersession>{_html.escape(echo, quote=False)}</supersession>')
             for seg in r["segments"]:
                 heading = _html.escape(seg["heading_path"], quote=False) if seg["heading_path"] else ""
                 kind = seg["kind"]

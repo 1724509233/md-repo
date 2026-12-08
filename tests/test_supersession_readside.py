@@ -4,11 +4,16 @@
 Task 4：三通道（search_docs / read_doc / MCP）唯一 import 源——链推导
 （三闭合/环/深度上限）、回显措辞、稳定降档、invalidated 过滤。Task 5-9 续追。
 """
+import re
+
 import pytest
 
+from server.agent.tools.search_docs import SearchDocsTool
+from server.agent.tools.tool import ToolContext
 from server.vault.db.file_index import upsert_file
 from server.vault.db.supersession_sql import insert_edge, set_invalidated
 from server.vault.fs.link_parser import _clear_wikilink_cache
+from server.vault.orchestration.indexer import index_segments
 from server.vault.orchestration.supersession import (
     PathState,
     demote_results,
@@ -16,6 +21,7 @@ from server.vault.orchestration.supersession import (
     filter_invalidated,
     invalidated_on_disk,
     resolve_chain,
+    supersession_extract_file,
     supersession_states,
 )
 
@@ -259,3 +265,151 @@ def test_filter_invalidated():
     # 路径不在 states → fail-open 保留（过滤后为空由调用方走 no-match 文案）
     out2 = filter_invalidated([{"path": "zz.md"}], {}, include=False)
     assert [r["path"] for r in out2] == ["zz.md"]
+
+
+# ── search_docs 接线（agent 面；Task 5，spec §5 消费面）──────────────────
+
+def _result_order(out: str) -> list[str]:
+    """``<result>`` 呈现序（开标签 path 顺序；``<results`` 总标签不匹配——
+    后接 ``s`` 而非空格）。"""
+    return re.findall(r'<result path="([^"]+)"', out)
+
+
+def _result_block(out: str, path: str) -> str:
+    start = out.index(f'<result path="{path}"')
+    return out[start:out.index("</result>", start)]
+
+
+def _doc(db_conn, vault_dir, rel: str, content: str, *, files_row: bool = False) -> None:
+    """夹具：写盘（二进制）→[files 行]→ 取代抽取 → FTS 索引。
+
+    files_row 必须先于抽取：invalidated 标记是 files 行上的 UPDATE
+    （无行 → no-op 不建占位行，而 ``supersession_states`` 信索引面）。
+    """
+    fp = vault_dir / rel
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_bytes(content.encode("utf-8"))
+    if files_row:
+        upsert_file(db_conn, rel, "h", 1.0)
+    supersession_extract_file(db_conn, vault_dir, rel)
+    index_segments(db_conn, vault_dir, rel)
+
+
+def _superseded_pair(db_conn, vault_dir) -> None:
+    """old.md（被取代，高分）+ new.md（继承人，低分）夹具。
+
+    old 短且词频高 → 原始 bm25 序 old 先；降档后必须翻转为 new 先
+    （score 属性同钉——证明降档真重排而非天然序）。new.md 先落盘：
+    old 的 ``superseded_by: [[new.md]]`` 抽取要解析到它。
+    4 篇不命中填充文档抬 corpus N——2 文档语料 bm25 idf 趋零，
+    score 全舍成 0.00，钉不住分差。
+    """
+    for i in range(4):
+        _doc(db_conn, vault_dir, f"filler{i}.md",
+             f"# Filler {i}\n\nUnrelated notes about gardening and cooking "
+             f"routines.\n")
+    _doc(db_conn, vault_dir, "new.md",
+         "# Quantum drift guide\n\n"
+         "This document is deliberately long and discusses quantum flux at "
+         "length with many additional unrelated words so that its term "
+         "frequency stays low.\n")
+    _doc(db_conn, vault_dir, "old.md",
+         '---\nsuperseded_by: ["[[new.md]]"]\nsupersession_on: 2026-12-01\n---\n'
+         "# Quantum flux\n\nquantum flux calibration quantum flux\n")
+
+
+def test_search_demotes_superseded_and_echoes(db_conn, vault_dir):
+    _superseded_pair(db_conn, vault_dir)
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"query": "quantum flux"}, ctx)
+
+    # 降档不剔除：两者都还在
+    assert set(_result_order(out)) == {"old.md", "new.md"}
+    # 原始分 old 高（score 属性），最终序 new 先——降档真重排
+    scores = dict(re.findall(r'<result path="([^"]+)" score="([\d.]+)"', out))
+    assert float(scores["old.md"]) > float(scores["new.md"])
+    assert _result_order(out) == ["new.md", "old.md"]
+    # <supersession> = 被取代 <result> 的首子元素（先于任何 <segment>）
+    block = _result_block(out, "old.md")
+    body = [ln for ln in block.splitlines() if ln.strip()][1:]  # [0] = <result 开标签
+    assert body[0].lstrip().startswith("<supersession>")
+    # 措辞逐字来自 helper（echo_line + resolve_chain display），勿手拼
+    assert "已被 new.md 取代（2026-12-01）｜链：old.md → new.md（现行）" in block
+    # 未被取代的结果无 <supersession>
+    assert "<supersession>" not in _result_block(out, "new.md")
+
+
+def test_search_include_superseded_false_filters(db_conn, vault_dir):
+    _superseded_pair(db_conn, vault_dir)
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"query": "quantum flux", "include_superseded": False}, ctx)
+    assert _result_order(out) == ["new.md"]
+    assert "old.md" not in out
+    assert "<supersession>" not in out
+
+
+def test_search_excludes_invalidated_unless_flag(db_conn, vault_dir):
+    _doc(db_conn, vault_dir, "live.md",
+         "# Live note\n\nquantum flux stable calibration\n")
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n"
+         "# Dead note\n\nquantum flux dead calibration quantum flux\n",
+         files_row=True)
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    # 默认：invalidated 工具层硬过滤（红线 4 正解——不靠提示词）
+    out = tool.call({"query": "quantum flux"}, ctx)
+    assert _result_order(out) == ["live.md"]
+    assert "dead.md" not in out
+    # include_invalidated=True：显式召回
+    out2 = tool.call({"query": "quantum flux", "include_invalidated": True}, ctx)
+    assert set(_result_order(out2)) == {"live.md", "dead.md"}
+
+
+def test_search_all_filtered_returns_no_match(db_conn, vault_dir):
+    # 唯一命中文档 invalidated → 过滤后全空 → no-match 文案（helper 契约：
+    # 过滤后为空由调用方走文案）+ meta 归零
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n# Dead\n\nquantum flux dead\n",
+         files_row=True)
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"query": "quantum flux"}, ctx)
+    assert out == SearchDocsTool.search_no_match("quantum flux")
+    assert ctx.last_meta == {"count": 0, "paths": []}
+
+
+def test_invalidated_filter_shrinks_not_refills(db_conn, vault_dir):
+    # Review Focus #5：top_k=3 取回 3 条剔 1 → 结果 2 条，不补采。
+    # 4 篇命中：hot（invalidated、最高分——必在 top 3）+ a/b/c（c 最弱）。
+    # 取 [hot, a, b] → 剔 hot → [a, b]；补采实现会把 c 捞回凑 3。
+    _doc(db_conn, vault_dir, "hot.md",
+         "---\ninvalidated_at: 2026-12-01\n---\nquantum flux quantum flux\n",
+         files_row=True)
+    _doc(db_conn, vault_dir, "a.md", "# A\n\nquantum flux calibration notes\n")
+    _doc(db_conn, vault_dir, "b.md",
+         "# B\n\nquantum flux calibration notes twice quantum flux\n")
+    _doc(db_conn, vault_dir, "c.md",
+         "# C\n\n" + ("long tail filler words about quantum flux that go on "
+                      "and on " * 8) + "\n")
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"query": "quantum flux", "top_k": 3}, ctx)
+    order = _result_order(out)
+    assert len(order) == 2          # 缩水到 2，不补采回 3
+    assert "hot.md" not in out      # invalidated 被剔
+    assert "c.md" not in out        # 第 4 名未被补捞
+    assert set(order) == {"a.md", "b.md"}
+
+
+def test_search_meta_paths_follow_final_order(db_conn, vault_dir):
+    # ctx.last_meta["paths"] = 最终呈现序（降档后），非原始 score 序
+    _superseded_pair(db_conn, vault_dir)
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"query": "quantum flux"}, ctx)
+    assert ctx.last_meta["paths"] == ["new.md", "old.md"]
+    assert ctx.last_meta["paths"] == _result_order(out)
+    assert ctx.last_meta["count"] == 2
