@@ -540,6 +540,11 @@ def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
 
     init_supersession(conn)
 
+    # Ensure the errata projection table exists (spec 2026-12-04 §6.1).
+    from .errata_sql import init_errata
+
+    init_errata(conn)
+
     # Migrate legacy file_changes table into change_log, then drop it.
     cursor = conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='file_changes'"
