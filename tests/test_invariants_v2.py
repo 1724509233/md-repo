@@ -69,7 +69,8 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
     # Review channel: errata → awaiting_review, the human adopts it.
     assert ProposeErrataTool().call(
         {"title": "两注矛盾",
-         "payload": {"contradiction": "the notes disagree",
+         "payload": {"target": "notes/test.md",
+                     "contradiction": "the notes disagree",
                      "excerpts": [{"path": "notes/test.md", "quote": "A"},
                                   {"path": "notes/other.md", "quote": "B"}],
                      "candidate": "reading A", "rationale": "dates"},

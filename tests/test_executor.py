@@ -291,6 +291,7 @@ def test_errata_card_lands_machine_zone(vault_dir, ledger_conn):
     rec = _adopted(vault_dir, ledger_conn, "errata",
                    source_refs=["notes/test.md"],
                    payload={
+                       "target": "notes/test.md",
                        "contradiction": "the two notes disagree on X",
                        "excerpts": [
                            {"path": "notes/test.md", "quote": "X is A"},
@@ -322,6 +323,7 @@ def test_errata_single_excerpt_failed(vault_dir, ledger_conn):
     # A single excerpt is a claim, not a contradiction → parked as failed.
     rec = _adopted(vault_dir, ledger_conn, "errata",
                    payload={
+                       "target": "notes/test.md",
                        "contradiction": "c",
                        "excerpts": [{"path": "notes/test.md", "quote": "q"}],
                        "candidate": "k", "rationale": "r",

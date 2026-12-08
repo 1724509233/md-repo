@@ -95,8 +95,8 @@ class McpExternalGate(WriteGate):
             return (
                 "Error: the main memory area is read-only for external agents — "
                 "this write was NOT performed. To propose a change, use the "
-                "propose tool (e.g. type 'errata' with payload {contradiction, "
-                "excerpts, candidate, rationale} to surface a contradiction, or "
+                "propose tool (e.g. type 'errata' with payload {target, "
+                "contradiction, excerpts, candidate, rationale} to surface a contradiction, or "
                 "type 'relatedness' with payload {target} to suggest a relation); "
                 "proposal records live in the ledger only (no file; see "
                 "server/services/proposals.py)."
@@ -605,7 +605,7 @@ def main():
     @mcp.tool()
     async def propose(type: str, payload: dict, source_refs: list[str],
                       title: str, justification: str = "") -> str:
-        """Create a proposal record — the only write path into the proposal channel (ledger records; zero file-landing). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
+        """Create a proposal record — the only write path into the proposal channel (ledger records; zero file-landing). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {target, section?, contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
         return _mcp_propose(vault_dir, type, payload, source_refs, title,
                             justification,
                             privacy=privacy, db_conn=db_conn, ledger_conn=ledger_conn)

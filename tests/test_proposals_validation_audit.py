@@ -197,10 +197,24 @@ def test_errata_single_excerpt_rejected_zero_disk(vault_dir, ledger_conn):
     contradiction — refused at the write entry."""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"contradiction": "c",
+                {"target": "notes/test.md",
+                 "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"}],
                  "candidate": "k", "rationale": "r"})
     assert "at least 2" in out
+    _zero_disk(vault_dir, ledger_conn, *before)
+
+
+def test_errata_missing_target_rejected_zero_disk(vault_dir, ledger_conn):
+    """Task 3（spec 2026-12-04 §6.1，Open Decision #1）：target 是槽键法源
+    ——缺失/空白的 errata payload 在写入口拒收（零落盘）。"""
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
+                {"contradiction": "c",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
+                              {"path": "notes/b.md", "quote": "q2"}],
+                 "candidate": "k", "rationale": "r"})
+    assert "non-empty 'target'" in out
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
@@ -209,7 +223,8 @@ def test_errata_missing_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
     「缺 refs 会被工具直接拒绝」在两角色 prompt 里是假陈述。补齐写入口校验。"""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"contradiction": "c",
+                {"target": "notes/test.md",
+                 "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
                  "candidate": "k", "rationale": "r"},
@@ -230,7 +245,8 @@ def test_errata_excerpt_blank_path_rejected_zero_disk(vault_dir, ledger_conn):
     boundary — see the plan's 已知边界)."""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"contradiction": "c",
+                {"target": "notes/test.md",
+                 "contradiction": "c",
                  "excerpts": [{"path": " ", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
                  "candidate": "k", "rationale": "r"})
@@ -271,7 +287,8 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
     no suggestions/."""
     before = _snapshot(vault_dir, ledger_conn)
     out = _call(ProposeErrataTool, vault_dir,
-                {"contradiction": "c",
+                {"target": "notes/test.md",
+                 "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
                  "candidate": "k", "rationale": "r"},
@@ -332,25 +349,43 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
      "(vault-relative paths supporting this assertion — a report "
      "assertion without refs is rejected, D8)"),
     ("errata", None,
-     "Error: errata requires a payload dict {contradiction, excerpts, candidate, rationale}"),
-    ("errata", {"contradiction": "", "candidate": "k", "rationale": "r",
+     "Error: errata requires a payload dict {target, contradiction, excerpts, candidate, rationale}"),
+    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty 'target' field"),
+    ("errata", {"target": "   ", "contradiction": "c", "candidate": "k",
+                "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty 'target' field"),
+    ("errata", {"target": "notes/test.md", "section": ["## A"],
+                "contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload 'section' must be a string "
+     "(empty or omitted = document-level erratum)"),
+    ("errata", {"target": "notes/test.md", "contradiction": "", "candidate": "k",
+                "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata payload requires a non-empty 'contradiction' field"),
-    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "",
+    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+                "rationale": "",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata payload requires a non-empty 'rationale' field"),
-    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+                "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}]},
      "Error: errata payload requires 'excerpts': a list of at least 2 "
      "entries [{path, quote, label?}] — one per contradicting passage "
      "(a single excerpt is a claim, not a contradiction)"),
-    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+                "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, "x"]},
      "Error: errata excerpt #1 must be a dict {path, quote, label?}"),
-    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+                "rationale": "r",
                 "excerpts": [{"path": "", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata excerpt #0 requires a non-empty 'path'"),
-    ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
+    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+                "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "  "}]},
      "Error: errata excerpt #1 requires a non-empty 'quote' (the verbatim passage)"),
     ("reminder", None,

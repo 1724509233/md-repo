@@ -111,7 +111,7 @@ _E_SUM_ASSERTIONS = (
 )
 _E_SUM_FORM = "summary payload requires 'form': 'cache' or 'report'"
 
-_E_ERR_NOT_DICT = "errata requires a payload dict {contradiction, excerpts, candidate, rationale}"
+_E_ERR_NOT_DICT = "errata requires a payload dict {target, contradiction, excerpts, candidate, rationale}"
 _E_ERR_EXCERPTS = (
     "errata payload requires 'excerpts': a list of at least 2 "
     "entries [{path, quote, label?}] — one per contradicting passage "
@@ -256,20 +256,41 @@ class SummaryPayload(BaseModel):
 
 
 class ErrataPayload(BaseModel):
-    """``{contradiction, excerpts: [{path, quote, label?}] x ≥2, candidate,
-    rationale}``."""
+    """``{target, section?, contradiction, excerpts: [{path, quote, label?}]
+    x ≥2, candidate, rationale}`` — the slot key ``(target, section)`` is
+    explicit fields (Open Decision #1): ``target`` = the document this
+    erratum adjudicates (required, non-empty — the card's frontmatter 法源
+    and the slot's first half); ``section`` = the heading within it (may be
+    empty or omitted = document-level erratum, slot's second half).
+    (spec 2026-12-04 §6.1)"""
     model_config = ConfigDict(extra="allow")
 
+    target: Any = Field(default=None, validate_default=True)
+    section: Any = Field(default=None, validate_default=True)
     contradiction: Any = Field(default=None, validate_default=True)
     candidate: Any = Field(default=None, validate_default=True)
     rationale: Any = Field(default=None, validate_default=True)
     excerpts: Any = Field(default=None, validate_default=True)
 
-    @field_validator("contradiction", "candidate", "rationale", mode="before")
+    @field_validator("target", "contradiction", "candidate", "rationale",
+                     mode="before")
     @classmethod
     def _check_fields(cls, v, info):
         if not _nonblank(v):
             raise ValueError(f"errata payload requires a non-empty '{info.field_name}' field")
+        return v
+
+    @field_validator("section", mode="before")
+    @classmethod
+    def _check_section(cls, v):
+        # section 可空（缺省/空串 = 文档级勘误）；在场必须是串——
+        # 无 lax 强转（房规标量纪律；list/dict 形态拒收）。
+        if v is None:
+            return v
+        if not isinstance(v, str):
+            raise ValueError(
+                "errata payload 'section' must be a string "
+                "(empty or omitted = document-level erratum)")
         return v
 
     @field_validator("excerpts", mode="before")

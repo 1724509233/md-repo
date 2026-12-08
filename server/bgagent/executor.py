@@ -25,9 +25,10 @@ Handler coverage (v2 verb table, spec §四):
   (slot, regenerable) / report ``index/summaries/<date>_summary_<slug>.md``
   (independent file, per-assertion refs validated for non-emptiness and
   existence, advisory title frame, never merged into user notes).
-- ``errata`` — additive contradiction card ``index/errata/<stem>.md``
-  (D6: surface + annotated candidate, single gate; the original text is
-  never touched, no pointer added).
+- ``errata`` — 裁决书 card ``index/errata/<stem>[--<section-slug>].md``
+  (D6 + spec 2026-12-04 §6.1/§6.2: slot key (target, section) — 同节拒 /
+  异节并存; frontmatter target/section/errata_on = 抽取法源; 裁决先行,
+  the original text is never touched, no pointer added).
 - ``reminder`` — no-op merge (D5, spec 2026-11-26 §3.5: adopt 即 merged).
   The console notification card IS the delivery — zero file landing; the
   handler exists only so the cycle advances the record to ``merged``.
@@ -66,8 +67,10 @@ import logging
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
+
+import yaml
 
 from ..services import ledger
 from ..core.privacy import is_privacy
@@ -99,10 +102,10 @@ def _vault_path(vault: Path, rel: str) -> Path:
     return vault / safe
 
 
-def _slugify(stem: str) -> str:
-    """Filesystem-safe slug from a stem (CJK-safe); fallback 'report'."""
+def _slugify(stem: str, fallback: str = "report") -> str:
+    """Filesystem-safe slug from a stem (CJK-safe); ``fallback`` when empty."""
     s = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", stem, flags=re.UNICODE).strip("-")
-    return s[:40] or "report"
+    return s[:40] or fallback
 
 
 # ── entity_index: upsert a markdown section into index/entities.md ───────
@@ -352,16 +355,42 @@ def _merge_summary(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
         finalize(conn, snap, hash_bytes(new_bytes))
 
 
-# ── errata: additive contradiction card, machine zone (D6, spec §4.3) ─────
+# ── errata: 裁决书 card, machine zone (D6 + spec 2026-12-04 §6.1/§6.2) ────
 # 单闸门：人 adopt = 确认，卡才落地（物化 = 确权）。落地后系统对该卡只读：
 # merged 记录永不重跑 handler，所以「不重合并」即「只读」。原文永不改、
-# 不加指针（D6：机器指出伤口，缝合线由人画）。
+# 不加指针（D6：机器指出伤口，缝合线由人画）。槽键 (target, section)：
+# 同节重复裁决拒收（v2a 原始意图保住），不同节并存（部分失效常态化）。
 
 def _merge_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
-    """Render the §4.3 card into ``index/errata/<stem>.md`` (stem = the
-    first source ref). The candidate is annotated ``candidate, by: <actor>``
-    (invariant 7: 候选是待人署名的草稿) — never a silent assertion."""
+    """Render the §6.2 裁决书 card into ``index/errata/``.
+
+    Slot key = ``(target, section)`` (spec §6.1): the card lands at
+    ``<stem>.md`` (document-level, section empty) or
+    ``<stem>--<section-slug>.md`` (section-level) — same stem different
+    sections don't collide; different sections coexist, 同节重复裁决拒绝.
+    The slot pre-check is a FILESYSTEM probe (the card file itself is the
+    法源 — the ``errata_index`` projection can lag the write, and a stale
+    projection row must not block the delete-the-old-card exit).
+
+    The materialized card carries frontmatter (``target`` / ``section`` /
+    ``errata_on`` — the extraction 法源, spec §6.1; ``errata_on`` = 物化日,
+    the real date the materialization runs — never an invented one) and the
+    裁决书 body: 裁决先行 (现行值 + 确权日期 + 依据), the original
+    contradiction excerpts demoted to evidence appendix. The candidate is
+    annotated ``candidate, by: <actor>`` (invariant 7: 候选是待人署名的
+    草稿) — never a silent assertion."""
     payload = p.get("payload") or {}
+    target = str(payload.get("target") or "").strip()
+    if not target:
+        # 槽键法源缺失 = 结构畸形（旧记录无 target 字段——park 附可行动
+        # 原因；绝不拿 refs[0] 猜 target：refs 是「矛盾双方」，哪方是被
+        # 勘误文档是猜测，猜错 = 卡挂错文档）。
+        raise ValueError(
+            "errata payload requires a non-empty 'target' "
+            "(the document this erratum adjudicates)"
+        )
+    section = payload.get("section")
+    section = section.strip() if isinstance(section, str) else ""
     contradiction = str(payload.get("contradiction") or "").strip()
     candidate = str(payload.get("candidate") or "").strip()
     rationale = str(payload.get("rationale") or "").strip()
@@ -382,20 +411,59 @@ def _merge_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
     refs = p.get("source_refs") or []
     if not refs:
         raise ValueError("errata proposal has no source_refs")
-    stem = Path(str(refs[0])).stem
-    # M4b 防御（memory-pipeline spec §3 errata 契约，评审 M4）：stem 含
-    # Windows/POSIX 非法文件名字符（典型：abort_log 章误居 refs[0] 首位 →
+    actor = str(p.get("actor") or "")
+    # errata_on = 物化日：唯一法源是物化时刻（真实日期，绝不造——与抽取
+    # 面「缺 errata_on → NULL」同哲学：日期只来自事实）。
+    errata_on = date.today().isoformat()
+
+    stem = Path(target).stem
+    # M4b 防御（memory-pipeline spec §3 errata 契约，评审 M4）：target 含
+    # Windows/POSIX 非法文件名字符（典型：abort_log 章误居 target 位 →
     # "abort_log:123"）→ _MergeFailed park。无此防御则 atomic_write 抛
     # OSError 走「环境/进程级」分支 → 提案永驻 adopted 每周期重报错（毒环）。
+    # Task 3 起文件名源自 target（槽键法源）——防御随 target 走。
     if re.search(r'[:\\/?*"><|"]', stem):
         raise _MergeFailed(
             f"errata stem {stem!r} contains illegal filename chars — "
-            "source_refs[0] must be a real vault path (the abort_log "
-            "provenance stamp is never first)"
+            "target must be a real vault path (the abort_log "
+            "provenance stamp is never the target)"
         )
-    actor = str(p.get("actor") or "")
 
-    lines = ["## 矛盾", contradiction, ""]
+    # 槽键 (target, section)（spec §6.1）：文件名 = <stem>.md（文档级）/
+    # <stem>--<section-slug>.md（节级）。D23/#C1 (debt #2, invariant 7 —
+    # 生成类动词合规): a materialized errata card is confirmed content
+    # (adopted = 确权) — system read-only after materialization.
+    # Re-adopting into the occupied slot would silently destroy confirmed
+    # content; reject instead. The raise goes BEFORE capture(): no
+    # pre-image slot consumed, no file write, no snapshots row (the
+    # occupied card's pre-image stays the recovery credential).
+    # run_executor's ValueError branch then parks the record in failed
+    # with reject_reason = this message; it stays ≤200 chars so the human
+    # exit (delete the old card → re-materialize) survives str(e)[:200].
+    rel = (f"index/errata/{stem}.md" if not section
+           else f"index/errata/{stem}--{_slugify(section, 'section')}.md")
+    fp = vault / rel
+    if fp.is_file():
+        raise ValueError(
+            f"errata slot occupied: {rel} is a materialized card "
+            "(read-only after adoption). Exit: delete the old card, "
+            "then re-adopt to re-materialize. v2b unique names "
+            "auto-resolve (D23)."
+        )
+    fp.parent.mkdir(parents=True, exist_ok=True)
+
+    # 裁决书模板（§6.2）：裁决先行——现行值（candidate）+ 确权日期 +
+    # 依据（source_refs wikilink，去重保序——矛盾双方的溯源全携带）在
+    # 矛盾摘录之前；原摘录降为证据附录（保留供人工核对锚漂移，§6.2）。
+    # 提案卡形态（surface 矛盾+候选值）不变，物化时收敛于此。
+    basis = "、".join(f"[[{r}]]" for r in dict.fromkeys(str(r) for r in refs))
+    lines = [
+        "## 裁决",
+        "",
+        f"⚠️ 本节已过时。现行：{candidate}（确权于 {errata_on}，依据 {basis}）",
+        "",
+        "## 矛盾", contradiction, "",
+    ]
     letters = "ABCDEFGH"
     for i, e in enumerate(excerpts):
         path = str(e["path"]).strip()
@@ -406,26 +474,13 @@ def _merge_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
     lines += ["", f"## 候选读法（candidate, by: {actor}）", candidate, "",
               "## 理由", rationale, ""]
 
-    rel = f"index/errata/{stem}.md"
-    fp = vault / rel
-    # D23/#C1 (debt #2, invariant 7 — 生成类动词合规): a materialized errata
-    # card is confirmed content (adopted = 确权) — system read-only after
-    # materialization. Re-adopting into the occupied slot would silently
-    # destroy confirmed content; reject instead. The raise goes BEFORE
-    # capture(): no pre-image slot consumed, no file write, no snapshots
-    # row (the occupied card's pre-image stays the recovery credential).
-    # run_executor's ValueError branch then parks the record in failed with
-    # reject_reason = this message; it stays ≤200 chars so the human exit
-    # (delete the old card → re-materialize) survives str(e)[:200].
-    if fp.is_file():
-        raise ValueError(
-            f"errata slot occupied: {rel} is a materialized card "
-            "(read-only after adoption). Exit: delete the old card, "
-            "then re-adopt to re-materialize. v2b unique names "
-            "auto-resolve (D23)."
-        )
-    fp.parent.mkdir(parents=True, exist_ok=True)
-    new_bytes = "\n".join(lines).encode("utf-8")
+    # frontmatter（spec §6.1 法源形态）：target/section/errata_on——写面与
+    # 抽取面（Task 2，``supersession._frontmatter`` 同款块）同一约定；
+    # yaml.safe_dump 房规（runner 报告卡先例：allow_unicode + 保序；
+    # ISO 日期串被引号携带——抽取面 str/date 两形态同归一）。
+    fm = {"target": target, "section": section, "errata_on": errata_on}
+    new_bytes = (f"---\n{yaml.safe_dump(fm, allow_unicode=True, sort_keys=False)}---\n\n"
+                 + "\n".join(lines)).encode("utf-8")
     # 可逆层（P1）：勘误卡 = LLM 独一产出（矛盾措辞/候选读法），强制
     # pre-image（不变量 10）。槽位空由上面的 pre-check 保证 → op "create"。
     snap = capture(conn, vault, rel, "create", "executor",

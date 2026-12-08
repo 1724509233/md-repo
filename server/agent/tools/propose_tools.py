@@ -95,8 +95,11 @@ class ProposeErrataArgs(_ProposeArgsBase):
     """Propose a contradiction card (review tier; the original text is never touched)."""
     payload: ErrataPayload = Field(
         description=(
-            "{contradiction, excerpts: [{path, quote, label?}] (at least 2, "
-            "one per contradicting passage), candidate, rationale}"
+            "{target: <document path this erratum adjudicates — the card's "
+            "slot key first half>, section?: <heading within the document — "
+            "empty/omitted = document-level erratum>, contradiction, "
+            "excerpts: [{path, quote, label?}] (at least 2, one per "
+            "contradicting passage), candidate, rationale}"
         ),
     )
 

@@ -144,7 +144,8 @@ def test_mcp_propose_creates_stamped_record(ledger_conn, tmp_path):
     vault = tmp_path / "vault"
     out = _mcp_propose(
         vault, "errata",
-        {"contradiction": "the two notes disagree",
+        {"target": "notes/a.md",
+         "contradiction": "the two notes disagree",
          "excerpts": [{"path": "notes/a.md", "quote": "x"},
                       {"path": "notes/b.md", "quote": "y"}],
          "candidate": "reading A", "rationale": "dates conflict"},
@@ -169,7 +170,8 @@ def test_mcp_propose_malformed_is_zero_disk(ledger_conn, tmp_path):
     vault = tmp_path / "vault"
     out = _mcp_propose(
         vault, "errata",
-        {"contradiction": "c",
+        {"target": "notes/a.md",
+         "contradiction": "c",
          "excerpts": [{"path": "notes/a.md", "quote": "x"},
                       {"path": "notes/b.md", "quote": "y"}],
          "rationale": "r"},  # candidate missing

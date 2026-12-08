@@ -19,7 +19,7 @@
 ## 产出提案（propose_errata 工具）
 调用 `propose_errata(title, payload, source_refs, justification)`。actor / run_id / status 由系统自动填写：
 
-- `errata`：`payload={"contradiction": "哪处矛盾/错误", "excerpts": [{"path": "原文路径", "quote": "原文逐字摘录", "label": "可选标注"}, ...]（≥2 条）, "candidate": "候选更正（你的推断，advisory 语气）", "rationale": "判断依据"}`；`source_refs` = 双方原文笔记 → 终审通道（人采纳后，执行器落增量矛盾卡到 `index/errata/`——卡记录矛盾与候选更正，永不改原文；精确替换原文是人的 rebase）。
+- `errata`：`payload={"target": "被勘误的文档路径（本勘误裁决的对象，槽键法源）", "section": "被勘误的标题节（可选，空/缺省 = 文档级勘误）", "contradiction": "哪处矛盾/错误", "excerpts": [{"path": "原文路径", "quote": "原文逐字摘录", "label": "可选标注"}, ...]（≥2 条）, "candidate": "候选更正（你的推断，advisory 语气）", "rationale": "判断依据"}`；`source_refs` = 双方原文笔记 → 终审通道（人采纳后，执行器落增量矛盾卡到 `index/errata/`——卡记录矛盾与候选更正，永不改原文；精确替换原文是人的 rebase）。
 
 `justification` = 人话依据（成为提案正文/终审材料）：为什么值得提案、对账结论、来源。
 

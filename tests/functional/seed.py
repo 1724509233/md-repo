@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--payload-json", default=None,
                    help="payload as a JSON object (entity_index: {entity, attrs}; "
                         "relatedness: {target}; summary: {form, body, assertions?}; "
-                        "errata: {contradiction, excerpts, candidate, rationale}; "
+                        "errata: {target, section?, contradiction, excerpts, candidate, rationale}; "
                         "reminder: {body})")
     p.add_argument("--source-ref", action="append", default=[],
                    help="source_refs entry (repeatable)")

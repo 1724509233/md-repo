@@ -410,3 +410,33 @@ def test_apply_change_card_moved_upserts_new_path(db_conn, vault_dir):
                  from_path="index/errata/c1.md")
     assert _rows(db_conn, "notes/test.md") == [
         ("index/errata/c2.md", "2026-12-08", "## A")]
+
+
+# ── Task 3 生产线接线钉：_merge_errata 物化卡 → 抽取回环 ──────────────────
+
+def test_production_card_roundtrips_through_extraction(vault_dir, db_conn,
+                                                       ledger_conn):
+    """生产线 → 抽取回环钉（⚠️② 闭合的另一半）：_merge_errata 写出的
+    frontmatter（target/section/errata_on）正是 errata_extract_file 消费
+    的法源——物化节级卡 → 抽取 → errata_index 行 = (target, section,
+    card_path, errata_on=物化日)。写面与读面同一法源，投影可再推导。
+    （_merge_errata 走 ledger_conn：snapshots 表在 ledger 侧；抽取走
+    db_conn：errata_index 是 index.db 投影。）"""
+    from datetime import date
+
+    from server.bgagent.executor import _merge_errata
+
+    _merge_errata(ledger_conn, vault_dir, {
+        "payload": {"target": "notes/test.md", "section": "## A",
+                    "contradiction": "两注矛盾", "candidate": "现行值",
+                    "rationale": "日期冲突",
+                    "excerpts": [{"path": "notes/test.md", "quote": "q1"},
+                                  {"path": "notes/test.md", "quote": "q2"}]},
+        "source_refs": ["notes/test.md"], "actor": "proofreader",
+        "run_id": "batch-test",
+    })
+    rel = "index/errata/test--A.md"
+    assert (vault_dir / rel).is_file()
+    errata_extract_file(db_conn, vault_dir, rel)
+    assert _rows(db_conn, "notes/test.md") == [
+        (rel, date.today().isoformat(), "## A")]
