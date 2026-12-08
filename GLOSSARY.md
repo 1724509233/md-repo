@@ -137,7 +137,7 @@ _Avoid_: readback、反馈注入（裸词）
 _Avoid_: related edge（用户层图谱边，另一物）、机器边（裸词）
 
 **errata**（v2.1，替代 correction）：
-加法式勘误卡：`index/errata/<stem>.md` 单槽（v2a；唯一文件名 `<stem>-p<record-id>.md` 归 v2b）；合规形态 = 只许 surface 矛盾 + 候选值（标注出处、人可改写）+ 单闸门（物化 = 确权）；**所有权 carve-out（§6.1）**：卡 frontmatter 身份字段（`target`/`section`/`errata_on`）机器保鲜可写（move 保鲜钩子只随目标文档移动改写 `target`，`section`/`errata_on` 值保留），**卡正文人所有**——「物化后系统只读」裁决收窄至正文；**保鲜降格（§6.3，不超诺）**：只「落账的 moved 行」保鲜——watcher 配对失败的移动（呈现为 delete+create）与文件夹级移动不产 moved 行、不保鲜（与 reference maintenance 同盲区），由哨兵巡检供料兜底；覆盖保护 = 目标槽已有已物化卡时执行器拒收 + surface（D23/#C1，v2a 债单 #2）；消费 = 召回时原文 + 勘误并列呈现（v2b 接线），永不静默替换。
+加法式勘误卡：`index/errata/` 槽键 = (target, section)——同节重复裁决仍拒（v2a 原始意图保住）、不同节多卡并存（§6.1 取代旧「每目标单槽」裁决）；文件名 = `<stem>.md`（文档级）/ `<stem>--<section-slug>.md`（节级，同 stem 不同节不撞）；合规形态 = 只许 surface 矛盾 + 候选值（标注出处、人可改写）+ 单闸门（物化 = 确权）；**所有权 carve-out（§6.1）**：卡 frontmatter 身份字段（`target`/`section`/`errata_on`）机器保鲜可写（move 保鲜钩子只随目标文档移动改写 `target`，`section`/`errata_on` 值保留），**卡正文人所有**——「物化后系统只读」裁决收窄至正文；**保鲜降格（§6.3，不超诺）**：只「落账的 moved 行」保鲜——watcher 配对失败的移动（呈现为 delete+create）与文件夹级移动不产 moved 行、不保鲜（与 reference maintenance 同盲区），由哨兵巡检供料兜底；覆盖保护 = 同 (target, section) 槽已被已物化卡占据时执行器拒收 + surface（D23/#C1，v2a 债单 #2）；消费 = read_doc 内联注入——勘误块注入目标节之后（补丁贴着被修内容；锚失效 → 落文末 +「锚点未定位」标注），永不静默替换（web 折叠面板 / errata 端点待接线）。
 _Avoid_: correction（退役 v1 动词）、勘误卡（裸词，用 errata）
 
 **记忆化**：
