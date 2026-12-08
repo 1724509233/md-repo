@@ -209,15 +209,14 @@ Expected: FAIL（`supersession_extract_file` 未定义）
 
 - [ ] **Step 3: 实现**
 
-`supersession_extract_file` 算法（**邻域重建**——表无 declared_by 列，增量正确性的唯一解；spec §3「归一化进同一边表」的实现形态）：
+`supersession_extract_file` 算法（**邻域重建 = 声明种子 + 触边传递闭包 + 限定删除面**；表无 declared_by 列——此即增量正确性的正确形态。**措辞修订 2026-12-08**：原「唯一解」单跳形态被评审复现证伪（C1：≥2 跳链的远端边声明文件在单跳邻域外，删后永不重建、零 warn；fix round 1 落定传递闭包 + `delete_edges_within` 限定删除面，commit 2c56150，复审 ADDRESSED）：
 
-1. `edges = edges_touching(conn, path)`（source=path OR target=path，走 PK/target 索引）。
-2. 解析 path 当前 frontmatter（首部 `---`…`---` 块 `yaml.safe_load`；无块 → 无声明；解析炸 → warn + 视为无声明）。
-3. 邻域 `P = {path} ∪ {edges 的两端} ∪ {当前声明解析出的两端}`。
-4. `delete_edges_touching(conn, P)`。
-5. 对 P 中每个在盘文件重解析声明 → `_canonicalize`（拼法翻转/`_resolve_wikilink` 解析，None → warn+skip；日期 `supersession_on` 解析，非法/缺失 → NULL+warn；`[[x|alias]]` 剥 alias；单值字符串包成列表；非 wikilink 形态标量 → warn+skip）→ 按 (source,target) 分组 `_merge_and_store`（合并规则逐字照 Global Constraints；日期冲突 warn 一次）。
-6. `invalidated_at` 存在 → `UPDATE files SET invalidated=1 WHERE path=?`，否则 `=0`（files 无行 → no-op，不建占位行——hash='' 行会污染同步面）。
-7. `invalidated_at` 与取代字段共存 → 标记照落 + warn（§2.1）。
+1. 种子：解析 path 当前 frontmatter（首部 `---`…`---` 块 `yaml.safe_load`；无块 → 无声明；解析炸 → warn + 视为无声明）→ `_canonicalize` 出可解析的声明目标。
+2. 闭包：`P = {path} ∪ 声明目标`，沿触边做传递闭包至不动点（P 每成员查一次 `edges_touching`，新端点回炉 frontier；每成员恰入队一次，无死循环）。
+3. `live = {g ∈ P | 在盘}`；`delete_edges_within(conn, live)`——**只删双端点都在盘**的边；含死端点的边一律留表（D18「边留表」，读面死端点过滤兜底）。
+4. 对 P 中在盘文件逐个重解析声明 → `_canonicalize`（拼法翻转/`_resolve_wikilink` 解析，None → warn+skip；日期 `supersession_on` 解析，非法/缺失 → NULL+warn；`[[x|alias]]` 剥 alias；单值字符串包成列表；非 wikilink 形态标量 → warn+skip）→ 按 (source,target) 分组 `_merge_and_store`（合并规则逐字照 Global Constraints；日期冲突 warn 一次）。闭包保证**删除集 ⊆ 重建集**：被删边的声明方必为边端点且在盘 → 必入 P → 必被重解析（承重论证，复审已核）。
+5. `invalidated_at` 存在 → `UPDATE files SET invalidated=1 WHERE path=?`，否则 `=0`（files 无行 → no-op，不建占位行——hash='' 行会污染同步面）。
+6. `invalidated_at` 与取代字段共存 → 标记照落 + warn（§2.1）。
 
 接线：四处 `graph_extract_file` 调用点后各加一行 `supersession_extract_file(conn, vault_dir, <同参>)`（file_ops.py 两处在 `index_write` 临界区内，同锁域）；删除路径**不清** supersession 边（D18 死端点先例，读面处理）。
 
