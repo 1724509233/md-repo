@@ -6,6 +6,7 @@ Task 4：三通道（search_docs / read_doc / MCP）唯一 import 源——链�
 """
 import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -696,3 +697,21 @@ def test_universe_superseded_doc_still_counted(db_conn, vault_dir):
     assert out["never_total"] == 1  # new.md 从未命中
     # 根目录文件折进 ""——取代对 dirs 口径同样零扰动
     assert {"dir": "", "zero_in_window": 1, "never": 1} in out["dirs"]
+
+
+# ── 文档交付物（spec §8「哨兵」行 + 「文档交付物」行；Task 9）──────────────
+# 静态钉：断言 prompt / GLOSSARY 内容在案（措辞承重语义见各文件本体）。
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_sentinel_prompt_supersession_exit_and_invalidated_universe():
+    text = (_REPO_ROOT / "server" / "prompts" / "sentinel.md").read_text(
+        encoding="utf-8")
+    assert "invalidated" in text                      # 宇宙排除名单
+    assert "取代候选" in text and "frontmatter" in text  # 结案出口
+
+
+def test_glossary_supersession_edge_entry():
+    text = (_REPO_ROOT / "GLOSSARY.md").read_text(encoding="utf-8")
+    assert "**取代边**" in text

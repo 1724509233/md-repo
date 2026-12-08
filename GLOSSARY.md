@@ -158,6 +158,10 @@ _Avoid_: degraded（裸词）、快照失败（裸词）
 图谱边的一种类型，唯一从 frontmatter 的 `related:` 字段解析（每项经 wikilink 解析后写入；解析不出的静默丢弃）——另两类边 wikilink/tag 来自 body 原文解析。端点 `/api/graph/related` 与工具 `get_related_docs` 名中的 "related" 是泛义「相关文档」（1 跳/N 跳邻域，混合三种边），不等于 related edge。v2.1 spec 的 `relatedness` 是本词条的另一物（机器建议层 DB 行，见 relatedness 词条），勿混用。
 _Avoid_: 用 related edge 指代端点/工具的邻域结果（那是 N-hop neighborhood）、relatedness（v2 机器层，另一物）
 
+**取代边**：
+frontmatter 取代声明 → index.db `supersession` 表的一行边：两种拼法——`supersedes:` 写在新文档侧（归一化时翻转）、`superseded_by:` 写在旧文档侧；日期 `supersession_on:` 可缺省 → NULL，绝不造日期。边方向钉死 source=被取代方（旧）→ target=继承人（新），链读时派生——沿边走到无出边节点 = 现行权威。法源在 frontmatter、表是投影（随 index.db 重建）。取代 = 降档不剔除：被取代文档仍可达，读面回显「已被 X 取代（日期）」并顺链给出现行权威——区别于 invalidated（工具层硬过滤、曝光账除名）。与 related edge（用户 frontmatter 图谱层）、relatedness（机器建议 DB 层）三物并列防混。
+_Avoid_: 取代链（claim 级仍封）、supersession chain
+
 **reference maintenance**：
 文档移动/删除后的引用改写，写方向流程（`refs.py`，拿 referrer lookup 的结果落盘）：move 多移动单遍处理——引用方集合取各 move 的并集、排除目的地自身、每个文件读一次/内存替换/写一次，全路径与唯一短名 wikilink 都替换；delete 移除指向已删文档的死链（全路径 / 去 `.md` / 唯一短名三类模式）。
 _Avoid_: reference update（模块名 refs.py 不是术语）、ref resolution
