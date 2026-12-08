@@ -29,3 +29,83 @@ def init_supersession(conn: sqlite3.Connection) -> None:
         "ON supersession(target_path)"
     )
     conn.commit()
+
+
+def edges_touching(conn: sqlite3.Connection, path: str) -> list[sqlite3.Row]:
+    """All rows where ``path`` is source OR target (PK + target index).
+
+    邻域重建第①步：单文件重抽的删除面。表不承诺次序（Global Constraints）
+    ——消费方不得依赖行序。Row 按列序取用（row_factory 无关）。
+    """
+    return conn.execute(
+        "SELECT source_path, target_path, supersession_on FROM supersession "
+        "WHERE source_path = ? OR target_path = ?",
+        (path, path),
+    ).fetchall()
+
+
+def delete_edges_touching(conn: sqlite3.Connection, paths: set[str]) -> None:
+    """Delete every row with either endpoint in ``paths``.
+
+    Empty set → no-op（绝不构建空 IN）。No commit——抽取函数同批提交
+    （与 graph_delete_edges_from 同纪律）。
+    """
+    if not paths:
+        return
+    members = sorted(paths)   # 确定性 SQL，调试友好
+    ph = ",".join("?" * len(members))
+    conn.execute(
+        f"DELETE FROM supersession "
+        f"WHERE source_path IN ({ph}) OR target_path IN ({ph})",
+        [*members, *members],
+    )
+
+
+def insert_edge(
+    conn: sqlite3.Connection,
+    source: str,
+    target: str,
+    supersession_on: str | None,
+) -> None:
+    """Insert one canonical edge.
+
+    (source, target) 唯一性与日期合并的唯一权威是编排层 ``_merge_and_store``
+    ——REPLACE 只是幂等保险（投影表可再推导，与 upsert_file 的 ON CONFLICT
+    保全同哲学）。No commit——调用方同批提交。
+    """
+    conn.execute(
+        "INSERT OR REPLACE INTO supersession "
+        "(source_path, target_path, supersession_on) VALUES (?, ?, ?)",
+        (source, target, supersession_on),
+    )
+
+
+def successors_of(
+    conn: sqlite3.Connection, path: str
+) -> list[tuple[str, str | None]]:
+    """``path`` 的全部出边 ``(target_path, supersession_on)``——读面链推导与
+    状态查询用（Task 4 消费）。纯 SQL（无盘 I/O）。表不承诺次序。
+    """
+    return [
+        (row[0], row[1])
+        for row in conn.execute(
+            "SELECT target_path, supersession_on FROM supersession "
+            "WHERE source_path = ?",
+            (path,),
+        ).fetchall()
+    ]
+
+
+def set_invalidated(conn: sqlite3.Connection, path: str, invalidated: bool) -> None:
+    """files 侧标记面（spec 2026-12-04 §3「invalidated 标记随抽取落 files 侧」）：
+    抽取按 frontmatter ``invalidated_at`` 落/清 ``files.invalidated``。
+
+    files 无行 → UPDATE no-op，**绝不建占位行**（hash='' 行会污染同步面）。
+    SQL 落在 db 层是 R1 纪律（``.execute`` 只允许在 server/vault/db/**）；
+    本模块是取代机制的 db 面，标记与边表同属抽取产物，故驻此而非 file_index。
+    No commit——抽取函数同批提交。
+    """
+    conn.execute(
+        "UPDATE files SET invalidated = ? WHERE path = ?",
+        (int(bool(invalidated)), path),
+    )

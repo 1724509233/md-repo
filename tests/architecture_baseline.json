@@ -14,8 +14,8 @@
     "server/mcp_server.py:454:get_ledger_conn",
     "server/services/snapshots.py:386:get_index_conn",
     "server/services/snapshots.py:530:get_index_conn",
-    "server/services/snapshots.py:547:get_index_conn",
-    "server/services/snapshots.py:548:get_ledger_conn",
+    "server/services/snapshots.py:551:get_index_conn",
+    "server/services/snapshots.py:552:get_ledger_conn",
     "server/vault/db/segments_sql.py:362:get_ledger_conn"
   ],
   "R6_identity_assignment": [],
@@ -33,7 +33,8 @@
     "server/vault/orchestration/indexer.py:30:_clear_wikilink_cache,_resolve_wikilink",
     "server/vault/orchestration/indexer.py:31:_tokenize_for_index",
     "server/vault/orchestration/indexer.py:33:_iter_vault_md",
-    "server/vault/orchestration/refs.py:22:_find_referrers"
+    "server/vault/orchestration/refs.py:22:_find_referrers",
+    "server/vault/orchestration/supersession.py:48:_resolve_wikilink"
   ],
   "R5_upward_edges": []
 }

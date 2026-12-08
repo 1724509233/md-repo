@@ -29,6 +29,7 @@ from .indexer import (
     index_segments,
 )
 from .refs import remove_dead_links, _update_references
+from .supersession import supersession_extract_file
 from ...core import events
 
 
@@ -128,6 +129,7 @@ def apply_change(
             if not _is_index_excluded(path):
                 index_segments(conn, vault_dir, path)
                 graph_extract_file(conn, vault_dir, path)
+                supersession_extract_file(conn, vault_dir, path)
         elif action in ("deleted", "delete"):
             delete_file(conn, path)
             log_change(conn, path, action, source=source, batch_id=batch_id,
@@ -190,6 +192,7 @@ def apply_change(
             if not _is_index_excluded(path):
                 index_segments(conn, vault_dir, path)
                 graph_extract_file(conn, vault_dir, path)
+                supersession_extract_file(conn, vault_dir, path)
             # D19 (v2b②): rewrite the relatedness ledger's paths in place —
             # the relation is about the document, not the path; provenance
             # and the human's ignored verdict survive the move (D12 keeps

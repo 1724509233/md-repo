@@ -530,11 +530,15 @@ def rollback(conn, vault_dir, call_id: str) -> dict:
         index_conn = get_index_conn()
         if index_conn is not None:
             from ..vault.orchestration.indexer import graph_extract_file
+            from ..vault.orchestration.supersession import (
+                supersession_extract_file,
+            )
 
             for s in snaps:
                 if s["op"] == "delete" and s["path"] in restored_set:
                     for ref in _referrers(index_conn, vault, s["path"]):
                         graph_extract_file(index_conn, vault, ref)
+                        supersession_extract_file(index_conn, vault, ref)
     # F8 (review 2026-11-16): a move's rollback reverses the move-time side
     # effects — referrer link text ([[new]] → [[old]]) and the relatedness
     # ledger's path rewrite (D19's relation-follows-document runs both ways).

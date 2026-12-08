@@ -39,6 +39,7 @@ from ..vault.db.graph_sql import _find_referrers
 from ..vault.fs.vault_ops import _iter_vault_md
 from ..vault.orchestration.indexer import graph_extract_file
 from ..vault.orchestration.refs import remove_dead_links
+from ..vault.orchestration.supersession import supersession_extract_file
 
 TRASH_DIR = ".trash"
 
@@ -307,9 +308,12 @@ def restore(
         # Referrer graph re-extraction: the inbound graph_delete_file
         # removed the referrer→target edges, so re-extract the referrers
         # to revive the backlinks (design §2: links revive on restore).
+        # supersession sibling: referrer-side declarations re-extracted in
+        # the same batch (neighborhood rebuild is idempotent).
         for rel in restored:
             for ref in _referrers(db_conn, vault_dir, rel):
                 graph_extract_file(db_conn, vault_dir, ref)
+                supersession_extract_file(db_conn, vault_dir, ref)
     # Drop the batch when no tracked file remains (whole-batch restore, or
     # the last file of a batch restored individually).
     remaining = [
