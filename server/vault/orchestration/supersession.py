@@ -52,6 +52,7 @@ from pathlib import Path
 
 import yaml
 
+from ..db.errata_sql import count_errata_for_target
 from ..db.file_index import get_invalidated_flags
 from ..db.supersession_sql import (
     count_edges,
@@ -458,6 +459,23 @@ def _is_invalidated(
     return invalidated_on_disk(vault_dir, path)
 
 
+def _node_label(
+    conn: sqlite3.Connection, node: str, superseded: bool
+) -> str:
+    """节点显示标签 = 路径 + 旧节点已确权勘误计数标记（§6.4 消费面）。
+
+    仅被取代节点（边源，``superseded=True``）计数：口径 =
+    ``count_errata_for_target(node)``——含死端点卡（卡是独立实体、挂旧路径，
+    目标文档消亡不减卡账，D18 死端点纪律的勘误侧镜像）；计数纯 SQL 不看盘。
+    现行权威节点（无出边）不标——现行文档自身的勘误由 read_doc 内联注入
+    （§6.2）承载，链回显不混同两机制。无勘误 → 空标记（回显形态不变）。
+    """
+    if not superseded:
+        return node
+    n = count_errata_for_target(conn, node)
+    return f"{node}（携带 {n} 条已确权勘误）" if n else node
+
+
 def resolve_chain(
     conn: sqlite3.Connection, vault_dir: Path, path: str
 ) -> dict:
@@ -472,8 +490,12 @@ def resolve_chain(
       2026-12-08）/ ``（后继已删除）``
       （D18 死端点：边留表、分支止于死端点标注，不继续行走）。成环收
       ``取代链成环（声明错误）``；深度上限收已走 trail + 截断标记。
+      链上被取代节点携已确权勘误计数（``（携带 N 条已确权勘误）``，§6.4
+      消费面——继承人可能恰带被推翻的错误，读者见取代即见卡账；口径与
+      死端点纪律见 ``_node_label``）。
     - ``current``：现行权威路径（有效终点，按分支序去重）；cycle/depth_cap
-      → ``[]``（未达确定终点，不猜）。
+      → ``[]``（未达确定终点，不猜）。**原始路径**（计数标记只施于
+      ``display``，不污染消费面路径口径）。
     - 环检测按**分支祖先集**（菱形收敛非环）；深度上限 10 = 节点数含起点
       （第 11 节点触发）。
     - 终点失效裁决 db 先、files 无行盘上法源重读（``_is_invalidated``）。
@@ -486,16 +508,20 @@ def resolve_chain(
     cap_trail: list[str] | None = None
 
     def walk(node: str, ancestors: set[str], depth: int, trail: list[str]) -> None:
+        # trail = 本分支祖先节点的显示标签（不含 node）；node 自己的标签
+        # 在下方算出后随 cur_trail 传递/拼装（§6.4 计数标记只施于 display）。
         nonlocal status, cap_trail
         succ = _ordered_successors(conn, vault_dir, node)
+        my_label = _node_label(conn, node, bool(succ))
+        cur_trail = [*trail, my_label]
         if not succ:
             # 无出边节点 = 现行权威候选（三闭合①：终点失效则不标现行）
             if _is_invalidated(conn, vault_dir, node):
                 # 三闭合①：spec §3 逐字「无现行权威（末端已失效）」链尾追加
                 fragments.append(
-                    _NODE_SEP.join(trail) + "：" + _MARK_INVALID_END)
+                    _NODE_SEP.join(cur_trail) + "：" + _MARK_INVALID_END)
             else:
-                fragments.append(_NODE_SEP.join(trail) + _MARK_CURRENT)
+                fragments.append(_NODE_SEP.join(cur_trail) + _MARK_CURRENT)
                 if node not in current:
                     current.append(node)
             return
@@ -505,18 +531,19 @@ def resolve_chain(
                 return
             if depth + 2 > _CHAIN_DEPTH_CAP:
                 status = "depth_cap"
-                cap_trail = trail
+                cap_trail = cur_trail
                 return
             if not (vault_dir / target).is_file():
-                # D18 死端点：边留表、回显可见标注、分支止于此
+                # D18 死端点：边留表、回显可见标注、分支止于此（死端点非
+                # 在链继承人，不施勘误计数标记——§6.4 口径只及被取代节点）
                 fragments.append(
-                    _NODE_SEP.join([*trail, target]) + _MARK_DELETED)
+                    _NODE_SEP.join([*cur_trail, target]) + _MARK_DELETED)
                 continue
-            walk(target, ancestors | {target}, depth + 1, [*trail, target])
+            walk(target, ancestors | {target}, depth + 1, cur_trail)
             if status != "ok":
                 return
 
-    walk(path, {path}, 0, [path])
+    walk(path, {path}, 0, [])
 
     if status == "cycle":
         return {"status": "cycle", "display": _CYCLE_DISPLAY, "current": []}

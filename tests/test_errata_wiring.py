@@ -539,9 +539,12 @@ def test_read_doc_errata_coexists_with_supersession_banner(vault_dir, db_conn):
     out = _read(vault_dir, db_conn, "notes/old.md")
     lines = out.splitlines()
     assert lines[0].startswith("File: notes/old.md (")
-    # 横幅逐字来自 helper（echo_line + resolve_chain display），位置不变
+    # 横幅逐字来自 helper（echo_line + resolve_chain display），位置不变；
+    # 链上旧节点携 §6.4 勘误计数标记（本夹具 old 恰有 1 张卡——交界回显
+    # 生效，计数标记不扰横幅位置与勘误块内联注入）。
     assert lines[1] == ("[已被 notes/new.md 取代（2026-12-01）] "
-                        "链：notes/old.md → notes/new.md（现行）")
+                        "链：notes/old.md（携带 1 条已确权勘误） → "
+                        "notes/new.md（现行）")
     assert lines[2] == "<content>"
     idx_block = next(i for i, ln in enumerate(lines)
                      if "以下为已确权勘误，效力先于正文" in ln)
@@ -1043,3 +1046,76 @@ def test_move_freshness_degradation_is_documented():
     assert "不保鲜" in doc                        # 降格结论明示（不超诺）
     assert "watcher" in doc                      # 盲区来源①点名
     assert "文件夹" in doc                        # 盲区来源②点名
+
+
+# ── Task 7: §6.4 勘误与取代链的交界（消费侧计数 + 生产侧义务文档）─────────
+#
+# 消费侧：取代链回显（resolve_chain display——三通道唯一 import 源）聚合旧
+# 节点勘误数：读者见「A 已被 B 取代」同时见「A 携带 N 条已确权勘误」（继承
+# 人不带病上岗的提示）。口径 = count_errata_for_target(old_path)；死端点卡
+# 照计——卡是独立实体、挂旧路径，目标文档消亡不减卡账（D18 死端点纪律的勘
+# 误侧镜像，评审 focus #5）。无勘误 → 不加计数（现行为不变）。生产侧 = 闸
+# ② 吸收核对义务文档化（Open Decision #3 默认——无代码辅助）。
+
+from pathlib import Path
+
+from server.vault.orchestration.supersession import resolve_chain
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_chain_echo_shows_old_node_errata_count(db_conn, vault_dir):
+    # §6.4 消费面：旧节点有勘误 → 回显含其计数（标记贴旧节点，链形态不变；
+    # current 口径不动——原始路径）。
+    _w(vault_dir, "old.md", "# Old\n")
+    _w(vault_dir, "new.md", "# New\n")
+    insert_edge(db_conn, "old.md", "new.md", "2026-12-01")
+    upsert_errata(db_conn, "old.md", "## A", "index/errata/c1.md", "2026-12-08")
+    upsert_errata(db_conn, "old.md", "## B", "index/errata/c2.md", "2026-12-08")
+    r = resolve_chain(db_conn, vault_dir, "old.md")
+    assert r["status"] == "ok"
+    assert r["display"] == "old.md（携带 2 条已确权勘误） → new.md（现行）"
+    assert r["current"] == ["new.md"]
+
+
+def test_chain_echo_counts_dead_endpoint_cards(db_conn, vault_dir):
+    # 死端点卡纪律（评审 focus #5）：旧文档删、卡挂旧路径——卡是独立实体，
+    # 目标消亡不减卡账；边留表（D18），计数照显。
+    _w(vault_dir, "new.md", "# New\n")
+    insert_edge(db_conn, "old.md", "new.md", "2026-12-01")   # old.md 不在盘
+    upsert_errata(db_conn, "old.md", "## A", "index/errata/c1.md", "2026-12-08")
+    r = resolve_chain(db_conn, vault_dir, "old.md")
+    assert r["display"] == "old.md（携带 1 条已确权勘误） → new.md（现行）"
+
+
+def test_chain_echo_no_errata_no_count(db_conn, vault_dir):
+    # 无勘误 → 不加计数行（现行为不变——Plan 1 读面钉同形态）。
+    _w(vault_dir, "old.md", "# Old\n")
+    _w(vault_dir, "new.md", "# New\n")
+    insert_edge(db_conn, "old.md", "new.md", "2026-12-01")
+    r = resolve_chain(db_conn, vault_dir, "old.md")
+    assert r["display"] == "old.md → new.md（现行）"
+
+
+def test_chain_echo_marks_every_superseded_node(db_conn, vault_dir):
+    # 多跳链的中间节点同为旧节点（边源）：携勘误照标——聚合口径 = 链上全部
+    # 被取代节点（spec §6.4「聚合旧节点勘误数」）。
+    _w(vault_dir, "a.md", "# A\n")
+    _w(vault_dir, "b.md", "# B\n")
+    _w(vault_dir, "c.md", "# C\n")
+    insert_edge(db_conn, "a.md", "b.md", "2026-12-01")
+    insert_edge(db_conn, "b.md", "c.md", "2026-12-02")
+    upsert_errata(db_conn, "b.md", "## A", "index/errata/c1.md", "2026-12-08")
+    r = resolve_chain(db_conn, vault_dir, "a.md")
+    assert r["display"] == "a.md → b.md（携带 1 条已确权勘误） → c.md（现行）"
+
+
+def test_absorption_obligation_documented():
+    # 生产侧义务文档钉（Open Decision #3 默认落地 = 文档，非代码辅助）：
+    # 闸②吸收核对义务在 sentinel 取代候选出口与 GLOSSARY 取代边词条在案。
+    sentinel = (_REPO_ROOT / "server" / "prompts" / "sentinel.md").read_text(
+        encoding="utf-8")
+    assert "吸收核对" in sentinel
+    assert "是否吸收" in sentinel
+    glossary = (_REPO_ROOT / "GLOSSARY.md").read_text(encoding="utf-8")
+    assert "吸收核对" in glossary

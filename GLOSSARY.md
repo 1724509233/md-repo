@@ -159,7 +159,7 @@ _Avoid_: degraded（裸词）、快照失败（裸词）
 _Avoid_: 用 related edge 指代端点/工具的邻域结果（那是 N-hop neighborhood）、relatedness（v2 机器层，另一物）
 
 **取代边**：
-frontmatter 取代声明 → index.db `supersession` 表的一行边：两种拼法——`supersedes:` 写在新文档侧（归一化时翻转）、`superseded_by:` 写在旧文档侧；日期 `supersession_on:` 可缺省 → NULL，绝不造日期。边方向钉死 source=被取代方（旧）→ target=继承人（新），链读时派生——沿边走到无出边节点 = 现行权威。法源在 frontmatter、表是投影（随 index.db 重建）。取代 = 降档不剔除：被取代文档仍可达，读面回显「已被 X 取代（日期）」并顺链给出现行权威——区别于 invalidated（工具层硬过滤、曝光账除名）。与 related edge（用户 frontmatter 图谱层）、relatedness（机器建议 DB 层）三物并列防混。
+frontmatter 取代声明 → index.db `supersession` 表的一行边：两种拼法——`supersedes:` 写在新文档侧（归一化时翻转）、`superseded_by:` 写在旧文档侧；日期 `supersession_on:` 可缺省 → NULL，绝不造日期。边方向钉死 source=被取代方（旧）→ target=继承人（新），链读时派生——沿边走到无出边节点 = 现行权威。法源在 frontmatter、表是投影（随 index.db 重建）。取代 = 降档不剔除：被取代文档仍可达，读面回显「已被 X 取代（日期）」并顺链给出现行权威——区别于 invalidated（工具层硬过滤、曝光账除名）。取代声明的吸收核对义务（闸②）：落行时核对被取代文档携带的已确权勘误，确认继承人是否吸收——未吸收则在勘误卡或新文档处理，防继承人带病上岗（spec §4/§6.4）。与 related edge（用户 frontmatter 图谱层）、relatedness（机器建议 DB 层）三物并列防混。
 _Avoid_: 取代链（claim 级仍封）、supersession chain
 
 **reference maintenance**：
