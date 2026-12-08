@@ -9,12 +9,13 @@
 | `indexer.py` | 单文件/全量的 FTS 分段索引与图谱抽取；启动检查 `ensure_indexed` |
 | `refs.py` | move/delete 后的 wikilink 引用维护（改写/清除） |
 | `file_ops.py` | 变更应用中枢 `apply_change` / `apply_folder_change` + 启动对账 `reconcile`（move 配对用 `core.move_pairing.pair_moves`，卡 14a 自本包下沉 core） |
+| `supersession.py` | 取代边抽取/重建（frontmatter 声明 → 规范边表：单文件 `supersession_extract_file` / 全量 `supersession_rebuild_all`）+ 读面共享 helper（状态/链推导/回显/降档/失效过滤——search_docs/read_doc/MCP 三通道唯一 import 源） |
 
 ## 公共 API
 
 | 函数 | 签名 |
 | --- | --- |
-| `ensure_indexed` | `ensure_indexed(conn, vault_dir) -> None` — 两级启动检查：① segments 空 → 全量重建 segments + graph；② FTS 失步（docsize 行数 ≠ segments 行数）→ 仅从内容表修复 FTS。server/main.py 与 server/mcp_server.py 共用 |
+| `ensure_indexed` | `ensure_indexed(conn, vault_dir) -> None` — 两级启动检查：① segments 空 → 全量重建 segments + graph + supersession；② FTS 失步（docsize 行数 ≠ segments 行数）→ 仅从内容表修复 FTS。server/main.py 与 server/mcp_server.py 共用 |
 | `apply_change` | `apply_change(conn, vault_dir, path, action, source="unknown", from_path="", new_hash="", update_refs=True, batch_id="") -> None` — 变更应用 chokepoint；**唯一外部 importer 是 `server/services/ledger.py`** |
 | `apply_folder_change` | `apply_folder_change(conn, vault_dir, relpath, action, source="web", from_path="") -> None` — 文件夹行变体（见下节） |
 | `reconcile` | `reconcile(disk, conn, vault_dir) -> dict` — 启动对账，返回 `{"created", "modified", "deleted", "moved", "unchanged", "duplicates"}` |
@@ -40,7 +41,7 @@
 - `_index_one_file()`：读盘 → `segment_markdown` 分段 → 按 kind 分词（body/meta/code 各填一列，追加 heading_path）→ 先 `DELETE` 旧分段再 `INSERT`。
 - `index_segments()` / `delete_segments()`：单文件 upsert/删除；FTS 由 trigger 逐行维护，无需显式重建。
 - `rebuild_segments_all()`：全量重建，单事务（BEGIN/COMMIT，异常 ROLLBACK）；批量 DELETE+INSERT 也会经 trigger 逐行更新 FTS（冗余但正确），退出后的显式 `rebuild` 是权威的全量重建；开头清 wikilink 缓存。
-- `ensure_indexed()`：两级启动检查——① segments 为空 → 首跑，全量重建 segments+graph；② FTS 索引条目数（docsize shadow 表）≠ segments 行数 → FTS 失步，仅从内容表修复 FTS（比全量重建便宜）。**注意**：`count(*) FROM segments_fts` 检测不到失步（external-content 表扫内容表），以 `segments_fts_docsize` 行数为准。
+- `ensure_indexed()`：两级启动检查——① segments 为空 → 首跑，全量重建 segments+graph+supersession；② FTS 索引条目数（docsize shadow 表）≠ segments 行数 → FTS 失步，仅从内容表修复 FTS（比全量重建便宜）。**注意**：`count(*) FROM segments_fts` 检测不到失步（external-content 表扫内容表），以 `segments_fts_docsize` 行数为准。
 
 #### 图谱抽取（`graph_extract_file`）
 

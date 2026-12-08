@@ -345,7 +345,7 @@ def test_search_meta_paths_follow_final_order(...)    # ctx.last_meta["paths"] =
 
 - [ ] **Step 2: 跑测试确认失败** → Run: `python -m pytest tests/test_supersession_readside.py -v`
 
-- [ ] **Step 3: 实现**——`_execute` 顺序钉：`rag_search`（含爬梯，**不动**）→ `_log_recall`（记原始搜索结果，**不动**——遥测记搜索行为，呈现层降档不回头改账）→ `supersession_states` 批量 → `filter_invalidated`（include=False 时）→ 空则 `search_no_match` → `include_superseded=False` 时剔除被取代 → `demote_results` → XML 装配：被取代结果的 `<result>` 首子元素 `<supersession>已被 X 取代（日期）｜链：{display}</supersession>`（html.escape 同既有形态）；`ctx.last_meta["paths"]` 用最终序。
+- [ ] **Step 3: 实现**——`_execute` 顺序钉：`rag_search`（含爬梯，**不动**）→ `_log_recall`（记原始搜索结果，**不动**——遥测记搜索行为，呈现层降档不回头改账）→ `supersession_states` 批量 → `filter_invalidated`（include=False 时）→ `include_superseded=False` 时剔除被取代 → 空则 `search_no_match`（空检查在两过滤之后——杜绝剔除清空后仍发 `<results count="0">` 的退化形态，终审裁定字面序严格超集）→ `demote_results` → XML 装配：被取代结果的 `<result>` 首子元素 `<supersession>已被 X 取代（日期）｜链：{display}</supersession>`（html.escape 同既有形态）；`ctx.last_meta["paths"]` 用最终序。
 
 - [ ] **Step 4: 跑测试确认通过 + 既有搜索测试不回归**
 
@@ -569,6 +569,8 @@ git commit -m "fix(web): frontmatter wikilink 不再被 flow-list 启发式吞�
 ---
 
 ### Task 11: §9 存量迁移（人工闸门操作任务，无代码）
+
+> **状态：deferred（2026-12-08 用户裁决）**——迁移工作未过人审，用户决定「让 md-repo 自己去做」（哨兵→裁决→落行工作流）；本计划不在 Task 11 收口。归档戳合并 bug 修复（655ea2d）闭环后，安全落标签前提齐备。
 
 **Files:** 无代码改动；vault 侧文件（**逐条用户确认后动手**——vault 写入纪律 + 裁决③时效判断人工专属）。
 
