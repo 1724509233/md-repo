@@ -364,7 +364,9 @@ _CHAIN_DEPTH_CAP = 10          # 链节点数上限（含起点）；第 11 节�
 _NODE_SEP = " → "
 _BRANCH_SEP = " ｜ "
 _MARK_CURRENT = "（现行）"
-_MARK_INVALID_END = "（无现行权威——末端已失效）"
+# spec §3 逐字核心串（控制器裁定 2026-12-08：计划 Interfaces 行的破折号变体作废，
+# 照 Global Constraints = spec 落地）；链尾追加形态以冒号相连（display 标点）。
+_MARK_INVALID_END = "无现行权威（末端已失效）"
 _MARK_DELETED = "（后继已删除）"
 _MARK_DEPTH = "…（取代链超过深度上限，已截断）"
 _ECHO_DATE_UNKNOWN = "日期未知"
@@ -466,7 +468,8 @@ def resolve_chain(
 
     - ``display``：每分支全路径（`` → `` 连节点），分支以 `` ｜ `` 连接
       （分支序 = 法源序，``_ordered_successors``）；端点标记三闭合——
-      ``（现行）`` / ``（无现行权威——末端已失效）`` / ``（后继已删除）``
+      ``（现行）`` / ``：无现行权威（末端已失效）``（spec §3 逐字，控制器裁定
+      2026-12-08）/ ``（后继已删除）``
       （D18 死端点：边留表、分支止于死端点标注，不继续行走）。成环收
       ``取代链成环（声明错误）``；深度上限收已走 trail + 截断标记。
     - ``current``：现行权威路径（有效终点，按分支序去重）；cycle/depth_cap
@@ -488,7 +491,9 @@ def resolve_chain(
         if not succ:
             # 无出边节点 = 现行权威候选（三闭合①：终点失效则不标现行）
             if _is_invalidated(conn, vault_dir, node):
-                fragments.append(_NODE_SEP.join(trail) + _MARK_INVALID_END)
+                # 三闭合①：spec §3 逐字「无现行权威（末端已失效）」链尾追加
+                fragments.append(
+                    _NODE_SEP.join(trail) + "：" + _MARK_INVALID_END)
             else:
                 fragments.append(_NODE_SEP.join(trail) + _MARK_CURRENT)
                 if node not in current:

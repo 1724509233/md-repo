@@ -74,7 +74,8 @@ def test_chain_endpoint_invalidated(db_conn, vault_dir):
     set_invalidated(db_conn, "b.md", True)
     r = resolve_chain(db_conn, vault_dir, "a.md")
     assert r["status"] == "ok"
-    assert r["display"] == "a.md → b.md（无现行权威——末端已失效）"
+    # spec §3 逐字「无现行权威（末端已失效）」（控制器裁定 2026-12-08）
+    assert r["display"] == "a.md → b.md：无现行权威（末端已失效）"
     assert r["current"] == []
 
 
@@ -84,7 +85,7 @@ def test_chain_endpoint_invalidated_disk_fallback(db_conn, vault_dir):
     _w(vault_dir, "b.md", "---\ninvalidated_at: 2026-12-01\n---\n# B\n")
     _edge(db_conn, "a.md", "b.md")
     r = resolve_chain(db_conn, vault_dir, "a.md")
-    assert r["display"] == "a.md → b.md（无现行权威——末端已失效）"
+    assert r["display"] == "a.md → b.md：无现行权威（末端已失效）"
     assert r["current"] == []
 
 
