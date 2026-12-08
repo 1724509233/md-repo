@@ -209,8 +209,17 @@ class ReadDocTool(DocTool):
         # 卡正文保留引文摘录供人工核对锚漂移。文档级勘误（section 空）落
         # 文末但无锚标注（本无锚可声明）。conn 未接线 → fail-open 无注入
         # （取代回显同形态）。
+        #
+        # grounded 证据集扩展（spec 2026-12-04 §6.2 连带必修）：实际注入的
+        # 勘误卡路径——meta["paths"] 随目标文档一并上报，运行体既有机制
+        # （meta.paths → agent.evidence_paths）收录，agent 引勘误现行值时
+        # citation grounded（修「无事实依据」误报放大）。只计实际注入的块：
+        # best-effort（行段读/截断）未达注入点 → 卡内容未进上下文 → 不 lift
+        # （证据集 = 实际呈现，非投影行全集；egress touched 同口径——表有行
+        # ⇔ 内容真进了模型上下文）。
+        injected_cards: list[str] = []
         if conn is not None:
-            injections: list[tuple[int, list[str]]] = []
+            injections: list[tuple[int, list[str], str]] = []
             # 表不承诺次序——(section, card_path) 升序确定输出（消费方不得
             # 依赖行序，errata_for_target 契约）。
             for row in sorted(errata_for_target(conn, args.path),
@@ -234,16 +243,17 @@ class ReadDocTool(DocTool):
                 # "".join 不补分隔——无换行则块与相邻行熔合（评审
                 # Important #1，fix round 1）。
                 block = [ln + "\n" for ln in block_lines]
-                injections.append((at, block))
+                injections.append((at, block, row["card_path"]))
             injections.sort(key=lambda ib: ib[0])
             shift = 0
-            for at, block in injections:
+            for at, block, card_path in injections:
                 pos = at - (offset - 1)   # 绝对行 → numbered 列表位
                 if pos < 0 or pos >= len(numbered) or pos >= cut:
                     continue   # 注入点在行段之外/被截断切走：best-effort 不注入
                 at_idx = pos + 1 + shift
                 shown_lines[at_idx:at_idx] = block
                 shift += len(block)
+                injected_cards.append(card_path)
 
         text = "".join(shown_lines)
 
@@ -258,7 +268,11 @@ class ReadDocTool(DocTool):
             "full": full,
             # The retrieved document path (citation grounding, spec 2026-11-13
             # §5.2 D9): the runtime lifts it into the session evidence set.
-            "paths": [args.path],
+            # Injected errata card paths join (spec 2026-12-04 §6.2): the
+            # card's verdict content entered the context with the block, so
+            # citing the erratum's current value via the card is grounded too
+            # (dedup: a self-targeting card must not double-stamp).
+            "paths": list(dict.fromkeys([args.path, *injected_cards])),
         }
         # 取代回显（裁决④：降档不剔除——唯一细节仍可达）：通知行插在 File
         # 头行之后、<content> 之前（full/截断两分支同插）；措辞逐字来自 helper

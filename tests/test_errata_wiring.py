@@ -710,3 +710,144 @@ def test_read_doc_degraded_block_not_glued_to_content_tag(vault_dir, db_conn):
                    if ln.startswith("[勘误卡 index/errata/c1.md"))
     assert lines[idx_ptr + 1] == "</content>"
     assert "[以下为已确权勘误，效力先于正文]" in lines
+
+
+# ── Task 5: grounded 证据集扩展（spec §6.2 连带必修）───────────────────────
+#
+# read_doc 注入勘误块后，勘误卡路径随 meta["paths"] 上报 → 运行体既有一行
+# lift（runtime.py: meta.paths → agent.evidence_paths）收录 → agent 引勘误
+# 现行值时 citation grounded == in_evidence，修「引用现行值被判无事实依据」
+# 误报放大。只计实际注入的块：best-effort（行段读/截断）未达注入点 → 卡
+# 内容未进上下文 → 不 lift（证据集 = 实际呈现，非投影行全集）。
+
+
+def test_read_doc_injected_errata_card_in_meta_paths(vault_dir, db_conn):
+    # 全文读注入 → meta.paths = [目标文档, 勘误卡]（目标在前、卡在后；
+    # 运行体按 paths 逐条 lift 进 evidence_paths）。
+    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
+    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
+    upsert_errata(db_conn, "notes/doc.md", "## A",
+                  "index/errata/c1.md", "2026-12-08")
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "notes/doc.md"}, ctx)
+    assert "已确权勘误" in out                    # 注入确实发生（钉的前提）
+    assert ctx.last_meta["paths"] == ["notes/doc.md", "index/errata/c1.md"]
+
+
+def test_read_doc_no_errata_meta_paths_unchanged(vault_dir, db_conn):
+    # 无勘误（conn 已接线但无行）→ meta.paths 保持原形态 [目标文档]——
+    # 既有钉（test_recall_feedback::test_read_doc_meta_paths 等）不得回归。
+    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    tool.call({"path": "notes/doc.md"}, ctx)
+    assert ctx.last_meta["paths"] == ["notes/doc.md"]
+
+
+def test_read_doc_partial_read_missing_injection_point_no_card_lift(vault_dir, db_conn):
+    # best-effort 边界：行段读不含注入点（lines 7-8 在注入点之后）→ 块未
+    # 注入 → 卡内容未进上下文 → 卡路径不 lift。
+    _w(vault_dir, "notes/doc.md",
+       "# Doc\n\n## A\n\nold value\n\n## B\n\nother\n")
+    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
+    upsert_errata(db_conn, "notes/doc.md", "## A",
+                  "index/errata/c1.md", "2026-12-08")
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "notes/doc.md", "offset": 7, "limit": 2}, ctx)
+    assert "已确权勘误" not in out
+    assert ctx.last_meta["paths"] == ["notes/doc.md"]
+
+
+# 运行体级钉的假流式客户端（pattern：tests/test_egress_runtime.py）
+
+import asyncio
+from types import SimpleNamespace
+
+from server.agent.agent import Agent
+from server.agent.runtime import LoopRuntime
+from server.agent.spec import AgentSpec
+from server.agent.tools import TOOL_REGISTRY
+from server.core.types import ModelConfig
+
+
+def _chunk(content=None, tool_calls=None):
+    delta = SimpleNamespace(content=content, tool_calls=tool_calls)
+    choice = SimpleNamespace(delta=delta)
+    return SimpleNamespace(usage=None, choices=[choice])
+
+
+def _tc(index, id, name, arguments):
+    return SimpleNamespace(
+        index=index, id=id,
+        function=SimpleNamespace(name=name, arguments=arguments))
+
+
+def _astream(chunks):
+    async def gen():
+        for c in chunks:
+            yield c
+    return gen()
+
+
+def _install_fake_client(monkeypatch, streams):
+    state = {"i": 0}
+
+    class _Completions:
+        async def create(self, **kwargs):
+            item = streams[state["i"]]
+            state["i"] += 1
+            return item
+
+    class _Client:
+        def __init__(self, **kw):
+            self.chat = SimpleNamespace(completions=_Completions())
+
+    monkeypatch.setattr("server.agent.runtime.AsyncOpenAI", _Client)
+
+
+def test_errata_card_citation_grounded_after_read(vault_dir, db_conn, monkeypatch):
+    # 端到端钉（§6.2 误报修复本体）：read_doc 注入勘误块 → 运行体把卡路径
+    # lift 进 agent.evidence_paths → 答案引勘误卡现行值 → citation
+    # grounded == in_evidence（修复前：ungrounded 误报）。对照钉：同答案里
+    # 未读的文档仍 ungrounded（grounding 有判别力，非全过 vacuous）。
+    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
+    _w(vault_dir, "notes/other.md", "# Other\n\nunread content\n")
+    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
+    upsert_errata(db_conn, "notes/doc.md", "## A",
+                  "index/errata/c1.md", "2026-12-08")
+    streams = [
+        _astream([_chunk(tool_calls=[
+            _tc(0, id="c1", name="read_doc",
+                arguments='{"path": "notes/doc.md"}')])]),
+        _astream([_chunk(content=(
+            "现行值以勘误卡为准：[[index/errata/c1]]。"
+            "原文见 [[notes/doc]]。对照 [[notes/other]] 未读。"))]),
+    ]
+    _install_fake_client(monkeypatch, streams)
+    spec = AgentSpec(
+        system_prompt="test",
+        model=ModelConfig(model_id="m", base_url="http://x"),
+        tools=[TOOL_REGISTRY["read_doc"]],
+        max_rounds=3,
+        vault_dir=vault_dir,
+        db_conn=db_conn,
+    )
+    agent = Agent(spec, runtime=LoopRuntime())
+
+    async def go():
+        return [e async for e in agent.chat("go")]
+    events = asyncio.run(go())
+
+    # 运行体 lift：勘误卡路径进会话证据集（既有 meta.paths → evidence 机制）
+    assert "index/errata/c1.md" in agent.evidence_paths
+    done = [e for e in events if e.type == "done"][-1]
+    cites = {c["path"]: c for c in done.data["citations"]}
+    # 勘误卡引用 → in_evidence（修复前为 ungrounded——§6.2 误报放大点）
+    assert cites["index/errata/c1.md"]["grounded"] == "in_evidence"
+    assert cites["index/errata/c1.md"]["exists"] == "ok"
+    # 目标文档引用 → in_evidence（既有 lift 不回归）
+    assert cites["notes/doc.md"]["grounded"] == "in_evidence"
+    # 对照：未读文档 → ungrounded（判别力钉）
+    assert cites["notes/other.md"]["grounded"] == "ungrounded"
