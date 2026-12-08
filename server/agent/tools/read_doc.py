@@ -228,8 +228,12 @@ class ReadDocTool(DocTool):
                         head.append(f'[锚点未定位——节 "{section}" '
                                     "已改名或删除，注入文末]")
                     at = total - 1
-                block = head + verdict + [
+                block_lines = head + verdict + [
                     f"[勘误卡 {row['card_path']}（矛盾摘录与证据附录见卡）]"]
+                # 每行自带换行：shown_lines 元素各保行尾（_numbered），
+                # "".join 不补分隔——无换行则块与相邻行熔合（评审
+                # Important #1，fix round 1）。
+                block = [ln + "\n" for ln in block_lines]
                 injections.append((at, block))
             injections.sort(key=lambda ib: ib[0])
             shift = 0

@@ -658,3 +658,55 @@ def test_read_doc_unwired_conn_no_injection(vault_dir):
     out = tool.call({"path": "notes/doc.md"}, ctx)
     assert "已确权勘误" not in out
     assert "old wrong value" in out
+
+
+# ── 评审 fix round 1（Important #1）：块行分离钉 ────────────────────────────
+#
+# 评审复现：块元素（声明/现行值/卡指针）无换行符，"".join(shown_lines) 把
+# 块熔成一条畸形行，并把下一文件编号行前缀（"6: "）与 </content> 闭标签
+# 粘上块尾——agent 编辑依赖的编号行契约被打碎。既有 11 钉全是 substring/
+# 行索引断言，在熔合行上同样通过；本节钉补形态断言：块行独立成行 + 块后
+# 一行编号前缀完好 + </content> 独立。
+
+import re
+
+_NUMBERED_LINE_RE = re.compile(r"^\d+: ")
+
+
+def test_read_doc_injected_block_lines_stay_separate(vault_dir, db_conn):
+    # 文中间注入：块三元素各自独立成行；块后下一文件编号行保持 "^\d+: "
+    # 前缀（不被粘连）；</content> 独立。
+    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
+    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
+    upsert_errata(db_conn, "notes/doc.md", "## A",
+                  "index/errata/c1.md", "2026-12-08")
+    out = _read(vault_dir, db_conn, "notes/doc.md")
+    lines = out.splitlines()
+    # 声明行独立成行（未与现行值行熔合）
+    assert "[以下为已确权勘误，效力先于正文]" in lines
+    # 现行值行独立（未与卡指针行熔合）
+    assert any("现行：现行值 Y" in ln for ln in lines
+               if "勘误卡" not in ln and "以下为" not in ln)
+    # 卡指针行独立成行，且下一行是文件编号行（前缀完好）
+    idx_ptr = next(i for i, ln in enumerate(lines)
+                   if ln.startswith("[勘误卡 index/errata/c1.md"))
+    assert _NUMBERED_LINE_RE.match(lines[idx_ptr + 1]), \
+        f"编号行前缀被粘连: {lines[idx_ptr + 1]!r}"
+    # </content> 独立成行
+    assert "</content>" in lines
+
+
+def test_read_doc_degraded_block_not_glued_to_content_tag(vault_dir, db_conn):
+    # 文末降档注入：块末行不得与 </content> 粘连（评审第二复现形态）——
+    # </content> 独立成行；声明行独立。
+    _w(vault_dir, "notes/doc.md", "# Doc\n\n## Renamed\n\nnew content\n")
+    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
+    upsert_errata(db_conn, "notes/doc.md", "## A",
+                  "index/errata/c1.md", "2026-12-08")
+    out = _read(vault_dir, db_conn, "notes/doc.md")
+    lines = out.splitlines()
+    assert "</content>" in lines          # 独立成行（未粘在块尾）
+    idx_ptr = next(i for i, ln in enumerate(lines)
+                   if ln.startswith("[勘误卡 index/errata/c1.md"))
+    assert lines[idx_ptr + 1] == "</content>"
+    assert "[以下为已确权勘误，效力先于正文]" in lines
