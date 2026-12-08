@@ -109,27 +109,100 @@ exclude: []
 # ── 判定链（§3.5 三哈希三角；--offline 灾备本地执行） ────────────────────
 
 
-def split_frontmatter(text: str) -> tuple[dict | None, str]:
-    """剥离 archive frontmatter 块（§3.5 五字段）。
+#: 归档五字段（冻结词表）——server ``FRONTMATTER_FIELDS`` 的 client 镜像。
+#: 双实现各一份是架构约束（client 不 import server），parity 靠对表钉。
+FM_FIELDS = ("archive_sha", "archive_repo", "archive_git", "archive_date",
+             "archive_frozen")
 
-    仅当首块是合法 YAML mapping 且含 ``archive_sha`` 键才判为归档块并剥除；
-    其余情形（无块/非归档块/解析失败）原样返回。tags 机插行按 applier 现行
-    形态落在 frontmatter 块内，随块一并剥除（剥离集 = frontmatter 块 +
-    tags 机插行）。
-    """
+
+def _split_leading_block(text: str):
+    """定位首部 frontmatter 块：返回 ``(lines, close_idx) | None``。
+    围栏行等值判定（零正则）；BOM 对围栏不可见（与 server 同款口径）。"""
+    if text.startswith("\ufeff"):
+        text = text[1:]
     lines = text.split("\n")
     if not lines or lines[0].strip() != "---":
-        return None, text
+        return None
     for i in range(1, len(lines)):
         if lines[i].strip() in ("---", "..."):
+            return lines, i
+    return None  # unterminated fence → treat as body
+
+
+def _is_machine_line(line: str) -> bool:
+    """顶层冻结字段行（``archive_sha: ...`` 形）。缩进（嵌套）行是用户内容；
+    键 = 首个冒号前的文本去空白，精确匹配——零正则、无前缀含糊。"""
+    if line[:1] in (" ", "\t"):
+        return False
+    head, sep, _ = line.partition(":")
+    return bool(sep) and head.strip() in FM_FIELDS
+
+
+def split_frontmatter(text: str) -> tuple[dict | None, str]:
+    """剥离 archive 戳（§3.5 五字段）——认两形态，字节保真是承重约束：
+
+    - **独立戳块**（legacy 形态 / 源文档无 frontmatter）：块内全是机插行 →
+      整块（含围栏）剥除；
+    - **合并块**（2026-12-08 合并语义）：只逐行摘除归档五字段行，用户行与
+      双围栏字节保留 → 余下文本 ≡ 仓库源（含其 frontmatter 块）→ 未编辑
+      副本的 vault_sha ≡ repo_sha。
+
+    无 ``archive_sha`` 的首块是用户自有内容，非机插：整体留在 body。
+    tags 机插行按 applier 现行形态落在 frontmatter 块内，随块一并剥除。
+    """
+    located = _split_leading_block(text)
+    if located is None:
+        return None, text
+    lines, close = located
+    try:
+        data = yaml.safe_load("\n".join(lines[1:close]))
+    except yaml.YAMLError:
+        return None, text
+    if not isinstance(data, dict) or "archive_sha" not in data:
+        return None, text
+    machine = [i for i in range(1, close) if _is_machine_line(lines[i])]
+    user = [i for i in range(1, close)
+            if not _is_machine_line(lines[i]) and lines[i].strip()]
+    if user:
+        # 合并块：只摘机插行，用户字节保留
+        drop = set(machine)
+        return data, "\n".join(ln for i, ln in enumerate(lines) if i not in drop)
+    # 独立戳块（legacy 形态）：整块剥除
+    return data, "\n".join(lines[close + 1:])
+
+
+def merge_frontmatter(text: str, stamp_block: str) -> str:
+    """写面合并入口（2026-12-08 用户裁决）：归档戳不得另起一块挤占文档既有
+    frontmatter——有合法首块 → 戳字段行插入**闭合围栏之前**（用户行与双围栏
+    字节不动；YAML 同名键后值优先，戳字段压得住用户撞名键）；无块/畸形块 →
+    戳块原样前置（独立块形态）。字节保真承重：``split_frontmatter`` 只摘五
+    字段行即还原 ``text`` → 未编辑副本 vault_sha ≡ repo_sha。"""
+    bom = ""
+    body = text
+    if body.startswith("\ufeff"):
+        bom, body = "\ufeff", body[1:]
+    lines = body.split("\n")
+    stamp_lines = stamp_block.split("\n")
+    s_open = next((i for i, ln in enumerate(stamp_lines)
+                   if ln.rstrip() == "---"), None)
+    s_close = (next((i for i in range(s_open + 1, len(stamp_lines))
+                     if stamp_lines[i].rstrip() in ("---", "...")), None)
+               if s_open is not None else None)
+    fields = stamp_lines[s_open + 1:s_close] if (s_open is not None
+                                                 and s_close is not None) else []
+    if lines and lines[0].strip() == "---" and fields:
+        close = next((i for i in range(1, len(lines))
+                      if lines[i].strip() in ("---", "...")), None)
+        if close is not None:
             try:
-                data = yaml.safe_load("\n".join(lines[1:i]))
+                data = yaml.safe_load("\n".join(lines[1:close]))
             except yaml.YAMLError:
-                return None, text
-            if isinstance(data, dict) and "archive_sha" in data:
-                return data, "\n".join(lines[i + 1:])
-            return None, text
-    return None, text  # unterminated block → treat as body
+                data = None
+            if isinstance(data, dict):
+                merged = lines[:1] + fields + lines[1:close] + lines[close:]
+                return bom + "\n".join(merged)
+    # 无可用首块 → 独立戳块原样前置（BOM 保持在首位：归一化只剥首位 BOM）
+    return bom + stamp_block + body
 
 
 def classify(repo_sha: str, fm: dict | None, vault_sha: str | None) -> str:
@@ -216,8 +289,12 @@ def offline_apply(target: Target, items: list[Item], vault_dir: Path,
         try:
             body = item.src.read_text(encoding="utf-8")
             vp.parent.mkdir(parents=True, exist_ok=True)
-            vp.write_text(build_frontmatter(item.sha, target.name, rev, today) + body,
-                          encoding="utf-8")
+            # 戳并入仓库源自带 frontmatter（2026-12-08 用户裁决：不挤占成
+            # 第二块）；源无块 → 戳块原样前置（现状形态）。
+            vp.write_text(
+                merge_frontmatter(
+                    body, build_frontmatter(item.sha, target.name, rev, today)),
+                encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
             LOG.warning("离线写入失败 %s：%s", item.dst, e)
             failures += 1

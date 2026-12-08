@@ -874,6 +874,104 @@ def test_cli_offline_verbose_hash_pairs(tmp_path, monkeypatch, capsys):
     assert f"（vault {old_sha} ≠ 仓库 {repo_sha}）" in out
 
 
+# ── frontmatter 合并（2026-12-08 用户裁决：戳并入既有块，不挤占） ─────────
+
+FM_DOC = (
+    "---\n"
+    "title: 旧方案\n"
+    "tags: [rfc]\n"
+    "---\n"
+    "\n"
+    "# 旧方案\n"
+    "\n"
+    "正文。\n"
+)
+FM_DOC_BODY = "\n# 旧方案\n\n正文。\n"
+
+
+def _fm_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    (repo / "docs" / "plan.md").write_bytes(FM_DOC.encode("utf-8"))
+    (repo / "archive.manifest.yaml").write_text(
+        "name: md-repo\nmappings:\n"
+        "  - {src: docs, dst: 1-项目/md-repo/docs}\n", encoding="utf-8")
+    return repo
+
+
+def test_cli_offline_merges_stamp_into_existing_frontmatter(
+        tmp_path, monkeypatch, capsys):
+    """用户裁决钉（离线写面）：归档已有 frontmatter 的文档 → 顶部单一块
+    同时含用户字段与归档五字段；用户块不挤占成第二块；正文逐字节不变。"""
+    repo = _fm_repo(tmp_path)
+    vault = tmp_path / "vault"
+    monkeypatch.setattr(ca.httpx, "Client",
+                        lambda *a, **k: pytest.fail("offline must not touch network"))
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--offline", "--all", "--yes"])
+    assert code == 0
+    dst = vault / "1-项目" / "md-repo" / "docs" / "plan.md"
+    text = dst.read_bytes().decode("utf-8")
+    from server.services.archive import parse_frontmatter  # 同源断言工具
+    fm, body = parse_frontmatter(text)
+    assert set(fm) == {"title", "tags", "archive_sha", "archive_repo",
+                       "archive_git", "archive_date", "archive_frozen"}
+    assert fm["archive_sha"] == ca.archive_sha(FM_DOC.encode("utf-8"))
+    assert not body.startswith("---")              # 不挤占
+    assert body == FM_DOC_BODY                     # 正文逐字节不变
+    capsys.readouterr()                            # 清空首跑输出
+
+    # 飞轮闭环：复查合并副本 → uptodate（strip 只摘归档字段，哈希不变量）
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--status", "--offline"])
+    assert code == 0
+    assert "✓ 1 已是最新" in capsys.readouterr().out
+
+
+def test_cli_offline_legacy_stamped_copy_with_user_fm_uptodate(
+        tmp_path, monkeypatch, capsys):
+    """legacy 兼容：旧写形态（独立戳块挤在用户 frontmatter 文档前）仍被
+    剥除并判定 uptodate——存量副本不被噎住，不迁移。"""
+    from client.archive_cli import build_frontmatter
+    repo = _fm_repo(tmp_path)
+    vault = tmp_path / "vault"
+    dst = vault / "1-项目" / "md-repo" / "docs" / "plan.md"
+    dst.parent.mkdir(parents=True)
+    stamp = build_frontmatter(ca.archive_sha(FM_DOC.encode("utf-8")),
+                              "md-repo", "abc1234", "2026-12-01")
+    dst.write_bytes((stamp + FM_DOC).encode("utf-8"))
+    monkeypatch.setattr(ca.httpx, "Client",
+                        lambda *a, **k: pytest.fail("offline must not touch network"))
+    code = cli_main(["-c", _write_cli_config(tmp_path, repo, vault),
+                     "--target", "md-repo", "--status", "--offline"])
+    assert code == 0
+    assert "✓ 1 已是最新" in capsys.readouterr().out
+
+
+def test_strip_parity_client_server_two_shapes():
+    """双实现 parity 钉：client ``split_frontmatter`` ↔ server
+    ``strip_archive_layer`` 对合并/legacy/非归档块判定与剥离逐字节一致
+    （卡① 对表钉的合并形态延伸；双实现各一份是架构约束，parity 靠钉）。"""
+    from client.archive_cli import split_frontmatter
+    from server.services import archive as sac
+    stamp = sac.render_frontmatter("aaaaaaaaaaaa", "md-repo", "abc", "2026-12-01")
+    samples = [
+        sac.merge_frontmatter(FM_DOC, stamp),       # 合并形态
+        stamp + FM_DOC,                             # legacy 堆叠形态
+        FM_DOC,                                     # 纯用户块（非机插）
+        "body only\n",                              # 无块
+        "---\narchive_sha: aaaa\n---\nbody\n",     # 部分戳块（手改形态）
+        "\ufeff---\narchive_sha: \"aaaaaaaaaaaa\"\n---\nbody\n",  # BOM
+    ]
+    for text in samples:
+        s_fm, s_body = sac.strip_archive_layer(text)
+        c_fm, c_body = split_frontmatter(text)
+        assert (s_fm is None) == (c_fm is None), text
+        assert s_body == c_body, text
+        if s_fm is not None:
+            assert s_fm == c_fm, text
+
+
 def test_reason_wording_identical_both_ends():
     """reason 双端逐字一致（server /plan ↔ CLI 离线链），且零内部字段名。"""
     from server.services.archive import _verdict_reason

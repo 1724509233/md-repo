@@ -182,16 +182,107 @@ def insert_frontmatter(body: str, fm_block: str) -> str:
     return fm_block + body
 
 
+def merge_frontmatter(text: str, stamp_block: str) -> str:
+    """Write-side merge entry (2026-12-08 用户裁决): the archive stamp must
+    NOT squeeze the document's own frontmatter into a second block.
+
+    - ``text`` has a leading well-formed frontmatter block (same acceptance
+      as :func:`parse_frontmatter`: BOM invisible, fence line-equality, YAML
+      mapping, terminated) → the stamp's field lines are inserted **before
+      the closing fence**; user lines and both fences keep their bytes, and
+      YAML last-wins keeps the stamp authoritative even against colliding
+      user keys.
+    - no block / malformed block → prepend the stamp block verbatim (the
+      standalone shape — docs without frontmatter, and the legacy form).
+
+    Byte fidelity is load-bearing (§3.5): :func:`strip_archive_layer` removes
+    exactly the frozen field lines from the merged block, so the remainder is
+    byte-equal to ``text`` → an unedited copy's vault_sha ≡ repo_sha.
+    ``stamp_block`` must be :func:`render_frontmatter` output (LF, ``---``
+    fences) — internal coupling, same module.
+    """
+    bom = ""
+    body = text
+    if body.startswith("\ufeff"):
+        bom, body = "\ufeff", body[1:]
+    lines = body.split("\n")
+    stamp_lines = stamp_block.split("\n")
+    s_open = next((i for i, ln in enumerate(stamp_lines)
+                   if ln.rstrip() == "---"), None)
+    s_close = (next((i for i in range(s_open + 1, len(stamp_lines))
+                     if stamp_lines[i].rstrip() in ("---", "...")), None)
+               if s_open is not None else None)
+    fields = stamp_lines[s_open + 1:s_close] if (s_open is not None
+                                                 and s_close is not None) else []
+    if lines and lines[0].rstrip() == "---" and fields:
+        close = next((i for i in range(1, len(lines))
+                      if lines[i].rstrip() in ("---", "...")), None)
+        if close is not None:
+            import yaml
+            try:
+                data = yaml.safe_load("\n".join(lines[1:close]))
+            except yaml.YAMLError:
+                data = None
+            if isinstance(data, dict):
+                merged = lines[:1] + fields + lines[1:close] + lines[close:]
+                return bom + "\n".join(merged)
+    # no usable leading block → standalone stamp block, verbatim prepend
+    # (BOM stays leading: normalization strips it only at position 0)
+    return bom + stamp_block + body
+
+
+def _is_machine_line(line: str) -> bool:
+    """True for a top-level frozen-field line (``archive_sha: ...`` shape).
+    Indented (nested) lines are user content; the key is the exact text
+    before the first colon, whitespace-stripped — zero regex, no prefix
+    slop (``archive_shafoo:`` is NOT a machine line)."""
+    if line[:1] in (" ", "\t"):
+        return False
+    head, sep, _ = line.partition(":")
+    return bool(sep) and head.strip() in FRONTMATTER_FIELDS
+
+
 def strip_archive_layer(text: str) -> tuple[dict | None, str]:
-    """Strip the archive frontmatter block (the one carrying ``archive_sha``)
-    — the vault body ≡ repo body (§3.5 剥离集). A frontmatter block WITHOUT
-    ``archive_sha`` is the user's own content, NOT machine-inserted: it
-    stays part of the body. (Tags machine-lines: the v15 conveyor inserts
-    none, so the tags term of the strip set is vacuously satisfied here.)"""
-    fm, body = parse_frontmatter(text)
-    if fm is not None and "archive_sha" in fm:
-        return fm, body
-    return None, text
+    """Strip the archive stamp (§3.5 剥离集) — BOTH shapes, byte fidelity is
+    load-bearing (§3.5 哈希不变量):
+
+    - **standalone stamp block** (legacy shape, and docs without their own
+      frontmatter): every interior line is a machine line → the whole block
+      (fences included) goes away;
+    - **merged block** (2026-12-08 merge semantics): only the frozen field
+      lines are removed, line by line; user lines and both fences keep their
+      bytes → the remainder ≡ the repo source *including* its frontmatter
+      block → an unedited copy's vault_sha ≡ repo_sha.
+
+    A frontmatter block WITHOUT ``archive_sha`` is the user's own content,
+    NOT machine-inserted: it stays part of the body. (Tags machine-lines: the
+    v15 conveyor inserts none, so the tags term of the strip set is vacuously
+    satisfied here.)"""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    lines = text.split("\n")
+    if not lines or lines[0].rstrip() != "---":
+        return None, text
+    close = next((i for i in range(1, len(lines))
+                  if lines[i].rstrip() in ("---", "...")), None)
+    if close is None:
+        return None, text  # unterminated fence: not frontmatter
+    import yaml
+    try:
+        fm = yaml.safe_load("\n".join(lines[1:close]))
+    except yaml.YAMLError:
+        return None, text
+    if not isinstance(fm, dict) or "archive_sha" not in fm:
+        return None, text
+    machine = [i for i in range(1, close) if _is_machine_line(lines[i])]
+    user = [i for i in range(1, close)
+            if not _is_machine_line(lines[i]) and lines[i].strip()]
+    if user:
+        # merged block: drop ONLY the machine lines, keep user bytes
+        drop = set(machine)
+        return fm, "\n".join(ln for i, ln in enumerate(lines) if i not in drop)
+    # standalone stamp block (legacy shape): whole block goes
+    return fm, "\n".join(lines[close + 1:])
 
 
 # ── Planner half: the verdict chain (§3.5 three-hash triangle) ────────────
@@ -469,13 +560,18 @@ def _apply_item(index_conn, ledger_conn, vault_dir: Path, target: str,
         computed, target, git_rev or "unknown", date.today().isoformat(),
     )
     if verdict == VERDICT_FRONTMATTER_FILL:
-        # 正文零改动: prepend the block onto the raw vault text verbatim
-        # (the existing body's bytes — line endings / BOM — are NOT touched).
-        new_text = fm_block + (_read_vault_text(vault_dir, dst) or "")
+        # 正文零改动: the stamp MERGES into the vault copy's existing
+        # frontmatter block when it has one (2026-12-08 用户裁决 — 不挤占成
+        # 第二块), no block → verbatim prepend. The user content's bytes
+        # (line endings / BOM) are NOT touched.
+        new_text = merge_frontmatter(_read_vault_text(vault_dir, dst) or "",
+                                     fm_block)
     else:
         # overwrite classes: the mirror body is the normalized form (the
-        # canonical shape the hash is defined over → idempotent uptodate).
-        new_text = fm_block + normalize_text(content)
+        # canonical shape the hash is defined over → idempotent uptodate);
+        # a repo source carrying its own frontmatter gets the stamp merged
+        # into THAT block (single leading block, body bytes preserved).
+        new_text = merge_frontmatter(normalize_text(content), fm_block)
     new_bytes = new_text.encode("utf-8")
     fp = vault_dir / dst
     try:

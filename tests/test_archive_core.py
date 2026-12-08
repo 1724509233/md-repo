@@ -145,6 +145,125 @@ def test_parse_frontmatter_malformed_is_body():
     assert fm is None and body == "---\n- just\n- a list\n---\nx"
 
 
+# ── frontmatter 合并（2026-12-08 用户裁决：戳并入既有块，不挤占） ─────────
+
+USER_FM_OPEN = ("---\n"
+                "title: 旧方案\n"
+                "tags: [rfc, superseded]\n"
+                'superseded_by: "[[新方案]]"\n'
+                "---\n")
+USER_FM_BODY = "\n# 旧方案\n\n正文第一段。\n"
+USER_FM_DOC = USER_FM_OPEN + USER_FM_BODY
+USER_FM_KEYS = {"title", "tags", "superseded_by"}
+FM_SHA = ac.content_sha(USER_FM_DOC)
+
+
+def _stamp(sha=FM_SHA):
+    return ac.render_frontmatter(sha, TARGET, "unknown", "2026-12-01")
+
+
+def test_merge_frontmatter_single_block_no_squeeze():
+    """用户裁决钉：归档已有 frontmatter 的文档 → 顶部单一块同时含用户字段
+    与归档五字段；用户块不被挤占成第二块；正文逐字节不变。"""
+    text = ac.merge_frontmatter(USER_FM_DOC, _stamp())
+    fm, body = ac.parse_frontmatter(text)
+    assert set(fm) == USER_FM_KEYS | set(ac.FRONTMATTER_FIELDS)
+    assert fm["archive_sha"] == FM_SHA
+    assert not body.startswith("---")            # 用户块没有挤占成第二块
+    assert body == USER_FM_BODY                  # 正文逐字节不变
+
+
+def test_merge_frontmatter_without_user_block_prepends():
+    """用户无块 → 戳块独立（= 现状形态，legacy 兼容）。"""
+    text = ac.merge_frontmatter(BODY, _stamp())
+    assert text == _stamp() + BODY
+    fm, body = ac.parse_frontmatter(text)
+    assert set(fm) == set(ac.FRONTMATTER_FIELDS)
+    assert body == BODY
+
+
+def test_merge_frontmatter_crlf_user_block_bytes_untouched():
+    doc = "---\r\ntitle: T\r\n---\r\nbody\r\n"
+    text = ac.merge_frontmatter(doc, _stamp())
+    fm, body = ac.parse_frontmatter(text)
+    assert fm["title"] == "T" and "archive_sha" in fm
+    assert body == "body\r\n"                    # 用户字节（CRLF）原样保留
+
+
+def test_strip_merged_block_field_level_byte_exact():
+    """§3.5 哈希不变量钉：strip 只摘归档五字段行，余下文本与原含用户块
+    文本逐字节相等 → 未编辑副本 vault_sha ≡ repo_sha。"""
+    fm, body = ac.strip_archive_layer(ac.merge_frontmatter(USER_FM_DOC, _stamp()))
+    assert fm is not None and fm["archive_sha"] == FM_SHA
+    assert fm["title"] == "旧方案"               # 用户键与戳键同源可见
+    assert body == USER_FM_DOC                   # 字节保真 → 哈希对账成立
+
+
+def test_verdict_chain_merged_copy_triangle():
+    """判定链钉（合并形态）：未编辑 → uptodate；用户改正文 → tampered；
+    仓库前移 → outdated（归档飞轮判定不因合并破坏）。"""
+    merged = ac.merge_frontmatter(USER_FM_DOC, _stamp())
+    assert ac.classify(FM_SHA, merged)[0] == "uptodate"
+    edited = merged.replace("正文第一段。", "正文第一段手改。")
+    assert ac.classify(FM_SHA, edited)[0] == "tampered"
+    moved = USER_FM_DOC.replace("正文第一段。", "正文第一段仓库更新。")
+    assert ac.classify(ac.content_sha(moved), merged)[0] == "outdated"
+
+
+def test_legacy_stacked_shape_still_strips_and_classifies():
+    """legacy 兼容钉：旧写形态（独立戳块挤在用户 frontmatter 文档前——
+    vault 存量副本形态）仍整块剥除、判定正确，不迁移存量。"""
+    legacy = _stamp() + USER_FM_DOC
+    fm, body = ac.strip_archive_layer(legacy)
+    assert fm is not None and body == USER_FM_DOC
+    assert ac.classify(FM_SHA, legacy)[0] == "uptodate"
+
+
+def test_apply_missing_merges_stamp_into_repo_frontmatter(db_conn, ledger_conn,
+                                                          vault_dir):
+    """server apply 钉：仓库源带 frontmatter → 写入库副本为单一合并块。"""
+    dst = "1-项目/md-repo/specs/plan.md"
+    res = _apply(db_conn, ledger_conn, vault_dir,
+                 [{"dst": dst, "content": USER_FM_DOC, "sha": FM_SHA}])
+    assert res["results"][0]["status"] == "written"
+    text = (vault_dir / dst).read_bytes().decode()
+    fm, body = ac.parse_frontmatter(text)
+    assert set(fm) == USER_FM_KEYS | set(ac.FRONTMATTER_FIELDS)
+    assert not body.startswith("---")            # 不挤占
+    assert body == USER_FM_BODY                  # 正文不变
+
+
+def test_apply_frontmatter_fill_merges_into_vault_user_block(
+        db_conn, ledger_conn, vault_dir):
+    """fill 路径同款合并语义：vault 已有用户块（手工拷贝、内容一致）→
+    并入不挤占；快照豁免不变。"""
+    dst = "1-项目/md-repo/specs/plan.md"
+    (vault_dir / "1-项目/md-repo/specs").mkdir(parents=True)
+    (vault_dir / dst).write_bytes(USER_FM_DOC.encode())
+    res = _apply(db_conn, ledger_conn, vault_dir,
+                 [{"dst": dst, "content": USER_FM_DOC, "sha": FM_SHA}])
+    assert res["results"][0]["status"] == "written"
+    assert res["results"][0]["snapshot"] is None       # fill 豁免
+    text = (vault_dir / dst).read_bytes().decode()
+    fm, body = ac.parse_frontmatter(text)
+    assert set(fm) == USER_FM_KEYS | set(ac.FRONTMATTER_FIELDS)
+    assert body == USER_FM_BODY
+    assert ac.classify(FM_SHA, text)[0] == "uptodate"  # 写后收敛
+
+
+def test_apply_merged_doc_reapply_skipped_uptodate(db_conn, ledger_conn,
+                                                   vault_dir):
+    """飞轮闭环钉：合并写入后再投递同一仓库源 → skipped_uptodate
+    （strip 只摘归档字段 → vault_sha ≡ repo_sha）。"""
+    dst = "1-项目/md-repo/specs/plan.md"
+    item = {"dst": dst, "content": USER_FM_DOC, "sha": FM_SHA}
+    first = _apply(db_conn, ledger_conn, vault_dir, [item])
+    assert first["results"][0]["status"] == "written"
+    ledger._registry.clear()
+    res = _apply(db_conn, ledger_conn, vault_dir, [item], batch="b2")
+    assert res["results"][0]["status"] == "skipped_uptodate"
+
+
 # ── verdict chain (§3.5 three-hash triangle, six states) ──────────────────
 
 V_EDITED = "vault edited\n"
