@@ -285,7 +285,9 @@ def _mcp_log_recall(query: str, tier: str, results: list) -> None:
 
 def _mcp_search(vault_dir: Path, query: str, top_k: int = 5,
                 expand: bool = True, recall: str = "strict",
-                privacy_dirs: tuple[str, ...] = ()) -> str:
+                privacy_dirs: tuple[str, ...] = (),
+                include_superseded: bool = True,
+                include_invalidated: bool = False) -> str:
     """The MCP channel's search_docs body: segments-based search + recall
     ledger (P0 L5). The ledger write is fail-open (telemetry never breaks
     the response); zero-hit searches are ledgered too — the failed-recall
@@ -300,11 +302,26 @@ def _mcp_search(vault_dir: Path, query: str, top_k: int = 5,
     同口径回提示串而非裸 raise——ValueError 经 FastMCP 包成无上下文的
     "Error executing tool search_docs"，调用端 agent 无法自纠只能崩轮。
     搜索未执行，不记台账（与 fts_syntax_error 同约定）。
+
+    取代消费（spec §5「MCP 同源生效」）：与 agent 面 search_docs 完全同序、
+    共用同一套 helper（supersession.py 唯一 import 源，禁止通道各写一份）
+    ——台账记**原始**结果 → 批量状态 → invalidated 硬过滤 →
+    include_superseded 剔除 → 空检查单点（两道过滤之后，全空态走 no-match，
+    杜绝 <results count="0"> 退化形态）→ 稳定降档 → XML 装配（<supersession>
+    首子元素）。
     """
     import html as _html
 
     from server.ai import rag_search
+    from server.vault.db.conn import get_index_conn
     from server.vault.db.segments_sql import RECALL_TIERS
+    from server.vault.orchestration.supersession import (
+        demote_results,
+        echo_line,
+        filter_invalidated,
+        resolve_chain,
+        supersession_states,
+    )
 
     if recall not in RECALL_TIERS:
         return invalid_recall_tier(recall)
@@ -318,11 +335,38 @@ def _mcp_search(vault_dir: Path, query: str, top_k: int = 5,
             return fts_syntax_error(query)
         raise
     _mcp_log_recall(query, recall, results)
+    # 取代消费（spec §5，红线 4 工具层正解）：台账已记**原始**结果——呈现层
+    # 降档/过滤不回头改账。conn 经模块句柄解析（_mcp_log_recall 同纪律——
+    # main() 已注册 stdio 进程自己的 conn）；None → states 空：helper 的
+    # fail-open 面（路径不在 states → 过滤/降档原样保留），零扰动。
+    conn = get_index_conn()
+    states = (supersession_states(conn, vault_dir,
+                                  [r["path"] for r in results])
+              if conn is not None else {})
+    # invalidated 硬过滤（include=True 时 helper 原样返回——返回值勿就地变更）
+    results = filter_invalidated(results, states,
+                                 include=include_invalidated)
+    if not include_superseded:
+        results = [r for r in results
+                   if not (states.get(r["path"]) is not None
+                           and states[r["path"]].superseded)]
+    # 空检查单点放两道过滤之后（T5 评审裁定序的严格超集）：零命中与过滤后
+    # 全空同走 no-match 文案（helper 契约：过滤后为空由调用方走文案）。
     if not results:
         return search_no_match(query)
+    # 确定性降档：被取代者沉底（不剔除——唯一细节仍可达）
+    results = demote_results(results, states)
     lines = [f'<results count="{len(results)}" query="{_html.escape(query, quote=False)}">']
     for r in results:
         lines.append(f'  <result path="{_html.escape(r["path"], quote=False)}" score="{r["score"]:.2f}">')
+        st = states.get(r["path"])
+        if st is not None and st.superseded:
+            # 首子元素回显：措辞逐字来自 helper（echo_line/resolve_chain
+            # display），勿手拼；html.escape 同既有形态（quote=False）。
+            chain = resolve_chain(conn, vault_dir, r["path"])
+            echo = f"{echo_line(st)}｜链：{chain['display']}"
+            lines.append(
+                f'    <supersession>{_html.escape(echo, quote=False)}</supersession>')
         for seg in r["segments"]:
             heading = _html.escape(seg["heading_path"], quote=False) if seg["heading_path"] else ""
             kind = seg["kind"]
@@ -334,6 +378,61 @@ def _mcp_search(vault_dir: Path, query: str, top_k: int = 5,
         lines.append('  </result>')
     lines.append('</results>')
     return "\n".join(lines)
+
+
+def _mcp_read(vault_dir: Path, path: str, include_invalidated: bool = False) -> str:
+    """The MCP channel's read_doc body: full-content read + supersession
+    consumption (spec §5「MCP 同源生效」) — the same helpers as the agent
+    surface (``server/agent/tools/read_doc.py``), no per-channel copy.
+
+    invalidated verdict is dual-path (T6 语义分离): files row first (index
+    projection), no row / conn unwired → 盘上法源重读
+    (``invalidated_on_disk`` fallback——读面不信缓存). Default excludes with
+    the agent surface's verbatim message (``ReadDocTool.invalidated_excluded``
+    ——消息唯一构建源，防文案漂移); ``include_invalidated=True`` reads it
+    explicitly + invalidated notice line. Supersession echo line is isomorphic
+    to T6: ``[echo_line] 链：{display}`` inserted after the File header
+    (裁决④：取代不剔除——唯一细节仍可达).
+
+    conn resolves via the module handle (``_mcp_log_recall`` 同纪律——
+    ``main()`` 已注册 stdio 进程自己的 conn；not-found hint 用同一句柄，
+    main() 注册的即同一 conn); None → states 空 → echo fail-open.
+    """
+    from server.vault.db.conn import get_index_conn
+    from server.vault.db.file_index import get_invalidated_flags
+    from server.vault.orchestration.supersession import (
+        echo_line,
+        invalidated_on_disk,
+        resolve_chain,
+        supersession_states,
+    )
+
+    fp = vault_dir / path
+    conn = get_index_conn()
+    if not fp.is_file():
+        return _read_doc_tool._file_not_found_hint(path, conn)
+    # invalidated 裁决双路径（T6 同构）：files 行先（索引投影），无行/conn
+    # 未接线 → 盘上法源重读（读面不信缓存）。
+    row_flag = (get_invalidated_flags(conn, [path]).get(path)
+                if conn is not None else None)
+    invalidated = (row_flag if row_flag is not None
+                   else invalidated_on_disk(vault_dir, path))
+    if invalidated and not include_invalidated:
+        return ReadDocTool.invalidated_excluded()
+    content = fp.read_bytes().decode("utf-8", errors="replace")
+    # 取代回显（裁决④）：措辞逐字来自 helper（echo_line + resolve_chain
+    # display），勿手拼；conn 未接线 → 无 states，回显 fail-open
+    # （search_docs 同形态）。
+    notices: list[str] = []
+    if invalidated:
+        notices.append("[已标记失效（invalidated_at）]")
+    if conn is not None:
+        st = supersession_states(conn, vault_dir, [path])[path]
+        if st.superseded:
+            chain = resolve_chain(conn, vault_dir, path)
+            notices.append(f"[{echo_line(st)}] 链：{chain['display']}")
+    notice_block = "".join(f"\n{n}" for n in notices)
+    return f"File: {path} ({len(content)} chars){notice_block}\n\n{content}"
 
 
 def main():
@@ -431,10 +530,15 @@ def main():
                                privacy=privacy)
     
     @mcp.tool()
-    async def search_docs(query: str, top_k: int = 5, expand: bool = True, recall: str = "strict") -> str:
-        """Search vault documents by keyword using segments-based FTS5 + jieba. Returns XML-structured results with file paths, scores, and segment content. recall: strict (maximal keywords in one section), near (keywords within 5 words in one section), relaxed (keywords may span sections of the same doc), fuzzy (partial/prefix match, OR semantics)."""
+    async def search_docs(query: str, top_k: int = 5, expand: bool = True,
+                          recall: str = "strict",
+                          include_superseded: bool = True,
+                          include_invalidated: bool = False) -> str:
+        """Search vault documents by keyword using segments-based FTS5 + jieba. Returns XML-structured results with file paths, scores, and segment content. recall: strict (maximal keywords in one section), near (keywords within 5 words in one section), relaxed (keywords may span sections of the same doc), fuzzy (partial/prefix match, OR semantics). include_superseded: True (default) keeps documents superseded by newer ones but demotes them below current docs with a supersession echo; False excludes them. include_invalidated: False (default) hard-filters documents marked invalidated_at; True recalls them like normal results."""
         return _mcp_search(vault_dir, query, top_k=top_k, expand=expand, recall=recall,
-                           privacy_dirs=privacy.dirs)
+                           privacy_dirs=privacy.dirs,
+                           include_superseded=include_superseded,
+                           include_invalidated=include_invalidated)
     
     @mcp.tool()
     async def get_related_docs(path: str, hops: int = 1) -> str:
@@ -475,16 +579,12 @@ def main():
         return f"Related documents for {path}:\n" + "\n".join(lines)
     
     @mcp.tool()
-    async def read_doc(path: str) -> str:
-        """Read the full content of a markdown document in the vault."""
+    async def read_doc(path: str, include_invalidated: bool = False) -> str:
+        """Read the full content of a markdown document in the vault. include_invalidated: False (default) excludes documents marked invalidated_at with an error; True reads them with an invalidated notice line."""
         error = validate_tool_call("read_doc", {"path": path}, MCP_POLICY)
         if error:
             return error
-        fp = vault_dir / path
-        if not fp.is_file():
-            return _read_doc_tool._file_not_found_hint(path, db_conn)
-        content = fp.read_bytes().decode("utf-8", errors="replace")
-        return f"File: {path} ({len(content)} chars)\n\n{content}"
+        return _mcp_read(vault_dir, path, include_invalidated=include_invalidated)
     
     @mcp.tool()
     async def write_doc(path: str, content: str) -> str:

@@ -500,3 +500,137 @@ def test_read_doc_files_row_absent_disk_fallback(db_conn, vault_dir):
     assert out == ("Error: document marked invalidated — excluded by default "
                    "on the agent surface. Pass include_invalidated=true to "
                    "read it explicitly.")
+
+
+# ── MCP 同源接线（spec §5「MCP 同源生效」；Task 7）────────────────────────
+# 直调模块级 _mcp_search/_mcp_read（conn 经 db_conn 夹具注册的模块句柄）；
+# 同源钉 = 与 agent 面同输入比同降档序/同回显 + 文案唯一构建源逐字比对。
+
+def _supersession_line(out: str, path: str) -> str:
+    """``<result>`` 块内 ``<supersession>`` 行（首子元素位）——两面逐字比对用。"""
+    block = _result_block(out, path)
+    body = [ln for ln in block.splitlines() if ln.strip()][1:]  # [0] = <result 开标签
+    ss = [ln for ln in body if ln.strip().startswith("<supersession>")]
+    assert len(ss) == 1, f"{path}: expected exactly one <supersession> line"
+    return ss[0]
+
+
+def test_mcp_search_same_demotion_and_echo(db_conn, vault_dir):
+    from server.mcp_server import _mcp_search
+
+    # 同源钉（spec §5「MCP 同源生效」——禁止通道各写一份）：与 agent 面
+    # 同输入 → 同降档序 + 同 <supersession> 子元素（首子元素、措辞逐字一致）。
+    _superseded_pair(db_conn, vault_dir)
+    tool = SearchDocsTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    agent_out = tool.call({"query": "quantum flux"}, ctx)
+    mcp_out = _mcp_search(vault_dir, "quantum flux")
+
+    # 同降档序：被取代者沉底、组内 score 原序（old 原始分高——真重排非天然序）
+    assert _result_order(agent_out) == ["new.md", "old.md"]
+    assert _result_order(mcp_out) == _result_order(agent_out)
+    scores = dict(re.findall(r'<result path="([^"]+)" score="([\d.]+)"', mcp_out))
+    assert float(scores["old.md"]) > float(scores["new.md"])
+    # 同 <supersession>：被取代 <result> 的首子元素，两面逐字一致
+    mcp_block = _result_block(mcp_out, "old.md")
+    mcp_body = [ln for ln in mcp_block.splitlines() if ln.strip()][1:]
+    assert mcp_body[0].lstrip().startswith("<supersession>")   # 首子元素位
+    agent_ss = _supersession_line(agent_out, "old.md")
+    mcp_ss = _supersession_line(mcp_out, "old.md")
+    assert mcp_ss == agent_ss
+    # 措辞逐字来自 helper（echo_line + resolve_chain display），勿手拼
+    assert "已被 new.md 取代（2026-12-01）｜链：old.md → new.md（现行）" in mcp_ss
+    # 未被取代的结果无 <supersession>（两面一致）
+    assert "<supersession>" not in _result_block(mcp_out, "new.md")
+
+
+def test_mcp_search_invalidated_excluded(db_conn, vault_dir):
+    from server.mcp_server import _mcp_search
+
+    # invalidated 硬过滤两面同口径（红线 4 工具层正解——不靠提示词）：
+    # 默认剔除；include_invalidated=True 显式召回。
+    _doc(db_conn, vault_dir, "live.md",
+         "# Live note\n\nquantum flux stable calibration\n")
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n"
+         "# Dead note\n\nquantum flux dead calibration quantum flux\n",
+         files_row=True)
+    out = _mcp_search(vault_dir, "quantum flux")
+    assert _result_order(out) == ["live.md"]
+    assert "dead.md" not in out
+    out2 = _mcp_search(vault_dir, "quantum flux", include_invalidated=True)
+    assert set(_result_order(out2)) == {"live.md", "dead.md"}
+
+
+def test_mcp_search_include_superseded_false_excludes(db_conn, vault_dir):
+    from server.mcp_server import _mcp_search
+
+    # include_superseded=False 剔除被取代者（agent 面同形态）。
+    _superseded_pair(db_conn, vault_dir)
+    out = _mcp_search(vault_dir, "quantum flux", include_superseded=False)
+    assert _result_order(out) == ["new.md"]
+    assert "old.md" not in out
+    assert "<supersession>" not in out
+
+
+def test_mcp_search_all_filtered_returns_no_match(db_conn, vault_dir):
+    from server.mcp_server import _mcp_search
+
+    # 空检查单点（T5 评审裁定序的严格超集——放两道过滤之后）：唯一命中
+    # 文档 invalidated → 默认过滤后全空 → no-match 文案，
+    # 杜绝 <results count="0"> 退化形态。
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n# Dead\n\nquantum flux dead\n",
+         files_row=True)
+    out = _mcp_search(vault_dir, "quantum flux")
+    assert out == SearchDocsTool.search_no_match("quantum flux")
+    assert "<results" not in out
+
+
+def test_mcp_read_invalidated_excluded_and_flag_reads(db_conn, vault_dir):
+    from server.mcp_server import _mcp_read
+
+    # 排除文案与 T6 逐字一致（ReadDocTool.invalidated_excluded——消息唯一
+    # 构建源，防文案漂移）；flag 读取 → 显式读取 + 失效通知行（T6 同构）；
+    # files 无行 → 盘上法源 fallback（读面不信缓存，T6 钉同构）。
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n# Dead\n\nbody text\n",
+         files_row=True)
+    out = _mcp_read(vault_dir, "dead.md")
+    assert out == ReadDocTool.invalidated_excluded()
+    assert out == ("Error: document marked invalidated — excluded by default "
+                   "on the agent surface. Pass include_invalidated=true to "
+                   "read it explicitly.")
+    # include_invalidated=True：显式读取 + "[已标记失效（invalidated_at）]" 通知行
+    out2 = _mcp_read(vault_dir, "dead.md", include_invalidated=True)
+    lines = out2.splitlines()
+    assert lines[0].startswith("File: dead.md (")
+    assert lines[1] == "[已标记失效（invalidated_at）]"
+    assert "body text" in out2
+    # 盘上法源 fallback：files 无行（索引未播种）但 frontmatter 携 invalidated_at
+    _w(vault_dir, "unindexed.md",
+       "---\ninvalidated_at: 2026-12-01\n---\n# X\n")
+    assert _mcp_read(vault_dir, "unindexed.md") == ReadDocTool.invalidated_excluded()
+
+
+def test_mcp_read_superseded_notice(db_conn, vault_dir):
+    from server.mcp_server import _mcp_read
+
+    # 取代回显行与 T6 同构："[echo_line] 链：{display}" 插 File 头行后
+    # （措辞逐字来自 helper，勿手拼）；content 照旧（取代不剔除——裁决④）。
+    # new.md 先落盘（old 的解析目标）。
+    _doc(db_conn, vault_dir, "new.md", "# New\n\nfresh content\n")
+    _doc(db_conn, vault_dir, "old.md",
+         '---\nsuperseded_by: ["[[new.md]]"]\nsupersession_on: 2026-12-01\n---\n'
+         "# Old\n\nlegacy content line\n")
+    out = _mcp_read(vault_dir, "old.md")
+    lines = out.splitlines()
+    assert lines[0].startswith("File: old.md (")
+    assert lines[1] == _SUPERSEDED_ECHO
+    assert "legacy content line" in out
+    # 干净文档：无回显行插入，既有形态不变（File 头行 + content）
+    _doc(db_conn, vault_dir, "plain.md", "# Plain\n\nbody text\n")
+    out2 = _mcp_read(vault_dir, "plain.md")
+    lines2 = out2.splitlines()
+    assert lines2[0].startswith("File: plain.md (")
+    assert "已被" not in out2 and "已标记失效" not in out2
