@@ -284,3 +284,28 @@ def test_errata_card_body_is_ruling_first(vault_dir, ledger_conn):
     assert "摘录 A" in text
     # invariant 7：候选是待人署名的草稿——标注保留
     assert "candidate, by: consolidator" in text
+
+
+def test_merge_errata_more_than_eight_excerpts_no_index_error(vault_dir, ledger_conn):
+    """冗长矛盾不得压垮物化：摘录标签只有八位（``letters = "ABCDEFGH"``），
+    ``letters[i]`` 在第 9 条（index 8）越界 IndexError。前八条 A–H，第 9 条
+    起数字兜底（9、10、…）——物化绝不因合法（虽冗长）的载荷崩溃。"""
+    nine = [{"path": "notes/test.md", "quote": f"X is {v}"} for v in range(9)]
+    _merge_errata(ledger_conn, vault_dir, {
+        "payload": {
+            "target": "notes/test.md",
+            "contradiction": "nine-way disagreement on X",
+            "excerpts": nine,
+            "candidate": "X is 0",
+            "rationale": "the dates conflict",
+        },
+        "source_refs": ["notes/test.md"],
+        "actor": "consolidator",
+        "run_id": "batch-test",
+    })
+    text = (vault_dir / "index" / "errata" / "test.md").read_text(encoding="utf-8")
+    # 九条摘录全渲染：前八 A–H，第九条数字 9。
+    for tag in "ABCDEFGH":
+        assert f"摘录 {tag}" in text
+    assert "摘录 9" in text
+    assert text.count("摘录 ") == 9

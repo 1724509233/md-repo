@@ -470,7 +470,10 @@ def _merge_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
         label = str(e.get("label") or "").strip()
         quote = str(e["quote"]).strip()
         where = f"{path} {label}" if label else path
-        lines.append(f"摘录 {letters[i]}（{where}）：{quote}")
+        # 摘录编号：前八条 A–H；第 9 条起数字兜底（9、10、…）——裸
+        # letters[i] 会越界 IndexError，压垮合法（虽冗长）矛盾的物化。
+        tag = letters[i] if i < len(letters) else str(i + 1)
+        lines.append(f"摘录 {tag}（{where}）：{quote}")
     lines += ["", f"## 候选读法（candidate, by: {actor}）", candidate, "",
               "## 理由", rationale, ""]
 
