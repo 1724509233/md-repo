@@ -288,7 +288,7 @@ git commit -m "feat(index): supersession 纳入全量重建批——ensure_index
   - `PathState`（dataclass）：`superseded: bool`、`successors: list[tuple[str, str | None]]`（(继承人, 日期)）、`invalidated: bool`。
   - `supersession_states(conn, vault_dir, paths: list[str]) -> dict[str, PathState]` — 批量（search/曝光账用；files 无行 → invalidated 按 False，fail-open 注记在 docstring）。
   - `invalidated_on_disk(vault_dir, path) -> bool` — 单路径盘上前线 fallback（read_doc/MCP read 用：files 无行时重读 frontmatter `invalidated_at`）。
-  - `resolve_chain(conn, vault_dir, path) -> dict` — 从 path 顺边行走：`{"status": "ok"|"cycle"|"depth_cap", "display": str, "current": list[str]}`；环检测（visited 集）、深度上限 10、三闭合（终点 invalidated → display 以「（无现行权威——末端已失效）」收；端点盘上不存在 → 该端点标「（后继已删除）」；分叉 → 每分支全路径以「 ｜ 」连接，**分支次序重读法源 frontmatter 书写序**（单文件 `superseded_by` 列表序；跨文档分叉无法源序 → path 升序，确定性兜底）。
+  - `resolve_chain(conn, vault_dir, path) -> dict` — 从 path 顺边行走：`{"status": "ok"|"cycle"|"depth_cap", "display": str, "current": list[str]}`；环检测（visited 集）、深度上限 10、三闭合（终点 invalidated → display 以 spec §3 逐字「无现行权威（末端已失效）」收【2026-12-08 裁定：原 Interfaces 行破折号变体与 Global Constraints「照抄 spec」自相矛盾，spec 为 binding authority】；端点盘上不存在 → 该端点标「后继已删除」；分叉 → 每分支全路径以「 ｜ 」连接，**分支次序重读法源 frontmatter 书写序**（单文件 `superseded_by` 列表序；跨文档分叉无法源序 → path 升序，确定性兜底）。
   - `echo_line(state) -> str` — 单继承：`已被 X 取代（日期）`（日期 NULL → `日期未知`）；多继承：`已被 X（日期）、Y（日期）取代`。
   - `demote_results(results: list[dict], states) -> list[dict]` — 稳定分区：被取代者沉底，组内保持 score 原序（derived never outrank 先例的取代版；relatedness_rank.py:135 同哲学）。
   - `filter_invalidated(results: list[dict], states, include: bool) -> list[dict]` — include=False 剔除 invalidated 结果（**过滤后为空由调用方走 no-match 文案**）。
