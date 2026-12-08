@@ -8,6 +8,7 @@ import re
 
 import pytest
 
+from server.agent.tools.read_doc import ReadDocTool
 from server.agent.tools.search_docs import SearchDocsTool
 from server.agent.tools.tool import ToolContext
 from server.vault.db.file_index import upsert_file
@@ -413,3 +414,89 @@ def test_search_meta_paths_follow_final_order(db_conn, vault_dir):
     assert ctx.last_meta["paths"] == ["new.md", "old.md"]
     assert ctx.last_meta["paths"] == _result_order(out)
     assert ctx.last_meta["count"] == 2
+
+
+# ── read_doc 接线（agent 面；Task 6，spec §5 消费面）────────────────────
+
+_SUPERSEDED_ECHO = "[已被 new.md 取代（2026-12-01）] 链：old.md → new.md（现行）"
+
+
+def test_read_doc_superseded_notice_exact(db_conn, vault_dir):
+    # 取代回显：File 头行后插 "[已被 X 取代（日期）] 链：{display}"、<content> 前，
+    # content 照旧（取代不剔除——裁决④）。new.md 先落盘（old 的解析目标）。
+    _doc(db_conn, vault_dir, "new.md", "# New\n\nfresh content\n")
+    _doc(db_conn, vault_dir, "old.md",
+         '---\nsuperseded_by: ["[[new.md]]"]\nsupersession_on: 2026-12-01\n---\n'
+         "# Old\n\nlegacy content line\n")
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "old.md"}, ctx)
+    lines = out.splitlines()
+    assert lines[0].startswith("File: old.md (")
+    # 措辞逐字来自 helper（echo_line + resolve_chain display），勿手拼
+    assert lines[1] == _SUPERSEDED_ECHO
+    assert lines[2] == "<content>"
+    # 全文照旧返回（编号行，含 frontmatter）
+    assert "1: ---" in out
+    assert "legacy content line" in out
+    # ctx.last_meta 不动（paths 语义不变）
+    assert ctx.last_meta["paths"] == ["old.md"]
+    # 部分读分支（limit → 非 full 返回路径）同插
+    out2 = tool.call({"path": "old.md", "limit": 2}, ctx)
+    lines2 = out2.splitlines()
+    assert lines2[0].startswith("File: old.md (lines 1-2 of 7)")
+    assert lines2[1] == _SUPERSEDED_ECHO
+    assert lines2[2] == "<content>"
+
+
+def test_read_doc_clean_doc_no_notice(db_conn, vault_dir):
+    # 干净文档（无取代声明、无 invalidated）→ 无回显行插入
+    _doc(db_conn, vault_dir, "plain.md", "# Plain\n\nbody text\n")
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "plain.md"}, ctx)
+    lines = out.splitlines()
+    assert lines[0].startswith("File: plain.md (")
+    assert lines[1] == "<content>"          # 头行后直接 <content>
+    assert "已被" not in out and "已标记失效" not in out
+
+
+def test_read_doc_invalidated_error_exact(db_conn, vault_dir):
+    # 默认排除：错误文案逐字（spec §5 agent 面硬过滤——红线 4 工具层正解）
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n# Dead\n\nbody text\n",
+         files_row=True)
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "dead.md"}, ctx)
+    assert out == ("Error: document marked invalidated — excluded by default "
+                   "on the agent surface. Pass include_invalidated=true to "
+                   "read it explicitly.")
+
+
+def test_read_doc_invalidated_with_flag_reads_with_notice(db_conn, vault_dir):
+    # include_invalidated=True：显式读取 + "[已标记失效（invalidated_at）]" 头行
+    _doc(db_conn, vault_dir, "dead.md",
+         "---\ninvalidated_at: 2026-12-01\n---\n# Dead\n\nbody text\n",
+         files_row=True)
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "dead.md", "include_invalidated": True}, ctx)
+    lines = out.splitlines()
+    assert lines[0].startswith("File: dead.md (")
+    assert lines[1] == "[已标记失效（invalidated_at）]"
+    assert lines[2] == "<content>"
+    assert "body text" in out
+
+
+def test_read_doc_files_row_absent_disk_fallback(db_conn, vault_dir):
+    # 前线 fallback 钉：files 无行（索引未播种）但盘上 frontmatter 携
+    # invalidated_at → 仍默认排除（读面不信缓存；单路径面双路径裁决）
+    _w(vault_dir, "unindexed.md",
+       "---\ninvalidated_at: 2026-12-01\n---\n# X\n")
+    tool = ReadDocTool()
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
+    out = tool.call({"path": "unindexed.md"}, ctx)
+    assert out == ("Error: document marked invalidated — excluded by default "
+                   "on the agent surface. Pass include_invalidated=true to "
+                   "read it explicitly.")
