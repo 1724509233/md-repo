@@ -137,7 +137,7 @@ _Avoid_: readback、反馈注入（裸词）
 _Avoid_: related edge（用户层图谱边，另一物）、机器边（裸词）
 
 **errata**（v2.1，替代 correction）：
-加法式勘误卡：`index/errata/<stem>.md` 单槽（v2a；唯一文件名 `<stem>-p<record-id>.md` 归 v2b）；合规形态 = 只许 surface 矛盾 + 候选值（标注出处、人可改写）+ 单闸门（物化 = 确权，物化后系统只读、所有权归人）；覆盖保护 = 目标槽已有已物化卡时执行器拒收 + surface（D23/#C1，v2a 债单 #2）；消费 = 召回时原文 + 勘误并列呈现（v2b 接线），永不静默替换。
+加法式勘误卡：`index/errata/<stem>.md` 单槽（v2a；唯一文件名 `<stem>-p<record-id>.md` 归 v2b）；合规形态 = 只许 surface 矛盾 + 候选值（标注出处、人可改写）+ 单闸门（物化 = 确权）；**所有权 carve-out（§6.1）**：卡 frontmatter 身份字段（`target`/`section`/`errata_on`）机器保鲜可写（move 保鲜钩子只随目标文档移动改写 `target`，`section`/`errata_on` 值保留），**卡正文人所有**——「物化后系统只读」裁决收窄至正文；**保鲜降格（§6.3，不超诺）**：只「落账的 moved 行」保鲜——watcher 配对失败的移动（呈现为 delete+create）与文件夹级移动不产 moved 行、不保鲜（与 reference maintenance 同盲区），由哨兵巡检供料兜底；覆盖保护 = 目标槽已有已物化卡时执行器拒收 + surface（D23/#C1，v2a 债单 #2）；消费 = 召回时原文 + 勘误并列呈现（v2b 接线），永不静默替换。
 _Avoid_: correction（退役 v1 动词）、勘误卡（裸词，用 errata）
 
 **记忆化**：
