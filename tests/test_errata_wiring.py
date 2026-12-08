@@ -851,3 +851,195 @@ def test_errata_card_citation_grounded_after_read(vault_dir, db_conn, monkeypatc
     assert cites["notes/doc.md"]["grounded"] == "in_evidence"
     # 对照：未读文档 → ungrounded（判别力钉）
     assert cites["notes/other.md"]["grounded"] == "ungrounded"
+
+
+# ── Task 6: move 保鲜钩子（spec §6.3）───────────────────────────────────────
+#
+# target 文档移动 → 指向旧路径的勘误卡跟随（改写卡 frontmatter target → 新
+# 路径 + 同步 errata_index 投影）。钩子挂 apply_change moved 分支（move 落账
+# 后，与 _update_references/supersession_extract_file 同站位；relatedness 改写
+# 是单点先例）。卡改写前 register（归因——precedents 皆 DB 写，此钩子做文件
+# 写；watcher 消费恰好记一行归因行，无重复记账）。register 是**注入**的
+# ledger.register（orchestration ⊄ services 架构硬边——R5 基线恒空；consume/
+# record 把注册器传下来），钩子不反向 import。卡改写 = "modified" 事件，不再
+# 进 moved 钩子（递归安全）。保鲜承诺如实降格：只「落账的 moved 行」保鲜
+# （watcher 配对失败 / 文件夹级移动不保鲜——哨兵巡检兜底，不超诺）。
+
+from tests.conftest import simulate_consumer
+from server.services.ledger import register
+
+
+_FM_BLOCK_RE = re.compile(r"^---\s*\n.*?\n---", re.DOTALL)
+
+
+def _split_fm_body(text):
+    """frontmatter 块 / 正文切分（正文人所有——逐字节保持的断言基准）。"""
+    m = _FM_BLOCK_RE.match(text)
+    assert m is not None
+    return text[:m.end()], text[m.end():]
+
+
+def test_move_rewrites_card_target_and_syncs_projection(db_conn, vault_dir):
+    # §6.3 核心钉：target 文档移动 → 卡 frontmatter target → 新路径；
+    # errata_index 投影同批同步（旧 target 行清、新 target 行承接
+    # card_path/section/errata_on——投影恒随法源可再推导）。
+    from server.vault.orchestration.file_ops import apply_change
+    from server.vault.orchestration.supersession import _frontmatter
+
+    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
+    apply_change(db_conn, vault_dir, "index/errata/c1.md", "created")
+    assert _rows(db_conn, "notes/test.md") == [
+        ("index/errata/c1.md", "2026-12-08", "## A")]
+
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
+                 from_path="notes/test.md", register=register)
+
+    fm = _frontmatter(
+        (vault_dir / "index/errata/c1.md").read_bytes().decode("utf-8"))
+    assert fm["target"] == "notes/renamed.md"       # 法源随移动
+    assert _rows(db_conn, "notes/test.md") == []    # 旧 target 行清
+    assert _rows(db_conn, "notes/renamed.md") == [
+        ("index/errata/c1.md", "2026-12-08", "## A")]   # 投影同步承接
+
+
+def test_move_hook_preserves_card_body_and_identity_fields(db_conn, vault_dir):
+    # §6.1 carve-out 钉：只改 frontmatter target 字段——section/errata_on
+    # 值保留，正文人所有逐字节不动（byte-for-byte 比对）。
+    from server.vault.orchestration.file_ops import apply_change
+    from server.vault.orchestration.supersession import _frontmatter
+
+    card_rel = "index/errata/c1.md"
+    _card_file(vault_dir, card_rel, "notes/test.md", "## A")
+    apply_change(db_conn, vault_dir, card_rel, "created")
+    before = (vault_dir / card_rel).read_bytes().decode("utf-8")
+    _, body_before = _split_fm_body(before)
+
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
+                 from_path="notes/test.md", register=register)
+
+    after = (vault_dir / card_rel).read_bytes().decode("utf-8")
+    _, body_after = _split_fm_body(after)
+    assert body_after == body_before            # 正文逐字节不动
+    fm = _frontmatter(after)
+    assert fm["target"] == "notes/renamed.md"   # 只改 target
+    assert fm["section"] == "## A"              # 身份字段值保留
+    assert str(fm["errata_on"]) == "2026-12-08"
+
+
+def test_card_rewrite_registers_before_and_books_exactly_one_row(
+        db_conn, vault_dir):
+    # §6.3 实现约束钉：ledger.register 先于卡改写（归因——此钩子做文件写，
+    # precedents 皆 DB 写）；钩子自身零落行，watcher 消费恰好记一行归因行
+    # （无重复记账：register 先于 → consume 弹出 → 恰一行，非 watchdog 脏行）。
+    from server.vault.orchestration.file_ops import apply_change
+    from server.services import ledger
+
+    card_rel = "index/errata/c1.md"
+    _card(vault_dir, card_rel, "notes/test.md")
+    apply_change(db_conn, vault_dir, card_rel, "created")
+
+    def _card_rows():
+        return [tuple(r) for r in db_conn.execute(
+            "SELECT source, batch_id, op FROM change_log "
+            "WHERE path = ? ORDER BY seq", (card_rel,))]
+
+    base = _card_rows()
+    assert base == [("unknown", "", "create")]     # created 行（默认 source）
+
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
+                 from_path="notes/test.md", source="agent", batch_id="run-9",
+                 register=register)
+    # 钩子只 register 不落行（写前登记是 watcher 归因契约）
+    assert _card_rows() == base
+    attribution = simulate_consumer(db_conn, vault_dir, card_rel, "modified")
+    assert attribution == ("agent", "run-9", False)   # register 先于 → 归因行
+    assert _card_rows() == base + [("agent", "run-9", "update")]
+    assert card_rel not in ledger._registry        # 已消费（无残留 → 无二次记账）
+
+
+def test_card_rewrite_does_not_retrigger_move_hook(db_conn, vault_dir):
+    # 递归安全钉：卡改写 = "modified" 事件——consume 落行 op=update（非
+    # move），且不再进 moved 钩子：卡文件不再被动、target 保持新路径、无新
+    # 登记（无回流二次记账环）。
+    from server.services import ledger
+    from server.vault.orchestration.file_ops import apply_change
+    from server.vault.orchestration.supersession import _frontmatter
+
+    card_rel = "index/errata/c1.md"
+    _card(vault_dir, card_rel, "notes/test.md")
+    apply_change(db_conn, vault_dir, card_rel, "created")
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
+                 from_path="notes/test.md", register=register)
+
+    after_move = (vault_dir / card_rel).read_bytes()
+    simulate_consumer(db_conn, vault_dir, card_rel, "modified")
+    after_consume = (vault_dir / card_rel).read_bytes()
+    assert after_consume == after_move             # modified 事件不动卡文件
+    fm = _frontmatter(after_consume.decode("utf-8"))
+    assert fm["target"] == "notes/renamed.md"      # 无二次改写
+    assert card_rel not in ledger._registry        # modified 分支不写文件 → 无新登记
+    ops = [r[0] for r in db_conn.execute(
+        "SELECT op FROM change_log WHERE path = ?", (card_rel,))]
+    assert ops == ["create", "update"]             # 落账形态 = modified，非 move
+
+
+def test_unbooked_move_leaves_card_untouched(db_conn, vault_dir):
+    # 保鲜如实降格钉①：watcher 配对失败（呈现为 delete+create，无 moved 行）
+    # → 钩子不触发 → 卡 target 未改写、投影行仍指旧路径（陈旧可见——与引用
+    # 维护同盲区，哨兵巡检兜底，不超诺）。
+    from server.vault.orchestration.file_ops import apply_change
+
+    card_rel = "index/errata/c1.md"
+    _card(vault_dir, card_rel, "notes/test.md")
+    apply_change(db_conn, vault_dir, card_rel, "created")
+    before = (vault_dir / card_rel).read_bytes()
+
+    # 纯盘改名（无 moved 落账）→ 后续事件是 delete(旧)+create(新)——配对失败形态
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    apply_change(db_conn, vault_dir, "notes/test.md", "deleted")
+    apply_change(db_conn, vault_dir, "notes/renamed.md", "created")
+
+    assert (vault_dir / card_rel).read_bytes() == before   # 卡未动
+    assert _rows(db_conn, "notes/test.md") == [
+        ("index/errata/c1.md", "2026-12-08", "## A")]      # 行仍指旧路径
+
+
+def test_folder_move_does_not_rewrite_card(db_conn, vault_dir):
+    # 保鲜如实降格钉②：文件夹级移动（apply_folder_change——watcher 无 folder
+    # 回调，只有文件夹行、无逐文件 moved 行）→ 不保鲜，卡未动。
+    from server.vault.orchestration.file_ops import (
+        apply_change,
+        apply_folder_change,
+    )
+
+    _w(vault_dir, "notes/olddir/doc.md", "# Doc\n")
+    apply_change(db_conn, vault_dir, "notes/olddir/doc.md", "created")
+    _card(vault_dir, "index/errata/c1.md", "notes/olddir/doc.md")
+    apply_change(db_conn, vault_dir, "index/errata/c1.md", "created")
+    before = (vault_dir / "index/errata/c1.md").read_bytes()
+
+    (vault_dir / "notes" / "olddir").rename(vault_dir / "notes" / "newdir")
+    apply_folder_change(db_conn, vault_dir, "notes/newdir", "moved",
+                        from_path="notes/olddir")
+    assert (vault_dir / "index/errata/c1.md").read_bytes() == before
+
+
+def test_move_freshness_degradation_is_documented():
+    # 不超诺钉：钩子 docstring 如实写明保鲜降格（spec §6.3——只「落账的
+    # moved 行」保鲜；watcher 配对失败 / 文件夹级移动不保鲜，哨兵兜底）。
+    # GLOSSARY 词条修订是 Task 8。
+    from server.vault.orchestration import file_ops
+
+    doc = file_ops._refresh_errata_targets_on_move.__doc__ or ""
+    assert "不保鲜" in doc                        # 降格结论明示（不超诺）
+    assert "watcher" in doc                      # 盲区来源①点名
+    assert "文件夹" in doc                        # 盲区来源②点名

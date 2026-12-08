@@ -10,17 +10,25 @@ import logging
 import sqlite3
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
+
+import yaml
 
 logger = logging.getLogger(__name__)
 
 from ..db.changes import log_change
+from ..db.errata_sql import errata_for_target
 from ..db.file_index import delete_file, get_all_files, get_file_hash, upsert_file
 from ..db.relatedness import rewrite_paths
 from ..db.schema import ACTION_TO_OP, index_write
 from ...core.types import FileEntry
 from ..fs.link_parser import invalidate_wikilink_filename
-from ..fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
+from ..fs.vault_ops import (
+    EXCLUDED_INDEX_DIRS,
+    atomic_write_bytes,
+    is_hidden_content,
+)
 from ...core.move_pairing import pair_moves
 from .errata import errata_extract_file
 from .indexer import (
@@ -30,7 +38,7 @@ from .indexer import (
     index_segments,
 )
 from .refs import remove_dead_links, _update_references
-from .supersession import supersession_extract_file
+from .supersession import _FM_RE, _frontmatter, supersession_extract_file
 from ...core import events
 
 
@@ -48,6 +56,75 @@ def _is_index_excluded(path: str) -> bool:
     return len(parts) > 1 and parts[0].lower() in EXCLUDED_INDEX_DIRS
 
 
+def _refresh_errata_targets_on_move(
+    conn: sqlite3.Connection,
+    vault_dir: Path,
+    from_path: str,
+    path: str,
+    source: str,
+    batch_id: str,
+    register: Callable[[str, str, Path, str], None] | None,
+) -> None:
+    """§6.3 move 保鲜钩子：target 文档移动 → 指向旧路径的勘误卡跟随改写。
+
+    法源 = 卡 frontmatter 的 ``target``（spec §6.1）。target 文档从
+    ``from_path`` 移到 ``path`` 后，查 ``errata_index`` 里 ``target_path ==
+    from_path`` 的卡（``errata_for_target``），逐张把 frontmatter ``target``
+    改写为 ``path`` 并同步投影行（``errata_extract_file`` delete-first 重抽）。
+
+    **只改 frontmatter ``target`` 字段**（§6.1 所有权 carve-out：身份字段
+    target/section/errata_on 机器保鲜可写）；``section``/``errata_on`` 值保留，
+    **卡正文人所有、逐字节保留**——钩子绝不触碰正文。frontmatter 重排用
+    ``yaml.safe_dump`` 房规（与生产线 ``_merge_errata`` 同款）；机器区卡的
+    frontmatter 本就是 safe_dump 形态，重排幂等，故实际只有 target 行变化。
+
+    **归因（§6.3 实现约束）**：precedents 皆 DB 写，此钩子做**文件写**——
+    改写前必须 ``register(card_path)`` 前置归因（``ledger.register``，由调用方
+    注入：orchestration ⊄ services 是架构硬边，R5 基线恒空——见 apply_change
+    ``register`` 参数），否则 watcher 会把卡改写落成 ``source="watchdog"`` 脏
+    行。register 先于 → watcher 消费记恰好一行（无重复记账）。卡改写 =
+    "modified" 事件，**不再**触发本 moved 钩子（钩子只在 moved 分支）→ 递归
+    安全。``register=None``（无 ledger 的调用方，如启动 reconcile——彼时
+    watcher 未 observe、无事件可消费）→ 只改写不落归因行。
+
+    **保鲜如实降格（§6.3，不超诺）**：只「落账的 moved 行」保鲜。watcher
+    配对失败的移动（呈现为 delete+create，无 moved 行）与文件夹级移动
+    （``apply_folder_change``，watcher 无 folder 回调）**不保鲜**——与引用
+    维护同盲区，由哨兵巡检供料兜底，本钩子不假装根治。
+    """
+    rows = errata_for_target(conn, from_path)
+    if not rows:
+        return
+    for row in rows:
+        card_path = row["card_path"]
+        fp = vault_dir / card_path
+        if not fp.is_file():
+            continue   # 卡已离线消亡——行清理由 delete 事件/重建批兜底
+        try:
+            content = fp.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue   # 竞态读失败：本轮不改写，重建批兜底
+        fm = _frontmatter(content)
+        m = _FM_RE.match(content)
+        if fm is None or m is None:
+            continue   # 无 frontmatter/解析炸——无法安全改写 target，跳过
+        fm["target"] = path   # 只改 target 字段（section/errata_on 值保留）
+        # frontmatter 块重排（yaml.safe_dump 房规）+ 正文逐字节保留
+        # （m.end() 之后 = 闭合 --- 之后的全部，含其前导换行）。
+        new_content = ("---\n"
+                       + yaml.safe_dump(fm, allow_unicode=True,
+                                        sort_keys=False)
+                       + "---"
+                       + content[m.end():])
+        if register is not None:
+            # 写前登记（归因）——ledger.register 先于文件写。
+            register(card_path, source, vault_dir, batch_id)
+        atomic_write_bytes(fp, new_content.encode("utf-8"))
+        # 同步投影行：delete-first 重抽（旧 target_path 行清、新行落——
+        # errata_extract_file 自带纪律；与 watcher 后续 consume 的重复抽取幂等）。
+        errata_extract_file(conn, vault_dir, card_path)
+
+
 def apply_change(
     conn: sqlite3.Connection,
     vault_dir: Path,
@@ -61,6 +138,7 @@ def apply_change(
     remove_links: bool = True,
     pre_hash: str = "",
     ledger_conn: sqlite3.Connection | None = None,
+    register: Callable[[str, str, Path, str], None] | None = None,
 ) -> None:
     """Centralized change application: upsert/delete + log_change + FTS + graph.
 
@@ -103,6 +181,17 @@ def apply_change(
     production move paths), default None = rewrite skipped (unit-test
     mode, identical to the old unregistered-handle lazy path). The conn
     SOURCE moved to the channel; the rewrite CALL stays in this branch.
+
+    ``register`` (spec §6.3 move-freshness hook) is the ledger write
+    registrar (``services.ledger.register``) INJECTED by the channel —
+    ``orchestration ⊄ services`` is a hard architecture edge (R5 baseline
+    stays empty; ``ledger`` already imports this module, a reverse import
+    would be a package cycle), so the moved branch's errata-freshness hook
+    receives it rather than importing it. The hook calls it BEFORE each
+    errata-card file rewrite so the watcher books exactly one attributed
+    row (not ``source="watchdog"``). Default None = no ledger registrar
+    (e.g. startup ``reconcile``, where the watcher is not yet observing) →
+    the hook still rewrites the card but books no attribution row.
     """
     with index_write():
         if action in ("created", "modified", "create", "update", "restore"):
@@ -201,9 +290,17 @@ def apply_change(
                 graph_extract_file(conn, vault_dir, path)
                 supersession_extract_file(conn, vault_dir, path)
             # 卡改名 → 新路径重抽（同槽键 (target, section) OR REPLACE 承接，
-            # 旧 card_path 不残留）。Task 6 的 move 保鲜钩子（target 文档移动
-            # 时改写卡 frontmatter）是另一站位，不在本批。
+            # 旧 card_path 不残留）。
             errata_extract_file(conn, vault_dir, path)
+            # §6.3 move 保鲜钩子：target 文档移动 → 指向旧路径的勘误卡跟随
+            # （卡 frontmatter target 改写 + 投影同步 + register 前置归因）。
+            # 与上面的卡改名重抽是两个独立站位——那是「卡自身移动」，这是
+            # 「卡的目标文档移动」。只随落账的 moved 行保鲜（未落账移动/
+            # 文件夹级移动不保鲜——如实降格，钩子 docstring 详）。
+            if from_path:
+                _refresh_errata_targets_on_move(
+                    conn, vault_dir, from_path, path, source, batch_id,
+                    register)
             # D19 (v2b②): rewrite the relatedness ledger's paths in place —
             # the relation is about the document, not the path; provenance
             # and the human's ignored verdict survive the move (D12 keeps

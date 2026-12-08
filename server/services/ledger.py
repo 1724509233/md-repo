@@ -118,7 +118,8 @@ def record(
     apply_change(
         conn, vault_dir, rel_path, action,
         source=source, from_path=from_path, new_hash=new_hash,
-        batch_id=batch_id, ledger_conn=ledger_conn, **passthrough,
+        batch_id=batch_id, ledger_conn=ledger_conn, register=register,
+        **passthrough,
     )
 
 
@@ -163,5 +164,5 @@ def consume(
     if from_path:
         kwargs["from_path"] = from_path
     apply_change(conn, vault_dir, rel_path, action,
-                 ledger_conn=ledger_conn, **kwargs)
+                 ledger_conn=ledger_conn, register=register, **kwargs)
     return source, batch_id, skip
