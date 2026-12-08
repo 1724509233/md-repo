@@ -57,6 +57,22 @@ def get_mtimes(conn: sqlite3.Connection, paths: list[str]) -> dict[str, float]:
     return {row[0]: row[1] for row in cursor.fetchall()}
 
 
+def get_invalidated_flags(conn: sqlite3.Connection, paths: list[str]) -> dict[str, bool]:
+    """Stored invalidated flags for the given paths (supersession 读面批量查询,
+    2026-12-08 — 仿 ``get_mtimes`` 形态, 取代读面共享 helper 消费). Paths
+    absent from ``files`` are simply missing from the result dict — the caller
+    maps absence to False (fail-open; 盘上法源重读 fallback 是单路径面
+    ``invalidated_on_disk`` 的事). Empty input short-circuits to ``{}``
+    (never builds an empty-IN query)."""
+    if not paths:
+        return {}
+    marks = ",".join("?" * len(paths))
+    cursor = conn.execute(
+        f"SELECT path, invalidated FROM files WHERE path IN ({marks})", list(paths)
+    )
+    return {row[0]: bool(row[1]) for row in cursor.fetchall()}
+
+
 def delete_file(conn: sqlite3.Connection, path: str) -> None:
     """Remove a file entry from the index."""
     conn.execute("DELETE FROM files WHERE path = ?", (path,))

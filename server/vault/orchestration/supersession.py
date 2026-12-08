@@ -1,4 +1,5 @@
-"""Supersession 声明抽取：frontmatter 法源 → 规范边表（写面）。
+"""Supersession 声明抽取与读面：frontmatter 法源 → 规范边表（写面）+ 读面共享
+helper（链推导/回显/降档/过滤，三通道唯一 import 源）。
 
 Spec 2026-12-04-doc-supersession-lifecycle-design §3：frontmatter 是法源，
 ``supersession`` 表是投影。两拼法归一进同一边表（``supersedes:`` 写在新文档
@@ -33,10 +34,11 @@ Spec 2026-12-04-doc-supersession-lifecycle-design §3：frontmatter 是法源，
    invalidated 胜——读面硬过滤消费；抽取面边照常落——边表是投影，不做
    语义裁决）。
 
-删除路径**不清** supersession 边（D18 死端点先例——读面处理）；本模块只管
-写面。读面共享 helper（链推导/回显/降档/过滤）属 Task 4，不在此预埋。
+删除路径**不清** supersession 边（D18 死端点先例——读面处理）。读面共享 helper
+（链推导/回显/降档/过滤）在模块末尾：spec §3 链读时派生 / §5 消费面，search_docs
+/ read_doc / MCP 三通道唯一 import 源（禁止各写一份）。
 
-全量重建批 ``supersession_rebuild_all`` 在模块末尾：spec §3 重建面纪律——
+全量重建批 ``supersession_rebuild_all`` 在读面 helper 之前：spec §3 重建面纪律——
 supersession 是 index.db 投影，全库重建/恢复演练须同批重建。
 """
 from __future__ import annotations
@@ -44,17 +46,20 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 import yaml
 
+from ..db.file_index import get_invalidated_flags
 from ..db.supersession_sql import (
     count_edges,
     delete_edges_within,
     edges_touching,
     insert_edge,
     set_invalidated,
+    successors_of,
 )
 from ..fs.link_parser import _clear_wikilink_cache, _resolve_wikilink
 from ..fs.vault_ops import _iter_vault_md
@@ -338,3 +343,244 @@ def supersession_rebuild_all(conn: sqlite3.Connection, vault_dir: Path) -> int:
         rel = md_file.relative_to(vault_dir).as_posix()
         supersession_extract_file(conn, vault_dir, rel)
     return count_edges(conn)
+
+
+# ── 读面共享 helper（spec §3 链读时派生 / §5 消费面；三通道唯一 import 源）──
+
+@dataclass
+class PathState:
+    """单路径取代状态（读面消费面输入）。
+
+    ``successors`` 按法源序（文件自身 frontmatter ``superseded_by`` 书写序，
+    见 ``_ordered_successors``）——表不承诺次序，呈现期重读法源。
+    """
+
+    superseded: bool
+    successors: list[tuple[str, str | None]]   # (继承人, 日期|None)
+    invalidated: bool
+
+
+_CHAIN_DEPTH_CAP = 10          # 链节点数上限（含起点）；第 11 节点触发 depth_cap
+_NODE_SEP = " → "
+_BRANCH_SEP = " ｜ "
+_MARK_CURRENT = "（现行）"
+_MARK_INVALID_END = "（无现行权威——末端已失效）"
+_MARK_DELETED = "（后继已删除）"
+_MARK_DEPTH = "…（取代链超过深度上限，已截断）"
+_ECHO_DATE_UNKNOWN = "日期未知"
+_CYCLE_DISPLAY = "取代链成环（声明错误）"
+
+
+def _ordered_successors(
+    conn: sqlite3.Connection, vault_dir: Path, path: str
+) -> list[tuple[str, str | None]]:
+    """``path`` 的出边按法源序（自身 frontmatter ``superseded_by`` 列表书写序）。
+
+    表不承诺次序（Global Constraints）——分叉回显主次序 = frontmatter 书写序，
+    呈现期重读法源：单文件 ``superseded_by`` 列表序；不在法源里的后继（由其他
+    文档 ``supersedes`` 声明，跨文档分叉）无法源序 → path 升序确定性兜底。
+    文件不在盘/无 frontmatter/读取炸 → 全 path 升序（确定性兜底，不 warn——
+    warn 的归属是抽取面）。
+    """
+    succ = successors_of(conn, path)
+    if len(succ) <= 1:
+        return succ
+    rank: dict[str, int] = {}
+    fp = vault_dir / path
+    if fp.is_file():
+        try:
+            content = fp.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            content = ""
+        fm = _frontmatter(content)
+        raw = fm.get("superseded_by") if fm is not None else None
+        if isinstance(raw, str):
+            raw = [raw]                    # 单值字符串包成列表（与 _canonicalize 同规则）
+        if isinstance(raw, (list, tuple)):
+            for item in raw:
+                target = _wikilink_target(item)
+                if target is None:
+                    continue
+                resolved = _resolve_wikilink(vault_dir, target)
+                if resolved is not None:
+                    rank.setdefault(resolved, len(rank))   # 首现位=主次序
+    return sorted(succ, key=lambda s: (rank.get(s[0], len(rank)), s[0]))
+
+
+def supersession_states(
+    conn: sqlite3.Connection, vault_dir: Path, paths: list[str]
+) -> dict[str, PathState]:
+    """批量状态查询（search/曝光账用）。
+
+    ``invalidated`` 取 ``files.invalidated``（索引侧投影）；**files 无行 →
+    False（fail-open）**——批量面信索引，盘上法源重读是单路径面的事
+    （``invalidated_on_disk`` fallback，read_doc/MCP read）。无出边路径
+    ``successors=[]`` 且 ``superseded=False``。
+    """
+    flags = get_invalidated_flags(conn, paths)
+    out: dict[str, PathState] = {}
+    for p in paths:
+        succ = _ordered_successors(conn, vault_dir, p)
+        out[p] = PathState(
+            superseded=bool(succ),
+            successors=succ,
+            invalidated=bool(flags.get(p, False)),
+        )
+    return out
+
+
+def invalidated_on_disk(vault_dir: Path, path: str) -> bool:
+    """单路径盘上法源重读：frontmatter 是否携带 ``invalidated_at``。
+
+    files 无行时的前线 fallback（read_doc/MCP read 消费——读面不信缓存）。
+    文件不在盘/读取炸 → False（无失效证据）。
+    """
+    fp = vault_dir / path
+    if not fp.is_file():
+        return False
+    try:
+        content = fp.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return False
+    fm = _frontmatter(content)
+    return fm is not None and fm.get("invalidated_at") is not None
+
+
+def _is_invalidated(
+    conn: sqlite3.Connection, vault_dir: Path, path: str
+) -> bool:
+    """单路径失效裁决：db 先（``files.invalidated`` 投影），files 无行 → 盘上法源重读。"""
+    flags = get_invalidated_flags(conn, [path])
+    if path in flags:
+        return flags[path]
+    return invalidated_on_disk(vault_dir, path)
+
+
+def resolve_chain(
+    conn: sqlite3.Connection, vault_dir: Path, path: str
+) -> dict:
+    """从 ``path`` 顺出边行走推导取代链（spec §3 链读时派生）。
+
+    返回 ``{"status": "ok"|"cycle"|"depth_cap", "display": str,
+    "current": list[str]}``：
+
+    - ``display``：每分支全路径（`` → `` 连节点），分支以 `` ｜ `` 连接
+      （分支序 = 法源序，``_ordered_successors``）；端点标记三闭合——
+      ``（现行）`` / ``（无现行权威——末端已失效）`` / ``（后继已删除）``
+      （D18 死端点：边留表、分支止于死端点标注，不继续行走）。成环收
+      ``取代链成环（声明错误）``；深度上限收已走 trail + 截断标记。
+    - ``current``：现行权威路径（有效终点，按分支序去重）；cycle/depth_cap
+      → ``[]``（未达确定终点，不猜）。
+    - 环检测按**分支祖先集**（菱形收敛非环）；深度上限 10 = 节点数含起点
+      （第 11 节点触发）。
+    - 终点失效裁决 db 先、files 无行盘上法源重读（``_is_invalidated``）。
+    - 起点路径默认在盘（消费面不变量：read_doc/MCP read 读在盘文件，search
+      结果来自索引面）；删除标注只施于后继端点（「后继已删除」措辞语义）。
+    """
+    fragments: list[str] = []
+    current: list[str] = []
+    status = "ok"
+    cap_trail: list[str] | None = None
+
+    def walk(node: str, ancestors: set[str], depth: int, trail: list[str]) -> None:
+        nonlocal status, cap_trail
+        succ = _ordered_successors(conn, vault_dir, node)
+        if not succ:
+            # 无出边节点 = 现行权威候选（三闭合①：终点失效则不标现行）
+            if _is_invalidated(conn, vault_dir, node):
+                fragments.append(_NODE_SEP.join(trail) + _MARK_INVALID_END)
+            else:
+                fragments.append(_NODE_SEP.join(trail) + _MARK_CURRENT)
+                if node not in current:
+                    current.append(node)
+            return
+        for target, _date in succ:
+            if target in ancestors:
+                status = "cycle"
+                return
+            if depth + 2 > _CHAIN_DEPTH_CAP:
+                status = "depth_cap"
+                cap_trail = trail
+                return
+            if not (vault_dir / target).is_file():
+                # D18 死端点：边留表、回显可见标注、分支止于此
+                fragments.append(
+                    _NODE_SEP.join([*trail, target]) + _MARK_DELETED)
+                continue
+            walk(target, ancestors | {target}, depth + 1, [*trail, target])
+            if status != "ok":
+                return
+
+    walk(path, {path}, 0, [path])
+
+    if status == "cycle":
+        return {"status": "cycle", "display": _CYCLE_DISPLAY, "current": []}
+    if status == "depth_cap":
+        return {
+            "status": "depth_cap",
+            "display": _NODE_SEP.join(cap_trail or []) + _MARK_DEPTH,
+            "current": [],
+        }
+    return {
+        "status": "ok",
+        "display": _BRANCH_SEP.join(fragments),
+        "current": current,
+    }
+
+
+def echo_line(state: PathState) -> str:
+    """取代回显（spec §5，措辞照抄）：单继承 ``已被 X 取代（日期）``；多继承
+    ``已被 X（日期）、Y（日期）取代``；日期 NULL → ``日期未知``（可见降级，
+    不阻塞取代与降档）。无继承人 → 空串（未被取代，无可回显）。
+
+    多继承序 = ``state.successors`` 序（法源书写序，``supersession_states``
+    构建期已排）。
+    """
+    if not state.successors:
+        return ""
+    if len(state.successors) == 1:
+        target, dt = state.successors[0]
+        return f"已被 {target} 取代（{dt or _ECHO_DATE_UNKNOWN}）"
+    parts = "、".join(
+        f"{t}（{d or _ECHO_DATE_UNKNOWN}）" for t, d in state.successors)
+    return f"已被 {parts}取代"
+
+
+def demote_results(
+    results: list[dict], states: dict[str, PathState]
+) -> list[dict]:
+    """确定性降档：被取代者沉底，组内保持原序（score 序）不变。
+
+    与 relatedness_rank 的 derived-never-outrank 同哲学（结构分区，不改分数）：
+    取代 ≠ 假（裁决④）——降档不剔除，唯一细节仍可达。路径不在 states →
+    fail-open 保留（视为未被取代）。输入列表不被变异。
+    """
+    keep: list[dict] = []
+    demoted: list[dict] = []
+    for r in results:
+        st = states.get(r["path"])
+        if st is not None and st.superseded:
+            demoted.append(r)
+        else:
+            keep.append(r)
+    return keep + demoted
+
+
+def filter_invalidated(
+    results: list[dict], states: dict[str, PathState], include: bool
+) -> list[dict]:
+    """invalidated 硬过滤（spec §5 / 红线 4 正解——工具层过滤，不靠提示词）。
+
+    ``include=False`` 剔除 invalidated 结果；**过滤后为空由调用方走 no-match
+    文案**（本 helper 不产文案）。``include=True`` 原样返回。路径不在 states
+    → fail-open 保留。
+    """
+    if include:
+        return results
+    out: list[dict] = []
+    for r in results:
+        st = states.get(r["path"])
+        if st is not None and st.invalidated:
+            continue
+        out.append(r)
+    return out

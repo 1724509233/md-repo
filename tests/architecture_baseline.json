@@ -34,8 +34,8 @@
     "server/vault/orchestration/indexer.py:31:_tokenize_for_index",
     "server/vault/orchestration/indexer.py:33:_iter_vault_md",
     "server/vault/orchestration/refs.py:22:_find_referrers",
-    "server/vault/orchestration/supersession.py:59:_clear_wikilink_cache,_resolve_wikilink",
-    "server/vault/orchestration/supersession.py:60:_iter_vault_md"
+    "server/vault/orchestration/supersession.py:64:_clear_wikilink_cache,_resolve_wikilink",
+    "server/vault/orchestration/supersession.py:65:_iter_vault_md"
   ],
   "R5_upward_edges": []
 }
