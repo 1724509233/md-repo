@@ -1,8 +1,8 @@
 {
   "R5_core_upward": [],
   "R1_sql_outside_db": [
-    "server/services/recovery.py:110:sqlite3.connect",
-    "server/services/recovery.py:261:sqlite3.connect"
+    "server/services/recovery.py:112:sqlite3.connect",
+    "server/services/recovery.py:266:sqlite3.connect"
   ],
   "R2_interface_sql": [],
   "R4_lazy_conn": [
@@ -25,13 +25,14 @@
     "server/agent/__init__.py:22:_check_md_path,_check_optional_path,_tool",
     "server/mcp_server.py:21:_extract_paths",
     "server/routes/egress.py:35:_is_loopback_host",
-    "server/services/recovery.py:43:_STOPWORDS",
-    "server/services/recovery.py:44:_iter_vault_md",
+    "server/services/recovery.py:44:_STOPWORDS",
+    "server/services/recovery.py:45:_iter_vault_md",
     "server/services/snapshots.py:306:_find_referrers",
     "server/services/snapshots.py:65:_iter_vault_md",
     "server/services/trash.py:38:_find_referrers",
     "server/services/trash.py:39:_iter_vault_md",
     "server/vault/db/graph_sql.py:14:_iter_vault_md",
+    "server/vault/orchestration/errata.py:39:_clear_wikilink_cache,_resolve_wikilink",
     "server/vault/orchestration/indexer.py:30:_clear_wikilink_cache,_resolve_wikilink",
     "server/vault/orchestration/indexer.py:31:_tokenize_for_index",
     "server/vault/orchestration/indexer.py:33:_iter_vault_md",

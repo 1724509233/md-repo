@@ -22,6 +22,7 @@ from ...core.types import FileEntry
 from ..fs.link_parser import invalidate_wikilink_filename
 from ..fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
 from ...core.move_pairing import pair_moves
+from .errata import errata_extract_file
 from .indexer import (
     delete_segments,
     graph_delete_file,
@@ -130,6 +131,10 @@ def apply_change(
                 index_segments(conn, vault_dir, path)
                 graph_extract_file(conn, vault_dir, path)
                 supersession_extract_file(conn, vault_dir, path)
+            # 勘误卡事件不受 index/ 排除面约束：卡在机器区 index/errata/
+            # （EXCLUDED_INDEX_DIRS 只排除 segments/graph 写面），钩子挂守卫
+            # 之外——函数自门控卡路径，非卡 no-op（create/modify → upsert）。
+            errata_extract_file(conn, vault_dir, path)
         elif action in ("deleted", "delete"):
             delete_file(conn, path)
             log_change(conn, path, action, source=source, batch_id=batch_id,
@@ -142,6 +147,8 @@ def apply_change(
                 graph_delete_file(conn, path)
                 if remove_links:
                     remove_dead_links(conn, vault_dir, path)
+            # 卡死 = 行死（卡是法源实体——与 supersession D18 死端点留表相异）。
+            errata_extract_file(conn, vault_dir, path)
         elif action in ("moved", "move"):
             # Rename: the old filename disappears and the new one appears —
             # drop both cached entries so later resolutions re-scan disk.
@@ -193,6 +200,10 @@ def apply_change(
                 index_segments(conn, vault_dir, path)
                 graph_extract_file(conn, vault_dir, path)
                 supersession_extract_file(conn, vault_dir, path)
+            # 卡改名 → 新路径重抽（同槽键 (target, section) OR REPLACE 承接，
+            # 旧 card_path 不残留）。Task 6 的 move 保鲜钩子（target 文档移动
+            # 时改写卡 frontmatter）是另一站位，不在本批。
+            errata_extract_file(conn, vault_dir, path)
             # D19 (v2b②): rewrite the relatedness ledger's paths in place —
             # the relation is about the document, not the path; provenance
             # and the human's ignored verdict survive the move (D12 keeps

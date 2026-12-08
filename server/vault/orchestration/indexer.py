@@ -31,6 +31,7 @@ from ..fs.link_parser import _clear_wikilink_cache, _resolve_wikilink
 from ..fs.segmenter import _tokenize_for_index, segment_markdown
 from ..fs.tags import normalize_tag
 from ..fs.vault_ops import _iter_vault_md
+from .errata import errata_rebuild_all
 from .supersession import supersession_rebuild_all
 
 
@@ -129,8 +130,9 @@ def ensure_indexed(conn: sqlite3.Connection, vault_dir: Path) -> None:
 
     Two-level check:
     1. segments empty → first run / wiped DB: full rebuild from disk
-       (scan + segment + tokenize) for segments, graph and the supersession
-       edge projection (spec 2026-12-04 §3 重建面纪律：三者同批).
+       (scan + segment + tokenize) for segments, graph, the supersession
+       edge projection and the errata card projection (spec 2026-12-04
+       §3/§6.1 重建面纪律：同批).
     2. segments non-empty but FTS index entry count differs → FTS shadow
        missing or desynced (legacy DB, crash, manual tampering): repair FTS
        only. The FTS5 'rebuild' command re-reads the content table
@@ -142,7 +144,8 @@ def ensure_indexed(conn: sqlite3.Connection, vault_dir: Path) -> None:
     Third-level gate (spec 2026-11-25 §3.3): ``tokenizer_version`` in
     ``search_meta`` must match ``TOKENIZER_VERSION`` or the whole segments
     index is re-tokenized via ``rebuild_segments_all`` (the supersession
-    edge projection is rebuilt in the same batch). Ordering iron law:
+    edge projection and the errata card projection are rebuilt in the same
+    batch). Ordering iron law:
     meta is written only AFTER the rebuild committed (crash-window direction
     unique). Dual-process race: on busy (``sqlite3.OperationalError``)
     re-read meta — a peer may have finished the very rebuild; only re-raise
@@ -156,6 +159,7 @@ def ensure_indexed(conn: sqlite3.Connection, vault_dir: Path) -> None:
         rebuild_segments_all(conn, vault_dir)
         graph_rebuild_all(conn, vault_dir)
         supersession_rebuild_all(conn, vault_dir)
+        errata_rebuild_all(conn, vault_dir)
         set_search_meta(conn, "tokenizer_version", TOKENIZER_VERSION)
         conn.commit()
         return
@@ -166,6 +170,7 @@ def ensure_indexed(conn: sqlite3.Connection, vault_dir: Path) -> None:
     try:
         rebuild_segments_all(conn, vault_dir)
         supersession_rebuild_all(conn, vault_dir)
+        errata_rebuild_all(conn, vault_dir)
     except sqlite3.OperationalError:
         if get_search_meta(conn, "tokenizer_version") == TOKENIZER_VERSION:
             return  # 对端已完成并 bump（S2）

@@ -93,3 +93,17 @@ def delete_errata_for_cards(
         f"DELETE FROM errata_index WHERE card_path IN ({ph})",
         members,
     )
+
+
+def clear_errata(conn: sqlite3.Connection) -> None:
+    """Wipe the table——全量重建批的 clear-first（``graph_clear`` 先例）：
+    投影 = 在盘卡可推导集，离线删除的卡行（删除事件未达）同批清掉；删除
+    事件是增量面，本批是全量兜底。No commit——调用方同批提交
+    （``errata_rebuild_all`` 的逐文件 extract 提交 + 零卡兜底提交）。"""
+    conn.execute("DELETE FROM errata_index")
+
+
+def count_errata(conn: sqlite3.Connection) -> int:
+    """表总行数——全量重建批（``errata_rebuild_all``）的返回值。
+    纯 SQL（无盘 I/O）。表不承诺次序。"""
+    return conn.execute("SELECT count(*) FROM errata_index").fetchone()[0]
