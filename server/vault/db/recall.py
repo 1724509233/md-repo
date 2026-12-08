@@ -642,7 +642,16 @@ def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
     predicate (ASCII-case-insensitive both sides — red-line 5 index-face
     parity with the five LLM-facing read faces) − files with mtime ≥
     now−days (recent editors are not cold candidates) −
-    ``entities_exempt_paths`` members.
+    ``entities_exempt_paths`` members − invalidated documents (the
+    ``files.invalidated`` projection of frontmatter ``invalidated_at``;
+    supersession lifecycle spec 2026-12-04 §5 — independent legal source,
+    exhaustive-here filter discipline). Rationale (§5): agent exposure
+    stops on an invalidated document while web exposure continues — a
+    living ``h`` against a frozen ``od`` is a warped cold-candidate shape
+    that poisons cold judgment; removal keeps the cold-candidate line
+    seeing only truly dead and truly alive documents. Superseded documents
+    are NOT excluded — the agent face demotes rather than removes them,
+    so they stay in the universe counted normally.
 
     Per path: ``h``/``od``/``syn`` = recall_log hit counts per traffic
     class (empty traffic folds to synthetic — same defensive convention as
@@ -688,7 +697,7 @@ def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
         "SELECT path, count(*) AS c FROM recall_clicks GROUP BY path")}
 
     universe: list[dict] = []
-    for r in conn.execute("SELECT path, mtime FROM files"):
+    for r in conn.execute("SELECT path, mtime, invalidated FROM files"):
         path = r["path"]
         parts = path.split("/")
         if is_hidden_content(parts):
@@ -700,6 +709,8 @@ def v3_exposure_ledger(conn: sqlite3.Connection, vault_dir: Path,
         if r["mtime"] >= cutoff:
             continue
         if path in exempt:
+            continue
+        if r["invalidated"]:
             continue
         a = agg.get(path)
         universe.append({

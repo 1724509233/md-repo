@@ -5,6 +5,7 @@ Task 4：三通道（search_docs / read_doc / MCP）唯一 import 源——链�
 （三闭合/环/深度上限）、回显措辞、稳定降档、invalidated 过滤。Task 5-9 续追。
 """
 import re
+import time
 
 import pytest
 
@@ -12,6 +13,7 @@ from server.agent.tools.read_doc import ReadDocTool
 from server.agent.tools.search_docs import SearchDocsTool
 from server.agent.tools.tool import ToolContext
 from server.vault.db.file_index import upsert_file
+from server.vault.db.recall import v3_exposure_ledger
 from server.vault.db.supersession_sql import insert_edge, set_invalidated
 from server.vault.fs.link_parser import _clear_wikilink_cache
 from server.vault.orchestration.indexer import index_segments
@@ -634,3 +636,63 @@ def test_mcp_read_superseded_notice(db_conn, vault_dir):
     lines2 = out2.splitlines()
     assert lines2[0].startswith("File: plain.md (")
     assert "已被" not in out2 and "已标记失效" not in out2
+
+
+# ── 曝光账宇宙第⑥条（spec §5；Task 8）──────────────────────────────────
+# §5 联动修正版：invalidated 文档从曝光账宇宙除名（五条过滤器之后第⑥条），
+# 取代文档**不**除名——两条钉各一（不对称是故意的）。
+
+_DAY = 86400.0
+
+
+def _hit(db_conn, path: str, traffic: str, ts: float) -> None:
+    db_conn.execute(
+        "INSERT INTO recall_log (ts, source, query, path, score, recall, "
+        "traffic) VALUES (?, 'web', 'q', ?, 0.5, 'strict', ?)",
+        (ts, path, traffic),
+    )
+
+
+def test_universe_excludes_invalidated(db_conn, vault_dir):
+    # 老 mtime + invalidated=1 → 宇宙第⑥条除名；四口径全消失
+    # （universe_total/rows/never_total/dirs），曝光史也不得漏回判冷视图。
+    now = time.time()
+    old = now - 100 * _DAY
+    upsert_file(db_conn, "notes/live.md", "0" * 64, old)
+    upsert_file(db_conn, "notes/dead.md", "0" * 64, old)
+    set_invalidated(db_conn, "notes/dead.md", True)
+    # 对照组：窗内 human 命中 → 非 never、recent（zero_in_window 不计）。
+    _hit(db_conn, "notes/live.md", "human", now - 10 * _DAY)
+    # dead.md 携 synthetic 曝光史（不置 last_ts）——若未除名必以 never 行
+    # 进四口径；syn 计数同步不得泄漏。
+    _hit(db_conn, "notes/dead.md", "synthetic", now - 5 * _DAY)
+
+    out = v3_exposure_ledger(db_conn, vault_dir, (), days=30, limit=50)
+    assert out["universe_total"] == 1
+    assert [r["path"] for r in out["rows"]] == ["notes/live.md"]
+    assert out["never_total"] == 0
+    assert out["dirs"] == [{"dir": "notes", "zero_in_window": 0,
+                            "never": 0}]
+
+
+def test_universe_superseded_doc_still_counted(db_conn, vault_dir):
+    # §5 不对称钉：取代文档**不**除名——agent 面没排除（降档不剔除）、两端
+    # 都在，正常计账无怪形态；除名只认 invalidated 标记。有取代边、无
+    # invalidated_at（files.invalidated=0）→ 宇宙内照常计账。
+    now = time.time()
+    old = now - 100 * _DAY
+    upsert_file(db_conn, "old.md", "0" * 64, old)
+    upsert_file(db_conn, "new.md", "0" * 64, old)
+    _edge(db_conn, "old.md", "new.md", "2026-12-01")
+    # old.md 携窗内 human 命中 → 非 never 正常计账；new.md never。
+    _hit(db_conn, "old.md", "human", now - 10 * _DAY)
+
+    out = v3_exposure_ledger(db_conn, vault_dir, (), days=30, limit=50)
+    assert out["universe_total"] == 2
+    assert {r["path"] for r in out["rows"]} == {"old.md", "new.md"}
+    by_path = {r["path"]: r for r in out["rows"]}
+    assert by_path["old.md"]["h"] == 1
+    assert by_path["old.md"]["last_ts"] == pytest.approx(now - 10 * _DAY)
+    assert out["never_total"] == 1  # new.md 从未命中
+    # 根目录文件折进 ""——取代对 dirs 口径同样零扰动
+    assert {"dir": "", "zero_in_window": 1, "never": 1} in out["dirs"]
