@@ -101,9 +101,11 @@ def _refresh_errata_targets_on_move(
         if not fp.is_file():
             continue   # 卡已离线消亡——行清理由 delete 事件/重建批兜底
         try:
-            content = fp.read_bytes().decode("utf-8", errors="replace")
-        except OSError:
-            continue   # 竞态读失败：本轮不改写，重建批兜底
+            content = fp.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            # 竞态读失败 / 非 UTF-8 卡（正文人所有）：strict decode 失败即
+            # 跳过不改写——绝不 U+FFFD 写回毁正文；重建批兜底。
+            continue
         fm = _frontmatter(content)
         m = _FM_RE.match(content)
         if fm is None or m is None:

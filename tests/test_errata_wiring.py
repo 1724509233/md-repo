@@ -1119,3 +1119,125 @@ def test_absorption_obligation_documented():
     assert "是否吸收" in sentinel
     glossary = (_REPO_ROOT / "GLOSSARY.md").read_text(encoding="utf-8")
     assert "吸收核对" in glossary
+
+
+# ── Final review fix round（merge 前三项 MUST-FIX）：register seam 钉 +
+# 非 UTF-8 卡跳过钉 + 哨兵 §6.3 兜底行钉 ────────────────────────────────────
+#
+# seam 钉（MUST-FIX #1）：record()/consume() 的 register=register 接线
+# （ledger.py:121/167）是卡改写归因到移动写者的唯一机制——既有 Task 6 钉
+# 全部直调 apply_change（绕过 seam）或驱动 "modified" 事件；删掉任一处的
+# 接线，套件全绿却静默复活 §6.3 禁止的 source="watchdog" 脏行。下面两钉
+# 分别驱动完整 record/consume seam，断言卡改写的 watcher 消费归因 = 移动
+# 写者身份而非 watchdog。
+
+
+def test_record_seam_pins_card_rewrite_attribution(db_conn, vault_dir,
+                                                   monkeypatch):
+    # record seam 钉：record() 同步落 moved 行 + 钩子改写卡前 register →
+    # simulate_consumer 弹卡 "modified" 事件归因 = ("agent", "run-9", False)
+    # （非 ("watchdog", "", False)）。排序钉折叠：register 时刻盘上卡仍是
+    # 旧 target（register 先于改写——「排序未钉」债同批闭合）。
+    from server.services import ledger as ledger_mod
+    from server.vault.orchestration.file_ops import apply_change
+
+    card_rel = "index/errata/c1.md"
+    _card(vault_dir, card_rel, "notes/test.md")
+    apply_change(db_conn, vault_dir, card_rel, "created")
+
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+
+    real_register = ledger_mod.register
+    captured = []
+
+    def _spy(rel_path, source, vdir, batch_id):
+        fp = vdir / rel_path
+        if fp.is_file():
+            captured.append(fp.read_bytes())
+        real_register(rel_path, source, vdir, batch_id)
+
+    monkeypatch.setattr(ledger_mod, "register", _spy)
+    ledger_mod.record(db_conn, vault_dir, "notes/renamed.md", "moved",
+                      "agent", from_path="notes/test.md", batch_id="run-9")
+
+    # 排序钉：register 时刻卡仍是旧 target（先于改写）
+    assert captured and b'target: "notes/test.md"' in captured[0]
+
+    attribution = simulate_consumer(db_conn, vault_dir, card_rel, "modified")
+    assert attribution == ("agent", "run-9", False)   # 非 watchdog 脏归因
+    rows = [tuple(r) for r in db_conn.execute(
+        "SELECT source, batch_id, op FROM change_log "
+        "WHERE path = ? ORDER BY seq", (card_rel,))]
+    assert rows[-1] == ("agent", "run-9", "update")   # 归因行，非 watchdog 脏行
+
+
+def test_consume_seam_pins_card_rewrite_attribution(db_conn, vault_dir):
+    # consume seam 钉：写者侧 register 前置（move 路径）→ simulate_consumer
+    # 驱动 watcher "moved" 事件 → consume 把 register 传给 apply_change →
+    # 钩子改写卡前 register → 卡 "modified" 事件归因 = 移动写者身份。删掉
+    # consume() 的 register=register 接线 → 第二段归因退化为 watchdog。
+    from server.vault.orchestration.file_ops import apply_change
+
+    card_rel = "index/errata/c1.md"
+    _card(vault_dir, card_rel, "notes/test.md")
+    apply_change(db_conn, vault_dir, card_rel, "created")
+
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    register("notes/renamed.md", "agent", vault_dir, "run-9")
+
+    move_attr = simulate_consumer(
+        db_conn, vault_dir, "notes/renamed.md", "moved",
+        from_path="notes/test.md")
+    assert move_attr == ("agent", "run-9", False)   # move 行归因正常弹出
+
+    card_attr = simulate_consumer(db_conn, vault_dir, card_rel, "modified")
+    assert card_attr == ("agent", "run-9", False)   # 卡改写归因移动写者
+
+
+def test_move_hook_leaves_non_utf8_card_untouched(db_conn, vault_dir):
+    # §6.1 正文保全钉（MUST-FIX #2）：非 UTF-8 卡正文（人存 GBK 形态）→
+    # 钩子 reader strict decode 失败闭合：跳过不改写（卡逐字节不动、无
+    # U+FFFD 写回毁正文——钩子不取 pre-image，物化后的人编辑快照亦不可
+    # 恢复），投影行仍指旧 target（重建批兜底）。errors="replace" 会解码
+    # 后把 U+FFFD 写回——不可逆销毁正文，本钉判死该形态。
+    from server.vault.orchestration.file_ops import apply_change
+
+    card_rel = "index/errata/c1.md"
+    fm = ('---\ntarget: "notes/test.md"\nsection: "## A"\n'
+          "errata_on: 2026-12-08\n---\n")
+    body_gbk = "矛盾描述：目标路径".encode("gbk")   # 非合法 UTF-8（开发时验证）
+    fp = vault_dir / card_rel
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_bytes(fm.encode("utf-8") + body_gbk)   # 二进制写入（Windows 换行红线）
+    with pytest.raises(UnicodeDecodeError):
+        fp.read_bytes().decode("utf-8")             # 前提钉：卡确实非 UTF-8
+    apply_change(db_conn, vault_dir, card_rel, "created")
+    assert _rows(db_conn, "notes/test.md") == [
+        (card_rel, "2026-12-08", "## A")]           # 投影照常（frontmatter 是合法 UTF-8）
+    before = fp.read_bytes()
+
+    (vault_dir / "notes" / "test.md").rename(
+        vault_dir / "notes" / "renamed.md")
+    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
+                 from_path="notes/test.md", register=register)
+
+    assert fp.read_bytes() == before                # 卡逐字节不动
+    assert b"\xef\xbf\xbd" not in fp.read_bytes()   # 无 U+FFFD 写回
+    assert _rows(db_conn, "notes/test.md") == [
+        (card_rel, "2026-12-08", "## A")]           # 行仍指旧 target（跳过未改写）
+    assert _rows(db_conn, "notes/renamed.md") == []
+
+
+def test_sentinel_errata_freshness_patrol_documented():
+    # §6.3 哨兵兜底行钉（MUST-FIX #3）：GLOSSARY 勘误词条断言两类不保鲜盲区
+    # 「由哨兵巡检供料兜底」——哨兵行为全由提示词驱动，无此行则具名兜底在
+    # 运行时不存在（术语权威超诺）。巡检义务行 + 盲区来源须在案（与
+    # test_move_freshness_degradation_is_documented 同形态）。
+    sentinel = (_REPO_ROOT / "server" / "prompts" / "sentinel.md").read_text(
+        encoding="utf-8")
+    assert "勘误保鲜巡检" in sentinel      # 义务行在案（运行时兜底存在）
+    assert "配对失败" in sentinel          # 盲区来源①点名（watcher 配对失败）
+    assert "文件夹级移动" in sentinel      # 盲区来源②点名（文件夹级移动）
+    assert "不保鲜" in sentinel            # 降格结论明示（不超诺）
