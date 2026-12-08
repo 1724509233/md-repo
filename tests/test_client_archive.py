@@ -972,6 +972,24 @@ def test_strip_parity_client_server_two_shapes():
             assert s_fm == c_fm, text
 
 
+def test_client_merge_frontmatter_tail_insertion_order():
+    """插入点次序钉（client 侧，评审 Important #1 修复轮）：戳字段插在用户
+    字段之后、紧挨闭围栏前（尾部插入，与 server 侧同款次序）；撞名键下戳值
+    赢 parse（YAML 后值优先）——client merge docstring「戳压得住撞名键」
+    声明由此为真。"""
+    import yaml
+    from client.archive_cli import build_frontmatter, merge_frontmatter
+    doc = "---\ntitle: T\narchive_sha: USERVALUE\n---\nbody\n"
+    stamp = build_frontmatter("aaaaaaaaaaaa", "md-repo", "abc", "2026-12-08")
+    text = merge_frontmatter(doc, stamp)
+    lines = text.split("\n")
+    close = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    fields = stamp.split("\n")[1:-2]           # 渲染序五字段行
+    assert lines[close - len(fields):close] == fields   # 紧挨闭围栏前（尾部）
+    fm = yaml.safe_load("\n".join(lines[1:close]))
+    assert fm["archive_sha"] == "aaaaaaaaaaaa"          # 戳赢，不是 USERVALUE
+
+
 def test_reason_wording_identical_both_ends():
     """reason 双端逐字一致（server /plan ↔ CLI 离线链），且零内部字段名。"""
     from server.services.archive import _verdict_reason

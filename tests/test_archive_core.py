@@ -219,6 +219,28 @@ def test_legacy_stacked_shape_still_strips_and_classifies():
     assert ac.classify(FM_SHA, legacy)[0] == "uptodate"
 
 
+def test_merge_frontmatter_tail_insertion_order_and_parse_priority():
+    """插入点次序钉（评审 Important #1 修复轮）：戳五字段插在用户字段之后、
+    紧挨闭合围栏前（尾部插入）——YAML 后值优先，撞名键下戳值赢 parse
+    （merge docstring「stamp authoritative」声明由此为真）；strip 按键摘除
+    与位置无关，字节保真/哈希不变量不受影响。"""
+    text = ac.merge_frontmatter(USER_FM_DOC, _stamp())
+    lines = text.split("\n")
+    close = next(i for i in range(1, len(lines)) if lines[i].rstrip() == "---")
+    fields = _stamp().split("\n")[1:-2]        # 渲染序五字段行
+    assert lines[close - len(fields):close] == fields   # 紧挨闭围栏前（尾部）
+    # 用户字段全部在戳字段之前（尾部插入次序）
+    user_idx = max(i for i in range(1, close - len(fields))
+                   if lines[i].partition(":")[0].strip() in USER_FM_KEYS)
+    assert user_idx < close - len(fields)
+    # 撞名键 parse 优先权：用户自带 archive_sha 时戳值赢（last-wins）
+    colliding = ac.merge_frontmatter(
+        "---\narchive_sha: USERVALUE\ntitle: T\n---\nbody\n",
+        _stamp("aaaaaaaaaaaa"))
+    fm, _ = ac.parse_frontmatter(colliding)
+    assert fm["archive_sha"] == "aaaaaaaaaaaa"  # 戳赢，不是 USERVALUE
+
+
 def test_apply_missing_merges_stamp_into_repo_frontmatter(db_conn, ledger_conn,
                                                           vault_dir):
     """server apply 钉：仓库源带 frontmatter → 写入库副本为单一合并块。"""

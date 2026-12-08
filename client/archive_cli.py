@@ -199,7 +199,7 @@ def merge_frontmatter(text: str, stamp_block: str) -> str:
             except yaml.YAMLError:
                 data = None
             if isinstance(data, dict):
-                merged = lines[:1] + fields + lines[1:close] + lines[close:]
+                merged = lines[:close] + fields + lines[close:]
                 return bom + "\n".join(merged)
     # 无可用首块 → 独立戳块原样前置（BOM 保持在首位：归一化只剥首位 BOM）
     return bom + stamp_block + body

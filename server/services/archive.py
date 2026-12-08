@@ -224,7 +224,7 @@ def merge_frontmatter(text: str, stamp_block: str) -> str:
             except yaml.YAMLError:
                 data = None
             if isinstance(data, dict):
-                merged = lines[:1] + fields + lines[1:close] + lines[close:]
+                merged = lines[:close] + fields + lines[close:]
                 return bom + "\n".join(merged)
     # no usable leading block → standalone stamp block, verbatim prepend
     # (BOM stays leading: normalization strips it only at position 0)
