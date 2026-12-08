@@ -286,6 +286,23 @@ def _ensure_change_log_restore_op(conn: sqlite3.Connection) -> None:
         raise
 
 
+def _ensure_files_invalidated_col(conn: sqlite3.Connection) -> None:
+    """Idempotent migration: add the invalidated column to files.
+
+    Spec 2026-12-04 §3: the invalidated_at flag lands on the files side
+    during extraction (frontmatter 是法源, 表是投影); 0 = not invalidated.
+    Old rows keep the default — the column's absence on old DBs is fixed
+    here. Same idiom as :func:`_ensure_notification_cols`: PRAGMA
+    table_info check, ALTER only when the column is missing, safe to call
+    on every startup.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
+    if "invalidated" not in cols:
+        conn.execute(
+            "ALTER TABLE files ADD COLUMN invalidated INTEGER NOT NULL DEFAULT 0"
+        )
+
+
 def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
     """Create (or open) the index database and ensure the schema exists.
 
@@ -311,6 +328,9 @@ def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
         )
         """
     )
+    # Supersession lifecycle (spec 2026-12-04 §3): invalidated flag lives on
+    # the files side — old DBs get it via the migration above.
+    _ensure_files_invalidated_col(conn)
     conn.execute(
         _CHANGE_LOG_DDL.replace(
             "CREATE TABLE change_log", "CREATE TABLE IF NOT EXISTS change_log", 1
@@ -514,6 +534,11 @@ def init_db(db_path: Path, *, busy_timeout_ms: int = 0) -> sqlite3.Connection:
     from .graph_sql import init_graph
 
     init_graph(conn)
+
+    # Ensure the supersession projection table exists (spec 2026-12-04 §3).
+    from .supersession_sql import init_supersession
+
+    init_supersession(conn)
 
     # Migrate legacy file_changes table into change_log, then drop it.
     cursor = conn.execute(

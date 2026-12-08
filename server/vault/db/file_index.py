@@ -5,9 +5,16 @@ import sqlite3
 
 
 def upsert_file(conn: sqlite3.Connection, path: str, hash: str, mtime: float) -> None:
-    """Insert or replace a file entry in the index."""
+    """Insert or update a file entry in the index.
+
+    ON CONFLICT DO UPDATE (not INSERT OR REPLACE): the write column set is
+    identical, but a row-replacing upsert would wipe the invalidated flag
+    (spec 2026-12-04 §3 — any caller that upserts without a following
+    extraction would silently drop the mark; defensive closure).
+    """
     conn.execute(
-        "INSERT OR REPLACE INTO files (path, hash, mtime) VALUES (?, ?, ?)",
+        "INSERT INTO files (path, hash, mtime) VALUES (?, ?, ?) "
+        "ON CONFLICT(path) DO UPDATE SET hash=excluded.hash, mtime=excluded.mtime",
         (path, hash, mtime),
     )
     conn.commit()
