@@ -49,6 +49,10 @@ def delete_edges_touching(conn: sqlite3.Connection, paths: set[str]) -> None:
 
     Empty set → no-op（绝不构建空 IN）。No commit——抽取函数同批提交
     （与 graph_delete_edges_from 同纪律）。
+
+    .. note:: 抽取面（C1/I1 修复后）的删除面已收窄为 ``delete_edges_within``
+       （双端点在盘才删）；本函数保留为 db 层原语（Task 2 brief Interfaces
+       产物，全量重建面候选消费方）。
     """
     if not paths:
         return
@@ -57,6 +61,27 @@ def delete_edges_touching(conn: sqlite3.Connection, paths: set[str]) -> None:
     conn.execute(
         f"DELETE FROM supersession "
         f"WHERE source_path IN ({ph}) OR target_path IN ({ph})",
+        [*members, *members],
+    )
+
+
+def delete_edges_within(conn: sqlite3.Connection, paths: set[str]) -> None:
+    """Delete every row with **both** endpoints in ``paths``.
+
+    邻域重建的删除面（C1/I1 修复）：重建能力集 = ``paths`` 中在盘文件的声明，
+    而声明文件必为边端点（规范化不变量）——删除范围因此限定「双端点都在
+    ``paths``」，闭包不动点下被删边的声明文件必在盘可重建。含死端点的边
+    一律跳过（D18：边留表、读面死端点过滤 +「后继已删除」标注——删之会让
+    frontmatter 仍宣称取代的文档被判现行权威）。空集 → no-op。No commit——
+    抽取函数同批提交。
+    """
+    if not paths:
+        return
+    members = sorted(paths)   # 确定性 SQL，调试友好
+    ph = ",".join("?" * len(members))
+    conn.execute(
+        f"DELETE FROM supersession "
+        f"WHERE source_path IN ({ph}) AND target_path IN ({ph})",
         [*members, *members],
     )
 

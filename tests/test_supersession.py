@@ -149,3 +149,68 @@ def test_apply_change_projects_declaration(db_conn, vault_dir):
     simulate_consumer(db_conn, vault_dir, "notes/b.md", "created")
     assert db_conn.execute(
         "SELECT count(*) FROM supersession WHERE source_path='notes/a.md'").fetchone()[0] == 1
+
+
+# ── 修复轮 1：C1 邻域重建丢边 + I1 死端点边清除（评审官复现钉）──────────
+
+def test_chain_edges_survive_any_endpoint_unrelated_edit(db_conn, vault_dir):
+    # C1 形态 1 钉：三篇链 v1 ←v2.1←v3；编辑**任一端点**（含无关 typo 编辑）
+    # 都不得截断链——单跳邻域会删掉两跳外的声明边且无重建能力（评审复现：
+    # 编辑 v1 后 (v2.1,v3) 静默蒸发 → 读面判 v2.1 为现行权威 = A1 病复发）。
+    _w(vault_dir, "v1.md", "# V1\n")
+    _w(vault_dir, "v2.1.md", '---\nsupersedes: ["[[v1]]"]\nsupersession_on: 2026-12-01\n---\n# V2.1\n')
+    _w(vault_dir, "v3.md", '---\nsupersedes: ["[[v2.1]]"]\nsupersession_on: 2026-12-02\n---\n# V3\n')
+    supersession_extract_file(db_conn, vault_dir, "v2.1.md")
+    supersession_extract_file(db_conn, vault_dir, "v3.md")
+    chain = sorted([("v1.md", "v2.1.md", "2026-12-01"),
+                    ("v2.1.md", "v3.md", "2026-12-02")])
+    assert sorted(_edge_rows(db_conn)) == chain
+    # 逐端点无关 typo 编辑（声明原样），每步后全链边必须存活
+    _w(vault_dir, "v1.md", "# V1 typo fix\n")
+    supersession_extract_file(db_conn, vault_dir, "v1.md")
+    assert sorted(_edge_rows(db_conn)) == chain
+    _w(vault_dir, "v2.1.md", '---\nsupersedes: ["[[v1]]"]\nsupersession_on: 2026-12-01\n---\n# V2.1 typo\n')
+    supersession_extract_file(db_conn, vault_dir, "v2.1.md")
+    assert sorted(_edge_rows(db_conn)) == chain
+    _w(vault_dir, "v3.md", '---\nsupersedes: ["[[v2.1]]"]\nsupersession_on: 2026-12-02\n---\n# V3 typo\n')
+    supersession_extract_file(db_conn, vault_dir, "v3.md")
+    assert sorted(_edge_rows(db_conn)) == chain
+
+def test_new_declaration_to_hub_preserves_existing_edge(db_conn, vault_dir):
+    # C1 形态 2 钉：集线器 G 已有出边 (G,F)（F 声明 supersedes G）；H **首次**
+    # 落 superseded_by 声明 → 不得摧毁 (G,F)（写一条新声明即摧毁集线器既有边
+    # = 评审复现的第二形态）。
+    _w(vault_dir, "G.md", "# G\n")
+    _w(vault_dir, "F.md", '---\nsupersedes: ["[[G]]"]\nsupersession_on: 2026-12-03\n---\n# F\n')
+    supersession_extract_file(db_conn, vault_dir, "F.md")
+    assert _edge_rows(db_conn) == [("G.md", "F.md", "2026-12-03")]
+    _w(vault_dir, "H.md", '---\nsuperseded_by: ["[[G]]"]\nsupersession_on: 2026-12-04\n---\n# H\n')
+    supersession_extract_file(db_conn, vault_dir, "H.md")
+    assert sorted(_edge_rows(db_conn)) == sorted([
+        ("G.md", "F.md", "2026-12-03"),
+        ("H.md", "G.md", "2026-12-04")])
+
+def test_merge_date_survives_cross_declaration_neighbor_edit(db_conn, vault_dir):
+    # 承重钉（方案 A 的全量重存健全性）：X—Y 双侧声明不同日期 → 合并取较早；
+    # 随后编辑与 X 相连的 P（无关）→ 重抽不得把 (X,Y) 的合并日期覆写回单侧。
+    # 旧单跳算法在此也丢合并值（Y ∉ P → 单侧重存覆写）；闭包保证双侧同批重抽。
+    _w(vault_dir, "X.md", '---\nsuperseded_by: ["[[Y]]", "[[P]]"]\nsupersession_on: 2026-12-05\n---\n# X\n')
+    _w(vault_dir, "Y.md", '---\nsupersedes: ["[[X]]"]\nsupersession_on: 2026-12-01\n---\n# Y\n')
+    _w(vault_dir, "P.md", '---\nsupersedes: ["[[X]]"]\nsupersession_on: 2026-12-03\n---\n# P\n')
+    supersession_extract_file(db_conn, vault_dir, "X.md")
+    assert ("X.md", "Y.md", "2026-12-01") in _edge_rows(db_conn)   # 合并取较早
+    _w(vault_dir, "P.md", '---\nsupersedes: ["[[X]]"]\nsupersession_on: 2026-12-03\n---\n# P typo\n')
+    supersession_extract_file(db_conn, vault_dir, "P.md")
+    assert ("X.md", "Y.md", "2026-12-01") in _edge_rows(db_conn)   # 未被单侧覆写
+
+def test_dead_endpoint_edge_survives_declarer_edit(db_conn, vault_dir):
+    # I1 钉（D18 边留表）：X 声明 superseded_by [[F]] → 边 (X,F)；F 被删后
+    # X 任一次编辑，(X,F) 必须仍留表——读面靠它做「后继已删除」标注；
+    # 删边会让 frontmatter 明写已被取代的 X 被判现行权威。
+    _w(vault_dir, "X.md", '---\nsuperseded_by: ["[[F]]"]\nsupersession_on: 2026-12-05\n---\n# X\n')
+    _w(vault_dir, "F.md", "# F\n")
+    supersession_extract_file(db_conn, vault_dir, "X.md")
+    assert _edge_rows(db_conn) == [("X.md", "F.md", "2026-12-05")]
+    (vault_dir / "F.md").unlink()
+    supersession_extract_file(db_conn, vault_dir, "X.md")   # F 删后 X 任一次编辑
+    assert _edge_rows(db_conn) == [("X.md", "F.md", "2026-12-05")]   # 边留表

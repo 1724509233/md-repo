@@ -7,22 +7,29 @@ Spec 2026-12-04-doc-supersession-lifecycle-design §3：frontmatter 是法源，
 （**绝不造日期**——缺省取索引日会在每个重建周期改写历史）；解析失败/缺日期/
 日期冲突一律 warn（可见性纪律，logger.warning + 钉测试）。
 
-邻域重建——表无 declared_by 列，增量正确性的唯一解（spec §3「归一化进同一
-边表」的实现形态）。单文件重抽**不能**只清自己端点的边：跨侧声明（X 声明
-``superseded_by: [F]``，F 随后被无关编辑重抽）会被误杀（Review Focus #2）。
-算法：
+邻域重建——表无 declared_by 列，增量正确性靠「删除集 ⊆ 重建能力集」维持
+（spec §3「归一化进同一边表」的实现形态）。单文件重抽**不能**只清自己端点
+的边：跨侧声明（X 声明 ``superseded_by: [F]``，F 随后被无关编辑重抽）会被
+误杀（Review Focus #2）；但删除面也不能铺满单跳邻域——两跳链边的声明文件
+距 path 两跳，删了却无重建能力，链静默截断（C1，A1 病复发）。算法：
 
-1. ``edges_touching`` 读 path 现有全部触边；
-2. 解析 path 当前 frontmatter（首部 ``---``…``---`` 块 ``yaml.safe_load``；
+1. 解析 path 当前 frontmatter（首部 ``---``…``---`` 块 ``yaml.safe_load``；
    无块 → 无声明；解析炸 → warn + 视为无声明）；
-3. 邻域 ``P = {path} ∪ {触边两端} ∪ {当前声明解析出的两端}``；
-4. ``delete_edges_touching(P)``；
-5. P 中每个**在盘**文件重解析声明 → ``_canonicalize``（拼法翻转/解析/日期）
+2. 邻域 ``P = {path} ∪ {当前声明的可解析目标}``，再沿「触及 P 成员的边」做
+   **传递闭包**至不动点（每成员查一次 ``edges_touching``，新端点回炉）。
+   不动点保证：任一触及边双端都在 P——被删边的声明文件（必为某端点）必在
+   重建集内（C1 修复的承重论证）；
+3. 清**双端点都在盘 P** 的边（``delete_edges_within``）。含死端点的边跳过
+   不删（I1/D18：边留表、读面死端点过滤 +「后继已删除」标注——删之会让
+   frontmatter 仍宣称取代的文档被判现行权威）；
+4. P 中每个**在盘**文件重解析声明 → ``_canonicalize``（拼法翻转/解析/日期）
    → 按 (source, target) 分组 ``_merge_and_store``（合并规则逐字照 Global
-   Constraints；日期冲突 warn 一次）；
-6. ``invalidated_at`` 存在 → ``files.invalidated=1``，否则 ``=0``（files 无行
+   Constraints；日期冲突 warn 一次）。全量重存的健全性：被 REPLACE 重算的边
+   若原有行，该行必把声明方与目标方连通 → 双端都在 P → 双侧声明同批重抽，
+   合并日期不被覆写成单侧值；
+5. ``invalidated_at`` 存在 → ``files.invalidated=1``，否则 ``=0``（files 无行
    → UPDATE no-op，不建占位行）；
-7. ``invalidated_at`` 与取代字段共存 → 标记照落 + warn（§2.1 冲突裁决：
+6. ``invalidated_at`` 与取代字段共存 → 标记照落 + warn（§2.1 冲突裁决：
    invalidated 胜——读面硬过滤消费；抽取面边照常落——边表是投影，不做
    语义裁决）。
 
@@ -40,7 +47,7 @@ from pathlib import Path
 import yaml
 
 from ..db.supersession_sql import (
-    delete_edges_touching,
+    delete_edges_within,
     edges_touching,
     insert_edge,
     set_invalidated,
@@ -252,22 +259,36 @@ def supersession_extract_file(
     fm = _frontmatter(content)
     decls = _parse_declarations(content)
 
-    # ① 现有触边 + ③ 邻域 P = {path} ∪ {触边两端} ∪ {声明解析出的两端}
+    # ①③ 邻域 P = {path} ∪ 声明可解析目标，再沿触边做传递闭包至不动点
+    # （C1：单跳邻域的删除集 > 重建能力集——两跳链边的声明文件距 path 两跳，
+    # 删了建不回，链静默截断。闭包不动点保证任一触边双端都在 P。）
     P = {path}
-    for row in edges_touching(conn, path):
-        P.add(row[0])
-        P.add(row[1])
-    P.update(_neighborhood_targets(vault_dir, decls))
+    seeds = _neighborhood_targets(vault_dir, decls)
+    P.update(seeds)
+    frontier = [path, *seeds]
+    while frontier:
+        member = frontier.pop()
+        for row in edges_touching(conn, member):
+            for endpoint in (row[0], row[1]):
+                if endpoint not in P:
+                    P.add(endpoint)
+                    frontier.append(endpoint)
 
-    # ④ 清邻域触边（含跨侧声明端点——⑤ 从盘上法源全量重建）
-    delete_edges_touching(conn, P)
+    # ④ 清双端点都在盘 P 的边。含死端点的边跳过不删（D18：边留表、读面
+    # 死端点过滤 +「后继已删除」标注——I1：删之会让 frontmatter 仍宣称取代
+    # 的文档被判现行权威）。被删边的声明文件必为端点、双端在盘 ∈ P → ⑤ 必
+    # 重建（删除集 ⊆ 重建能力集）。
+    live = {p for p in P if (vault_dir / p).is_file()}
+    delete_edges_within(conn, live)
 
-    # ⑤ 邻域逐在盘文件重解析声明 → 规范化 → 分组合并入库
+    # ⑤ 邻域逐在盘文件重解析声明 → 规范化 → 分组合并入库。全量重存健全性：
+    # 被 REPLACE 重算的边若原有行，该行必连通声明方与目标方 → 双端都在 P →
+    # 双侧声明同批重抽，合并日期不被覆写成单侧值。
     all_edges: list[tuple[str, str, str | None]] = []
     for p in sorted(P):
         nfp = vault_dir / p
         if not nfp.is_file():
-            continue   # 死端点：④ 已清其边，读面处理（D18）
+            continue   # 死端点：其边 ④ 已跳过（D18 留表），无声明可抽
         try:
             ncontent = nfp.read_bytes().decode("utf-8", errors="replace")
         except OSError:
