@@ -169,7 +169,8 @@ def test_list_files_lowercase_root_listing(lowercase_vault: Path):
 
 def test_t4a_lowercase_index_excluded(tmp_path: Path):
     """On-disk lowercase index/ (canonical system dir case): every query
-    case variant returns the empty hint; root listing excludes it."""
+    case variant returns the machine-zone exclusion echo (2026-12-03 待办
+    缺口 2：裸空 + 误导 tip → 排除声明）；root listing excludes it."""
     vault = tmp_path / "vault"
     (vault / ".sync").mkdir(parents=True)
     (vault / ".sync" / "skip.md").write_bytes(SAMPLE)
@@ -181,8 +182,8 @@ def test_t4a_lowercase_index_excluded(tmp_path: Path):
     for variant in ("index", "INDEX", "Index"):
         ctx = ToolContext(vault_dir=vault)
         result = execute_tool("list_files", {"dir": variant}, ctx)
-        assert result == ListFilesTool.list_empty(variant), (
-            f"variant {variant!r}: system dir must be hidden"
+        assert result == ListFilesTool.list_empty_excluded(variant), (
+            f"variant {variant!r}: system dir must echo the exclusion note"
         )
         assert ctx.last_meta == {"count": 0}
 
@@ -197,7 +198,8 @@ def test_t4a_lowercase_index_excluded(tmp_path: Path):
 
 def test_t4b_uppercase_INDEX_excluded(tmp_path: Path):
     """On-disk uppercase INDEX/ (wrong-case creation): still excluded by
-    the casefolded compare. Pins the regression fix."""
+    the casefolded compare — and the listing echoes the machine-zone
+    exclusion note (2026-12-03 待办缺口 2). Pins the regression fix."""
     vault = tmp_path / "vault"
     (vault / ".sync").mkdir(parents=True)
     (vault / ".sync" / "skip.md").write_bytes(SAMPLE)
@@ -209,8 +211,8 @@ def test_t4b_uppercase_INDEX_excluded(tmp_path: Path):
     for variant in ("INDEX", "index", "Index"):
         ctx = ToolContext(vault_dir=vault)
         result = execute_tool("list_files", {"dir": variant}, ctx)
-        assert result == ListFilesTool.list_empty(variant), (
-            f"variant {variant!r}: wrong-case system dir must be hidden"
+        assert result == ListFilesTool.list_empty_excluded(variant), (
+            f"variant {variant!r}: wrong-case system dir must echo the exclusion note"
         )
         assert ctx.last_meta == {"count": 0}
 

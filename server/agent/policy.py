@@ -26,6 +26,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..core.privacy import INVISIBLE_MSG, PrivacyConfig, is_privacy
+from ..vault.fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
 from .tools import TOOL_ARGS, TOOL_REGISTRY
 
 
@@ -146,8 +147,82 @@ class PrivacyGate(WriteGate):
         return pairs
 
 
-VAULT_GATES: tuple[WriteGate, ...] = (PrivacyGate(),)
-# vault 不变量：隐私界守卫——move 移出隐私目录无条件拒（披露决定归人经
+class MachineZoneGate(WriteGate):
+    """机器区写门（vault 不变量；2026-12-03 待办缺口 1「运行时生成区未拦截
+    写入」的架构执法——此前该边界只存在于提示词软约束）。
+
+    机器区 = 运行时生成区：顶层 ``EXCLUDED_INDEX_DIRS``（现仅 ``index/``，
+    框架维护的可重建派生区，ADR-0004）+ 任意点前缀顶层目录
+    （``.reports/``/``.obsidian/``/``.sync/``/``.trash/`` 等——
+    ``is_hidden_content`` 段级点规则的**首段投影**）。ask 写工具的
+    from/to 任一路径首段命中 → 拒绝；read 工具一律 no-op（读面刻意
+    全库，policy 读边界不动）。
+
+    **只判首段**（AGENTS 路径红线）：更深层同名目录是用户内容
+    （``notes/index/x.md``、``notes/.drafts/x.md`` 放行）。首段
+    ``.lower()`` 归一对齐 ``list_files._index_excluded`` 口径；点前缀
+    判定复用 ``is_hidden_content`` 词表。
+
+    例外（显式授权 = 契约）：通道配置了 ``report_dir`` 且路径落在其中 →
+    放行（bgagent 报告面的既有授权，runner 直接落盘不经本入口；gate 不
+    重复拦截已授权面——report_dir 写面本身由 L2「protected report
+    directory」收口，该行为不变）。``write_scope`` 同理不冲突：L2 独立
+    收口，gate 不与之交互。
+
+    覆盖通道：凡经 ``validate_tool_call`` 的写面（桌面 agent / bgagent LLM
+    角色 / MCP 认证与未认证——MCP_POLICY 无 write_scope/report_dir，
+    VAULT_GATES 无条件生效）。框架直写（executor entities.md、runner
+    报告落盘）不经 validate_tool_call，天然不受影响；propose 家族无路径
+    参数，通用路径扫描恒空转。
+    """
+
+    name = "machine_zone"
+
+    def check(self, tool_name: str, args: dict, policy: ChannelPolicy) -> str | None:
+        tool = TOOL_REGISTRY.get(tool_name)
+        # read 工具一律 no-op；只有已注册的 ask 工具进入规则（同 PrivacyGate）
+        if tool is None or tool.permission != "ask":
+            return None
+        for label, p in _extract_paths(args):
+            first = _first_segment(p)
+            if not self._in_machine_zone(first):
+                continue
+            if self._report_dir_authorized(policy, p):
+                continue  # 显式授权例外（report_dir 配置面）
+            return self._territory_error(p, label, first)
+        return None
+
+    @staticmethod
+    def _in_machine_zone(first: str) -> bool:
+        """首段命中机器区：EXCLUDED_INDEX_DIRS（lower 归一，
+        list_files._index_excluded 同口径）或点前缀首段
+        （is_hidden_content 的首段投影）。只判首段——深层同名是用户内容。"""
+        return first.lower() in EXCLUDED_INDEX_DIRS or is_hidden_content((first,))
+
+    @staticmethod
+    def _report_dir_authorized(policy: ChannelPolicy, p: str) -> bool:
+        """report_dir 已配置且路径落在其中（L2 同形态：resolve + is_relative_to）。"""
+        rd = policy.report_dir
+        if rd is None:
+            return False
+        full = (policy.vault_dir / p).resolve()
+        return full.is_relative_to(rd)
+
+    @staticmethod
+    def _territory_error(p: str, label: str, first: str) -> str:
+        return (
+            f"Error: path '{p}' ({label}) is in the machine zone — "
+            f"'{first}' is a runtime-generated area and the machine zone is "
+            f"not open to agent writes; this call was NOT performed. To "
+            f"surface changes to the index, use the propose tools "
+            f"(propose_entity_index / propose_summary / propose_errata); "
+            f"machine-zone paths cannot be written by direct tools."
+        )
+
+
+VAULT_GATES: tuple[WriteGate, ...] = (MachineZoneGate(), PrivacyGate())
+# vault 不变量：机器区写门（ask 写工具首段命中机器区 → 拒，显式 report_dir
+# 授权面除外）+ 隐私界守卫——move 移出隐私目录无条件拒（披露决定归人经
 # Web 控制台），通道不可关闭。
 # （SuggestionsGate 随 suggestions 区退役删除——spec 2026-12-07：区死 +
 # 列删后不变量对象已消失，提案通道 ledger-only。）

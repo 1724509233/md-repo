@@ -22,6 +22,21 @@ def _index_excluded(f: Path, vault: Path) -> bool:
     return len(rel.parts) > 1 and rel.parts[0].lower() in EXCLUDED_INDEX_DIRS
 
 
+def _dir_in_excluded_zone(dir: str) -> bool:
+    """True when the requested listing dir's FIRST segment lands in an
+    excluded machine zone: EXCLUDED_INDEX_DIRS (lower-normalized, same
+    vocabulary as _index_excluded) or a dot-prefixed first segment
+    (is_hidden_content's first-segment projection). First-segment only —
+    deeper same-named dirs are user content (the write-gate red line
+    applies to the echo face too: ``notes/index`` / ``notes/.drafts``
+    keep the plain empty hint)."""
+    parts = [p for p in dir.replace("\\", "/").split("/") if p not in ("", ".")]
+    if not parts:
+        return False
+    first = parts[0]
+    return first.lower() in EXCLUDED_INDEX_DIRS or is_hidden_content((first,))
+
+
 def _resolve_dir_case_insensitive(vault: Path, rel: str) -> Path:
     """Resolve ``rel`` against the vault, matching each path component
     case-insensitively against the directory entries actually on disk.
@@ -82,6 +97,22 @@ class ListFilesTool(Tool):
             return f'No markdown files in "{dir}". Tip: use list_files with dir="" to list from vault root.'
         return "No markdown files found in the vault."
 
+    @staticmethod
+    def list_empty_excluded(dir: str) -> str:
+        """Empty-result echo for a dir whose first segment lands in an
+        excluded machine zone (2026-12-03 待办缺口 2): the zone is excluded
+        from the index/listing surfaces BY DESIGN, so the empty result must
+        not be read as "the directory is empty" (the sentinel misread two
+        rounds on exactly this shape). The plain tip is withheld — root
+        listing excludes the zone too."""
+        return (f'"{dir}" is in an excluded machine zone (runtime-generated '
+                f'area): index/ and dot-prefixed top-level dirs are kept out '
+                f'of the index and listing surfaces by design, and their '
+                f'content is not visible through this tool. An empty result '
+                f'here does NOT mean the directory is empty — read a known '
+                f'path with read_doc, or list the user-visible vault with '
+                f'list_files dir="".')
+
     def _execute(self, args, ctx: ToolContext) -> str:
         from ...core.privacy import is_privacy
 
@@ -105,6 +136,12 @@ class ListFilesTool(Tool):
             ordered = ordered[:args.max_results]
         ctx.last_meta = {"count": total}
         if not ordered:
+            # 机器区回显（2026-12-03 待办缺口 2）：请求 dir 首段落在排除区
+            # （index/ 或点前缀顶层目录）时，裸空 + 「dir="" 重试」tip 是误导
+            # （该区按设计排除，空 ≠ 无内容）——改回显排除声明；普通空目录
+            # 保留原 tip。
+            if _dir_in_excluded_zone(args.dir):
+                return self.list_empty_excluded(args.dir)
             return self.list_empty(args.dir)
         out = "\n".join(ordered)
         if len(ordered) < total:

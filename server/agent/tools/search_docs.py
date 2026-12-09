@@ -58,8 +58,14 @@ class SearchDocsTool(Tool):
 
     @staticmethod
     def search_no_match(query: str) -> str:
+        # 机器区盲区声明（2026-12-03 待办缺口 2 读面）：index/ 与点前缀目录
+        # 不入索引（_iter_vault_md / is_hidden_content 排除），零命中不能反推
+        # 这些区无内容——前两句保持逐字稳定（MCP 面 alias 同函数 + 既有钉）。
         return (f'No match for "{query}". Try recall="fuzzy" for partial/prefix matching, '
-                f'remove one keyword at a time, or use list_files to browse.')
+                f'remove one keyword at a time, or use list_files to browse. '
+                f'Note: the machine zone (index/ and dot-prefixed directories) is not '
+                f'indexed and cannot be searched — a zero match does not mean content '
+                f'there is absent.')
 
     @staticmethod
     def invalid_recall_tier(tier: str) -> str:

@@ -158,15 +158,16 @@ def test_gate_read_tools_noop(vault_dir, tmp_path):
 # ── registration + naming ──────────────────────────────────────────────────
 
 def test_suggestions_gate_gone():
-    """SuggestionsGate 随区退役删除——VAULT_GATES 仅留 PrivacyGate（区死 +
-    列删后不变量对象已消失，spec 2026-12-07 §5；残余风险备案 = 幻觉写入
-    只余 ask 确认门，显式化钉在 test_proposals.py）。"""
+    """SuggestionsGate 随区退役删除（spec 2026-12-07 §5；残余风险备案 = 幻觉写入
+    只余 ask 确认门，显式化钉在 test_proposals.py）。VAULT_GATES 现 composition =
+    (MachineZoneGate, PrivacyGate)——机器区写门为 2026-12-03 待办缺口 1 新增
+    （test_machine_zone_gate.py 钉行为）。"""
     import server.agent.policy as p
     assert not hasattr(p, "SuggestionsGate")
-    # brief 伪码 `VAULT_GATES == (PrivacyGate,)` 的忠实形态：实例元组只能
-    # 按类型断言（无 __eq__ 的类/实例比较恒 False）。
-    assert len(p.VAULT_GATES) == 1
-    assert isinstance(p.VAULT_GATES[0], p.PrivacyGate)
+    # brief 伪码的忠实形态：实例元组只能按类型断言（无 __eq__ 的类/实例比较恒 False）。
+    assert len(p.VAULT_GATES) == 2
+    assert isinstance(p.VAULT_GATES[0], p.MachineZoneGate)
+    assert isinstance(p.VAULT_GATES[1], p.PrivacyGate)
 
 
 def test_privacy_dirs_no_longer_reserve_suggestions():

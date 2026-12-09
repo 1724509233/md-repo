@@ -185,7 +185,7 @@ _Avoid_: ask/allow（取值词）、权限（裸词）
 _Avoid_: 与 permission 混用、自动批准（裸词）
 
 **write gate**（`WriteGate`）：
-channel policy 的第三层：域名/通道写规则，read 工具一律 no-op；`VAULT_GATES` + 通道专属 gates 按序执行，首个非 None 即拒。`VAULT_GATES` = vault 不变量，任何通道不可关闭（区退役后仅剩 `PrivacyGate`：move 出隐私界收口——from 命中隐私目录而对应 to 不命中 → 拒绝，spec 2026-11-18 §2.3/§2.4；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07）；通道专属 gate 定义在通道模块、经 `ChannelPolicy.gates` 注入（如 MCP 的 `McpExternalGate`：主区只读，返回协议指引文案）。
+channel policy 的第三层：域名/通道写规则，read 工具一律 no-op；`VAULT_GATES` + 通道专属 gates 按序执行，首个非 None 即拒。`VAULT_GATES` = vault 不变量，任何通道不可关闭（现两门：`MachineZoneGate` 机器区写门——顶层 `index/`（=EXCLUDED_INDEX_DIRS）与点前缀顶层目录不对 agent ask 工具直写开放，只判首段（深路径同名是用户内容），`report_dir` 显式授权放行，框架直写不经此入口，2026-12-03 待办落地；`PrivacyGate` move 出隐私界收口——from 命中隐私目录而对应 to 不命中 → 拒绝，spec 2026-11-18 §2.3/§2.4；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07）；通道专属 gate 定义在通道模块、经 `ChannelPolicy.gates` 注入（如 MCP 的 `McpExternalGate`：主区只读，返回协议指引文案）。
 _Avoid_: gate（裸词）、check、门禁（裸词）
 
 **write_source**：

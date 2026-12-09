@@ -77,6 +77,8 @@ The vault directory is both the data store and the Obsidian vault. `.sync/` insi
 
 - **Path traversal guard**: `safe_rel_path()` in `server/vault/fs/vault_ops.py` (aliased `_safe_rel_path` in the route modules) rejects paths with `..` or leading `/` (checked on the backslash-normalized form — UNC/extended-length shapes included), any drive-qualified start (`^[A-Za-z]:`; on win32 a pathlib join with a drive-qualified argument discards or swaps the vault base), and a first segment of `.trash`/`.sync` (system dirs are unreachable via the web routes — upload/download/manage must never touch them)。Deeper same-named dirs are user content.
 
+- **机器区写门（架构执法）**: agent ask 工具对运行时生成区（顶层 `index/`＝`EXCLUDED_INDEX_DIRS` 与点前缀顶层目录）的直写由 `MachineZoneGate`（`VAULT_GATES` 不变量，法源 `server/agent/policy.py`）拦截——桌面 agent / bgagent / MCP 全通道覆盖；框架直写（executor / runner 报告）不经此入口，读面刻意全库不受影响。提示词层无需再背「不写运行时生成区」软约束。
+
 - **No auth, no HTTPS**: LAN-only by design. Don't add authentication unless the spec changes. Exception（用户拍板）: the MCP write channel authenticates the stdio process via MD_VAULT_MCP_WRITE_TOKEN matching config.yaml mcp.write_token (constant-time compare); unauthenticated MCP stays read-only + propose. LAN HTTP surface remains auth-free.
 
 ### UI 与交互
