@@ -7,6 +7,7 @@ import { showToast } from '../utils/toast.js'
 import { api } from '../api.js'
 import { createSearchController, shapeSegments, countRows } from '../utils/search.js'
 import { isPrivacyScoped, isPrivacyDirHit } from '../utils/privacy.js'
+import { isMachineZone, isMachineZoneRoot } from '../utils/machineZone.js'
 import { confirmMoveDoc, confirmDeleteDoc } from '../utils/docActions.js'
 import { useSkeletonGate } from '../utils/skel.js'
 
@@ -15,6 +16,28 @@ const SEARCH_TOP_K = 8
 // 展示排序 collator：locale 感知（中文浏览器 = 拼音序）、numeric 自然序（doc2 < doc10）、
 // sensitivity:base 忽略大小写；undefined locale = 用户浏览器 locale
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+// ── 机器区 index/ 回显（display-only + 写抑制；词表对齐服务端 MachineZoneGate）──
+// 虚拟根级节点：不在 props.dirs（后端枚举面已排除 index/），代码内固定注入；
+// 数据 lazy——首次展开才 fetch，结果页内缓存（模块级 = 整页一次；index/ 是机器
+// 生成区，会话内刷新不单独建失效通道）。失败节点仍在：files=[] + error 旗标
+// 驱动空态 hint 行，不崩树（静默失败不白屏口径）。
+const INDEX_ROOT = 'index'
+const indexState = reactive({ files: null, loading: false, error: false })
+async function ensureIndexFiles() {
+  if (indexState.files !== null || indexState.loading) return  // 已缓存/在途：幂等
+  indexState.loading = true
+  try {
+    const data = await api.getIndexFiles()
+    indexState.files = (data && Array.isArray(data.files)) ? data.files : []
+    indexState.error = false
+  } catch (e) {
+    indexState.files = []  // 后端未起/404：空清单 + 错误 hint（节点保留可折叠）
+    indexState.error = true
+  } finally {
+    indexState.loading = false
+  }
+}
 
 // 递归统计目录总文件数（含所有子目录），用于目录行徽标与文件页头部计数
 export function countFiles(node) {
@@ -42,6 +65,10 @@ const TreeNode = {
     //（折叠态锁随行本体常驻可见）；其下文件与子目录仅继承弱色调，不逐行挂锁。
     function isPriv(p) { return !!appState && isPrivacyScoped(appState.privacyDirs, p) }
     function isPrivHit(p) { return !!appState && isPrivacyDirHit(appState.privacyDirs, p) }
+    // 机器区回显（只读语义，与隐私区分——tooltip 文案不同）：弱色调循 .tree-priv 既有
+    // 类复用（最小新增）；锁 glyph 只挂机器区根行本体（isMachineZoneRoot），子级仅继承色调。
+    function isMachine(p) { return isMachineZone(p) }
+    function isMachineRoot(p) { return isMachineZoneRoot(p) }
     // 从 FileTree 父组件注入展开状态
 
     function isExpanded(dirPath) {
@@ -61,7 +88,7 @@ const TreeNode = {
       if (e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); emit('toggle', path) }
     }
 
-    return { treeOps, ICONS_LOCAL, isExpanded, childPath, onDirKeydown, docHash, isPriv, isPrivHit }
+    return { treeOps, treeState, ICONS_LOCAL, isExpanded, childPath, onDirKeydown, docHash, isPriv, isPrivHit, isMachine, isMachineRoot }
   },
   template: `
     <div>
@@ -81,13 +108,13 @@ const TreeNode = {
         <div class="tree-group group" :class="{ open: isExpanded(childPath(name)) }">
           <div class="tree-row w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-left cursor-pointer"
             :data-dir="childPath(name)"
-            :class="{ 'tree-drop-target': treeOps.dropTarget === childPath(name), 'tree-priv': isPriv(childPath(name)) }"
+            :class="{ 'tree-drop-target': treeOps.dropTarget === childPath(name), 'tree-priv': isPriv(childPath(name)) || isMachine(childPath(name)) }"
             role="button" tabindex="0"
             :aria-expanded="isExpanded(childPath(name)) ? 'true' : 'false'"
             @click="treeOps.isEditing(childPath(name)) || $emit('toggle', childPath(name))"
             @keydown="onDirKeydown($event, childPath(name))"
             @contextmenu.prevent="treeOps.openMenu($event, childPath(name), true)"
-            draggable="true"
+            :draggable="!isMachine(childPath(name))"
             @dragstart="treeOps.onDragStart($event, childPath(name), true)"
             @dragend="treeOps.onDragEnd()"
             @dragover="treeOps.onDragOver($event, childPath(name))"
@@ -98,6 +125,7 @@ const TreeNode = {
             </svg>
             <span v-html="ICONS_LOCAL.folder"></span>
             <span v-if="isPrivHit(childPath(name))" class="priv-lock" title="隐私目录，模型不可见" v-html="ICONS_LOCAL.lock"></span>
+            <span v-if="isMachineRoot(childPath(name))" class="priv-lock" title="机器区 · 只读" v-html="ICONS_LOCAL.lock"></span>
             <input v-if="treeOps.editing && treeOps.editing.path === childPath(name) && treeOps.editing.mode === 'rename'"
               class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
               v-model="treeOps.editing.name" @keydown.stop="treeOps.onEditKeydown($event)"
@@ -105,7 +133,7 @@ const TreeNode = {
               @blur="treeOps.confirmEdit()" @click.stop.prevent v-focus-select>
             <span v-else class="font-medium flex-1 min-w-0 truncate">{{ name }}</span>
             <span class="tree-count ml-auto">{{ child.count }}</span>
-            <button class="tree-more ml-1 opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted hover:text-text"
+            <button v-if="!isMachine(childPath(name))" class="tree-more ml-1 opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted hover:text-text"
               @click.stop.prevent="treeOps.openMenu($event, childPath(name), true)" aria-label="操作">
               <svg aria-hidden="true" class="icon icon-xs" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
             </button>
@@ -120,15 +148,24 @@ const TreeNode = {
         </div>
       </template>
 
+      <!-- 机器区空态/hint：index/ 虚拟节点展开但无子项（加载在途/失败/空区）——
+           弱提示行不崩树；仅根行挂（深层机器区目录必有文件才会被建出，不存在空态） -->
+      <div v-if="isMachineRoot(dirPath) && !node.files.length && !Object.keys(node.dirs).length"
+        class="tree-mz-hint px-2 py-1.5 text-xs text-muted">
+        <template v-if="treeState.indexState.loading">加载…</template>
+        <template v-else-if="treeState.indexState.error">索引清单暂不可用</template>
+        <template v-else>空</template>
+      </div>
+
       <!-- 文件 -->
       <div v-for="f in node.files" :key="f.path" class="group">
         <a class="tree-file w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md cursor-pointer"
           :href="docHash(f.path)"
-          :class="{ active: f.path === currentPath, 'tree-priv': isPriv(f.path) }"
+          :class="{ active: f.path === currentPath, 'tree-priv': isPriv(f.path) || isMachine(f.path) }"
           :aria-current="f.path === currentPath ? 'page' : undefined"
           @click.prevent="treeOps.isEditing(f.path) || $emit('select', f.path)"
           @contextmenu.prevent="treeOps.openMenu($event, f.path, false)"
-          draggable="true"
+          :draggable="!isMachine(f.path)"
           @dragstart="treeOps.onDragStart($event, f.path, false)"
           @dragend="treeOps.onDragEnd()">
           <input v-if="treeOps.editing && treeOps.editing.path === f.path && treeOps.editing.mode === 'rename'"
@@ -137,7 +174,7 @@ const TreeNode = {
             @compositionstart="treeOps.composing = true" @compositionend="treeOps.composing = false"
             @blur="treeOps.confirmEdit()" @click.stop.prevent v-focus-select>
           <span v-else class="font-medium flex-1 truncate">{{ f.name }}</span>
-          <button class="tree-more ml-1 opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted hover:text-text"
+          <button v-if="!isMachine(f.path)" class="tree-more ml-1 opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted hover:text-text"
             @click.stop.prevent="treeOps.openMenu($event, f.path, false)" aria-label="操作">
             <svg aria-hidden="true" class="icon icon-xs" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
           </button>
@@ -167,8 +204,8 @@ export const FileTree = {
     // 什么都不渲染（空白优于谎报「无匹配文档」——假空态修复见模板 v-else-if="loaded"）
     const skelOn = useSkeletonGate(() => !props.loaded)
 
-    // 提供给递归子组件
-    provide('treeState', { expandedDirs })
+    // 提供给递归子组件（indexState 供机器区 hint 行消费：加载/失败/空三态）
+    provide('treeState', { expandedDirs, indexState })
 
     // ── 桌面纯文件名筛选（spec §7 D6 复位）：path 含词（大小写不敏感，含目录段命中——
     //    祖先链随命中文件的 path 播种自然保留）；空词=全量。零请求、零新端点 ──
@@ -190,18 +227,31 @@ export const FileTree = {
           node = node.dirs[part]
         }
       }
-      if (!filterActive.value) for (const d of props.dirs) ensureDir(d)
-      for (const f of filteredFiles.value) {
-        const parts = f.path.split('/')
-        let node = root
-        for (let i = 0; i < parts.length - 1; i++) {
-          if (!node.dirs[parts[i]]) node.dirs[parts[i]] = { dirs: {}, files: [] }
-          node = node.dirs[parts[i]]
+      // 文件行入树（后端 files 与机器区 index-files 清单共用）：按 path 建中间目录，
+      // 末段去 .md 为展示名（两清单同口径）
+      function feedFiles(list) {
+        for (const f of list) {
+          const parts = f.path.split('/')
+          let node = root
+          for (let i = 0; i < parts.length - 1; i++) {
+            if (!node.dirs[parts[i]]) node.dirs[parts[i]] = { dirs: {}, files: [] }
+            node = node.dirs[parts[i]]
+          }
+          let name = parts[parts.length - 1]
+          if (name.toLowerCase().endsWith('.md')) name = name.slice(0, -3)
+          node.files.push({ path: f.path, name })
         }
-        let name = parts[parts.length - 1]
-        if (name.toLowerCase().endsWith('.md')) name = name.slice(0, -3)
-        node.files.push({ path: f.path, name })
       }
+      if (!filterActive.value) {
+        for (const d of props.dirs) ensureDir(d)
+        // 机器区虚拟节点：固定注入（不在 props.dirs——后端枚举面排除 index/）；
+        // 筛选态与普通目录同规则隐藏（树搜索不覆盖 index/ 内容，既定范围外）。
+        // lazy：文件未回（indexState.files=null）时节点在场 count=0，fetch 落地
+        // 后 computed 重算补文件（indexState.files 是 reactive 依赖）
+        ensureDir(INDEX_ROOT)
+        if (Array.isArray(indexState.files)) feedFiles(indexState.files)
+      }
+      feedFiles(filteredFiles.value)
       // 展示顺序归视图层（locale 感知）：后端 dirs.sort() 只负责序列化确定性，
       // 此处按 collator 重排每个目录节点的子键序与文件序（覆盖到达序/DB 行序）
       function sortNode(node) {
@@ -221,7 +271,11 @@ export const FileTree = {
 
     function toggleDir(dirPath) {
       if (expandedDirs.value.has(dirPath)) expandedDirs.value.delete(dirPath)
-      else expandedDirs.value.add(dirPath)
+      else {
+        expandedDirs.value.add(dirPath)
+        // 机器区 lazy fetch：首次展开才拉清单（幂等，缓存命中即 no-op）
+        if (dirPath === INDEX_ROOT) ensureIndexFiles()
+      }
     }
 
     function selectFile(path) {
@@ -254,6 +308,9 @@ export const FileTree = {
     // 根菜单（isRoot）= 仅 新建文件/新建文件夹（2 项，固定）
     // 下方放不下时翻到触发点上方（跟随按钮），仍放不下则贴顶
     function openMenu(e, path, isDir, isRoot = false) {
+      // 机器区只读：菜单零写项（重命名/删除/移动/新建子类全面抑制）——不弹浮层
+      //（空菜单浮层 = 死控件）；⋯ 钮行内已 v-if 隐藏，此为右键路径的抑制点
+      if (!isRoot && isMachineZone(path)) return
       const menuW = 160
       const items = isRoot ? 2 : (isDir ? 2 : 0) + (window.innerWidth < 1024 ? 1 : 0) + 2
       const menuH = items * 32 + 8
@@ -277,6 +334,7 @@ export const FileTree = {
     onBeforeUnmount(() => { if (menuNavCleanup) menuNavCleanup() })
 
     function startRename(path, isDir) {
+      if (isMachineZone(path)) return  // 机器区只读（菜单已抑制，二道守卫）
       const name = path.split('/').pop()
       composing.value = false  // 新编辑会话从非组合态起（防上一个输入组合中卸载留下的滞留旗标吞掉 blur 确认）
       editing.value = { path, isDir, name: isDir ? name : (name.endsWith('.md') ? name.slice(0, -3) : name), mode: 'rename' }
@@ -284,6 +342,7 @@ export const FileTree = {
     }
 
     function startNew(dirPath, mode) {
+      if (isMachineZone(dirPath)) return  // 机器区不得为新建父（根新建不涉，此守卫拦子目录路径）
       composing.value = false  // 同 startRename：新编辑会话从非组合态起
       if (dirPath === '') {
         // 根目录新建：树流末行（Windows 资源管理器「新建文件夹」效果）
@@ -391,6 +450,7 @@ export const FileTree = {
     }
 
     function onDragStart(e, path, isDir) {
+      if (isMachineZone(path)) return  // 机器区非拖拽源（移出 = 写，后端亦 403；行内 draggable 已 false，此为二道守卫）
       dragPath.value = path
       dragIsDir.value = isDir
       e.dataTransfer.effectAllowed = 'move'
@@ -398,10 +458,12 @@ export const FileTree = {
     }
 
     // 禁止 drop 到自身行；文件可放任意目录（父目录=上移）；
-    // 文件夹禁止 drop 到自身子树（target 是 source 后代）：文件系统不可能、后端 400，前端过滤高亮与 API 调用
+    // 文件夹禁止 drop 到自身子树（target 是 source 后代）：文件系统不可能、后端 400，前端过滤高亮与 API 调用；
+    // 机器区子树禁止为移动目标（只读区——无高亮无 drop，后端 403 兜底）
     function canDropOn(dirPath) {
       const p = dragPath.value
       if (!p || p === dirPath) return false
+      if (isMachineZone(dirPath)) return false
       if (dragIsDir.value && dirPath.startsWith(p + '/')) return false
       return true
     }
@@ -436,7 +498,7 @@ export const FileTree = {
       dropTarget.value = null
       const from = e.dataTransfer.getData('text/plain') || dragPath.value
       dragPath.value = null
-      if (!from) return
+      if (!from || isMachineZone(from)) return  // 机器区源非移动对象（二道守卫）
       const name = from.split('/').pop()
       if (from === name) return  // 已在根目录：no-op（否则 to_path 已存在 → 409）
       await manage('move', { from_path: from, to_path: name })
@@ -454,7 +516,7 @@ export const FileTree = {
       e.stopPropagation()  // 防冒泡到 nav onNavDrop 重复移动
       dropTarget.value = null
       const from = e.dataTransfer.getData('text/plain') || dragPath.value
-      if (!from || !canDropOn(targetDir)) return  // 必须在清空 dragPath 前检查（canDropOn 读它）
+      if (!from || isMachineZone(from) || !canDropOn(targetDir)) return  // 机器区源/目标皆拒；必须在清空 dragPath 前检查（canDropOn 读它）
       dragPath.value = null
       const name = from.split('/').pop()
       const to = targetDir + '/' + name
@@ -584,7 +646,8 @@ export const FileTree = {
     })
 
     // ============ 搜索跳转联动（spec §4.1）============
-    // 展开 path 的所有祖先前缀（幂等：Set 去重）
+    // 展开 path 的所有祖先前缀（幂等：Set 去重）；机器区前缀触发 lazy fetch
+    //（深链 #doc/index/x.md / F2 定位不走 toggleDir，此路同须补展开即拉）
     function expandToPath(path) {
       if (!path) return
       const parts = path.split('/')
@@ -592,6 +655,7 @@ export const FileTree = {
       for (let i = 0; i < parts.length - 1; i++) {
         prefix = prefix ? prefix + '/' + parts[i] : parts[i]
         expandedDirs.value.add(prefix)
+        if (prefix === INDEX_ROOT) ensureIndexFiles()
       }
     }
 

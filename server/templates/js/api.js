@@ -20,6 +20,16 @@ export const api = {
     return res.json()
   },
 
+  /** GET /api/index-files — 顶层 index/ 机器区 .md 平铺清单（vault 相对 posix 路径，
+   * 已排序；{files: [{path, size}]}）。消费者 = FileTree 虚拟 index/ 节点 lazy 回显。
+   * 「每次要数据」型：ok-check 直取（getDocs 的 304→null 契约专供树，勿复用；
+   * 亦不走 getDocsRaw 的 ETag 语义）。 */
+  async getIndexFiles() {
+    const res = await fetch('/api/index-files')
+    if (!res.ok) throw new Error(`GET /api/index-files → ${res.status}`)
+    return res.json()
+  },
+
   /** GET /api/docs/{path} — 读取文档内容 */
   async getDoc(path) {
     const res = await fetch('/api/docs/' + encodeURIComponent(path))

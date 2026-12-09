@@ -26,7 +26,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..core.privacy import INVISIBLE_MSG, PrivacyConfig, is_privacy
-from ..vault.fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
+from ..vault.fs.vault_ops import is_machine_zone_first
 from .tools import TOOL_ARGS, TOOL_REGISTRY
 
 
@@ -194,10 +194,11 @@ class MachineZoneGate(WriteGate):
 
     @staticmethod
     def _in_machine_zone(first: str) -> bool:
-        """首段命中机器区：EXCLUDED_INDEX_DIRS（lower 归一，
-        list_files._index_excluded 同口径）或点前缀首段
-        （is_hidden_content 的首段投影）。只判首段——深层同名是用户内容。"""
-        return first.lower() in EXCLUDED_INDEX_DIRS or is_hidden_content((first,))
+        """首段命中机器区——委托共享词表单一来源
+        ``vault_ops.is_machine_zone_first``（EXCLUDED_INDEX_DIRS lower 归一
+        + 点前缀首段，即 is_hidden_content 的首段投影；行为与抽取前逐字节
+        等价）。只判首段——深层同名是用户内容。"""
+        return is_machine_zone_first(first)
 
     @staticmethod
     def _report_dir_authorized(policy: ChannelPolicy, p: str) -> bool:

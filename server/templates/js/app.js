@@ -25,6 +25,7 @@ import { RightDock } from './components/RightDock.js'
 import { BubblePeek } from './components/BubblePeek.js'
 import { ICONS } from './utils/icons.js'
 import { isPrivacyScoped } from './utils/privacy.js'
+import { isMachineZone } from './utils/machineZone.js'
 import { drawerNext, escTarget, loadSlots, saveSlots } from './utils/shellState.js'
 import { dedupeAppend } from './utils/peekFeed.js'
 
@@ -173,6 +174,8 @@ const panelWidth = computed(() => {
 const docHeadSegs = computed(() => (state.currentPath || '').split('/'))
 const docPrivate = computed(() =>
   !!state.currentPath && isPrivacyScoped(state.privacyDirs, state.currentPath))
+// 机器区只读徽标（index/ 等运行时生成区）：与 docPrivate 同形态弱提示，文案区分
+const docMachine = computed(() => !!state.currentPath && isMachineZone(state.currentPath))
 // 沉浸式壳 T5：dock 渲染口径 = 存在文档（含 docMissing 加载失败态——「加载失败」文案与
 // 「文档缺失」锁钮同属该态，复用既有 docMissing 旗标，不另立新态）；Home 态 false → 零 chrome
 const hasDoc = computed(() => !!state.currentPath)
@@ -316,8 +319,10 @@ async function openDoc(path, heading, fromLink) {
   searchNavGrant = null
   state.view = 'doc'    // 检索页规则①改述：openDoc 时 view := 'doc'（spec §9）
   state.dirty = false
-  // 软链无锚点跳转（bug 83e7241f）：落点必须是可读预览，编辑态不跟随着跳过去
-  if (fromLink && !heading) state.previewMode = true
+  // 软链无锚点跳转（bug 83e7241f）：落点必须是可读预览，编辑态不跟随着跳过去；
+  // 机器区（index/ 等）只读：无条件落预览——编辑态携入机器区文档 = textarea 可输入，
+  // 写抑制被源头击穿（setMode 单向锁管不住此 carry-over 路）
+  if ((fromLink && !heading) || isMachineZone(path)) state.previewMode = true
 
   // fetch 先行：成功后才播放动画
   let text
@@ -403,6 +408,7 @@ async function saveDoc() {
 // 本就没有被中止的切换）；再败由 saveWithRetry 自递归重挂同按钮
 async function saveWithRetry() {
   if (!state.currentPath || state.docMissing) return  // M-1 未开文档直退 + A：404 文档保存=PUT 重建幽灵
+  if (isMachineZone(state.currentPath)) return  // 机器区只读：Ctrl+S 残余路径收口（保存 affordance 已全面隐藏，此为兜底；深链直连 API 靠后端 403）
   if (await saveDoc()) return
   showToast('保存失败，编辑内容已保留', 'error', { label: '重试', onClick: saveWithRetry })
 }
@@ -450,8 +456,9 @@ function downloadDoc() {
 }
 
 function setMode(mode) {
-  // 单向锁（审阅轮）：404 只锁进编辑（保存=PUT 重建幽灵）、放行回预览（双向锁+旁路=模式死胡同）
-  if (mode === 'edit' && state.docMissing) return
+  // 单向锁（审阅轮）：404 只锁进编辑（保存=PUT 重建幽灵）、放行回预览（双向锁+旁路=模式死胡同）；
+  // 机器区只读同策：拒进编辑、放行回预览（RightDock 模式钮同契约——禁用态由组件 docMachine 驱动）
+  if (mode === 'edit' && (state.docMissing || isMachineZone(state.currentPath))) return
   state.previewMode = mode === 'preview'
   if (mode === 'edit') state.searchHighlight = null // 进编辑态即熄正文高亮（spec 2026-11-24 §4）
 }
@@ -667,7 +674,7 @@ function applyInitialHash() {
   }
   const h = parseHash(location.hash)
   if (!h) return
-  if (h.mode === 'edit') state.previewMode = false
+  if (h.mode === 'edit' && !isMachineZone(h.path)) state.previewMode = false  // 机器区深链 ?edit 忽略（只读；openDoc 内亦强制预览）
   openDoc(h.path)
 }
 
@@ -1149,10 +1156,11 @@ export function createApp() {
         if (!h) return
         if (h.path !== state.currentPath) {
           // I-3：守卫中止（held）时文档没切，previewMode 绝不能跟随被中止目标的 hash 落位——
-          // 等 openDoc 出结果再决定（mode-only 同路径变更不经此路，保持下方同步应用）
-          openDoc(h.path).then(r => { if (r !== 'held') state.previewMode = h.mode !== 'edit' })
+          // 等 openDoc 出结果再决定（mode-only 同路径变更不经此路，保持下方同步应用）；
+          // 机器区目标 ?edit 忽略（只读落预览——openDoc 内强制预览的双保险）
+          openDoc(h.path).then(r => { if (r !== 'held') state.previewMode = h.mode !== 'edit' && !isMachineZone(h.path) })
         } else if (!state.monitoring) {
-          state.previewMode = h.mode !== 'edit'
+          state.previewMode = h.mode !== 'edit' && !isMachineZone(state.currentPath)  // 同路径 mode-only：机器区 ?edit 忽略
         }
       })
 
@@ -1477,7 +1485,7 @@ export function createApp() {
         state, editorPaneRef, fileTreeRef, aiChatRef, fabRef, isDesktop, ICONS,
         activePanel, panels, activePanelCfg,
         panelDrawerOpen, panelWidth, treePinned, toggleTreeSlot,
-        docHeadSegs, docPrivate, hasDoc, onRevealTree,
+        docHeadSegs, docPrivate, docMachine, hasDoc, onRevealTree,
         onRailClick, onTreeSelect, onSearchPick,
         onFabPick, fabBadges,
         onRunDone, onPeekPick, toggleChatPin,
@@ -1623,6 +1631,7 @@ export function createApp() {
                 <div v-if="isDesktop && state.currentPath" class="doc-head">
                   <span class="doc-bp"><template v-for="(seg, di) in docHeadSegs" :key="di"><span v-if="di > 0" class="doc-sep">/</span><span :class="{ 'doc-cur': di === docHeadSegs.length - 1 }">{{ seg }}</span></template></span>
                   <span v-if="docPrivate" class="doc-lock" title="此文档位于隐私目录，内容模型不可见"><span v-html="ICONS.lock"></span>模型不可见</span>
+                  <span v-if="docMachine" class="doc-lock" title="机器区 · 只读"><span v-html="ICONS.lock"></span>机器区 · 只读</span>
                   <span v-if="state.dirty" class="doc-dirty" title="有未保存改动">未保存</span>
                 </div>
                 <div class="doc-scroll flex-1 min-w-0 overflow-y-auto p-4 md:p-6">

@@ -19,7 +19,41 @@ from ..services import ledger
 from ..core.privacy import detect_privacy_refs, is_privacy
 from ..vault.db.file_index import get_all_files
 from ..vault.fs.vault_ops import (EXCLUDED_INDEX_DIRS, is_hidden_content,
+                                  is_machine_zone_first,
                                   safe_rel_path as _safe_rel_path)
+
+
+# Web write-surface machine-zone guard: the agent tool surface enforces the
+# same invariant via MachineZoneGate (VAULT_GATES); the web routes never ran
+# through gates, so top-level index/ and dot-prefix writes were open here —
+# these guards close that gap (web 面收口). Vocabulary single source:
+# ``vault_ops.is_machine_zone_first`` (first segment only — deeper same-named
+# dirs are user content). No report_dir exception on the web surface (that
+# is a bgagent channel config — the web has no such role).
+_MACHINE_ZONE_DETAIL = "machine zone is not writable from the web"
+
+
+def _guard_machine_zone(rel: Path) -> None:
+    """Raise 403 (zero write) when the path's first segment is in the
+    machine zone. Call AFTER ``safe_rel_path`` (rel not None → parts
+    non-empty); the guard sits before any mkdir/write/ledger touch."""
+    if is_machine_zone_first(rel.parts[0]):
+        raise HTTPException(status_code=403, detail=_MACHINE_ZONE_DETAIL)
+
+
+def _machine_zone_root(vault_dir: Path) -> Path | None:
+    """The top-level machine-zone directory to list, case-normalized
+    (``EXCLUDED_INDEX_DIRS`` lower() convention — the same match as the
+    write guard above and the /api/docs tree pruning); None when absent.
+    Single member today; first casefold match wins (deterministic)."""
+    try:
+        entries = sorted(vault_dir.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.is_dir() and entry.name.lower() in EXCLUDED_INDEX_DIRS:
+            return entry
+    return None
 
 
 def _hash_bytes(content: bytes) -> str:
@@ -30,6 +64,7 @@ def create_file(db_conn, vault_dir, body) -> dict:
     rel = _safe_rel_path(body.get("path") or "")
     if rel is None:
         raise HTTPException(status_code=400, detail="invalid path")
+    _guard_machine_zone(rel)
     file_path = vault_dir / rel
     if file_path.exists():
         raise HTTPException(status_code=409, detail="already exists")
@@ -50,6 +85,7 @@ def create_folder(db_conn, vault_dir, body) -> dict:
     rel = _safe_rel_path(body.get("path") or "")
     if rel is None:
         raise HTTPException(status_code=400, detail="invalid path")
+    _guard_machine_zone(rel)
     dir_path = vault_dir / rel
     if dir_path.exists():
         raise HTTPException(status_code=409, detail="already exists")
@@ -66,6 +102,10 @@ def move(db_conn, vault_dir, body, ledger_conn=None) -> dict:
     dst_rel = _safe_rel_path(body.get("to_path") or "")
     if src_rel is None or dst_rel is None:
         raise HTTPException(status_code=400, detail="invalid path")
+    # 双向判：移出机器区 = 写机器区（源侧命中同样拒，与 MachineZoneGate
+    # 的 from/to 两侧口径一致）。
+    _guard_machine_zone(src_rel)
+    _guard_machine_zone(dst_rel)
     src, dst = vault_dir / src_rel, vault_dir / dst_rel
     if not src.exists():
         raise HTTPException(status_code=404, detail="not found")
@@ -140,6 +180,7 @@ def delete(db_conn, vault_dir, body) -> dict:
     rel = _safe_rel_path(body.get("path") or "")
     if rel is None:
         raise HTTPException(status_code=400, detail="invalid path")
+    _guard_machine_zone(rel)
     target = vault_dir / rel
     if not target.exists():
         raise HTTPException(status_code=404, detail="not found")
@@ -251,6 +292,36 @@ def register(app, ctx) -> None:
             return Response(content=b"", status_code=304, headers={"ETag": f'"{etag}"'})
         return Response(content=body, media_type="application/json", headers={"ETag": f'"{etag}"'})
 
+    @app.get("/api/index-files")
+    async def list_index_files() -> dict:
+        """Flat listing of the top-level index/ machine zone's .md files
+        (the tree echo's data source).
+
+        /api/docs reads the files table, which never carries index/ (the
+        zone is not indexed — _iter_vault_md excludes it), so the tree's
+        index/ echo needs this fs-side listing instead. Scanned fresh on
+        every call (no ETag — index/ is small); missing/empty index/ →
+        empty list; non-.md excluded; vault-relative POSIX paths, sorted.
+        The top-level root match is case-normalized (machine-zone
+        vocabulary convention — see _machine_zone_root).
+        """
+        files: list[dict] = []
+        root = _machine_zone_root(ctx.vault_dir)
+        if root is not None:
+            for fp in root.rglob("*.md"):
+                if not fp.is_file():
+                    continue
+                try:
+                    size = fp.stat().st_size
+                except OSError:
+                    continue  # vanished mid-scan — skip, never 500
+                files.append({
+                    "path": fp.relative_to(ctx.vault_dir).as_posix(),
+                    "size": size,
+                })
+        files.sort(key=lambda f: f["path"])
+        return {"files": files}
+
     @app.get("/api/docs/changes")
     async def get_changes(since: float = 0.0) -> list[dict]:
         from ..vault.db.changes import get_changes as _get_changes
@@ -304,6 +375,7 @@ def register(app, ctx) -> None:
         rel = _safe_rel_path(path)
         if rel is None:
             raise HTTPException(status_code=400, detail="invalid path")
+        _guard_machine_zone(rel)
         file_path = ctx.vault_dir / rel
         rel_str = rel.as_posix()
         try:
@@ -325,6 +397,7 @@ def register(app, ctx) -> None:
         rel = _safe_rel_path(path)
         if rel is None:
             raise HTTPException(status_code=400, detail="invalid path")
+        _guard_machine_zone(rel)
         file_path = ctx.vault_dir / rel
         content = await request.body()
         try:

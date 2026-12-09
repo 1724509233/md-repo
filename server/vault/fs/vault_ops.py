@@ -31,6 +31,24 @@ def is_hidden_content(rel_parts: Iterable[str]) -> bool:
     return any(p.startswith(".") for p in rel_parts)
 
 
+def is_machine_zone_first(first: str) -> bool:
+    """Machine-zone FIRST-SEGMENT vocabulary — the single source shared by
+    ``server.agent.policy.MachineZoneGate`` (agent tool surface) and the
+    web write routes (console/trash 403 guards).
+
+    ``first`` is ONE path segment: the caller extracts the first segment of
+    a vault-relative path (the predicate never splits). True when it hits
+    the machine zone: a top-level ``EXCLUDED_INDEX_DIRS`` name
+    (lower-normalized, the same convention as the tree/index/listing
+    exclusion surfaces) or a dot-prefixed name — the first-segment
+    projection of :func:`is_hidden_content` (for a single segment
+    ``is_hidden_content((first,))`` ≡ ``first.startswith(".")`` — the same
+    vocabulary, no second list). First-segment only: deeper same-named
+    dirs are user content (``notes/index/x.md`` passes).
+    """
+    return first.lower() in EXCLUDED_INDEX_DIRS or first.startswith(".")
+
+
 # ── entities.md exemption parsing (recall telemetry v3 exposure ledger) ──
 # The entity index cites source notes as FIELD LINES ("- source: <path>" /
 # "- 来源笔记: <path>") — verified in the live entities.md (zero wikilinks).

@@ -263,9 +263,10 @@ def test_st_field_label_never_contains_button():
 
 def test_anchorless_link_jump_forces_preview_top():
     # bug 83e7241f：软链无锚点跳转 → 强制预览 + 滚动至文档首部
+    # （机器区只读扩展：isMachineZone 目标同强制预览——编辑态 carry-over 击穿路收口）
     app = _templates()["app.js"]
     assert "async function openDoc(path, heading, fromLink)" in app
-    assert "if (fromLink && !heading) state.previewMode = true" in app
+    assert "if ((fromLink && !heading) || isMachineZone(path)) state.previewMode = true" in app
     assert "else if (fromLink)" in app
     assert "openDoc(a.getAttribute('data-vault-path'), a.getAttribute('data-vault-anchor'), true)" in app
 
@@ -953,17 +954,21 @@ def test_p2_visual_round_js():
     od = app[app.index("async function openDoc"):app.index("async function saveDoc")]
     assert "state.docMissing = true" in od     # catch 置位
     assert "state.docMissing = false" in od    # 成功加载复位
-    assert "if (mode === 'edit' && state.docMissing) return" in app[app.index("function setMode"):][:160]
+    assert "if (mode === 'edit' && (state.docMissing || isMachineZone(state.currentPath))) return" in app[app.index("function setMode"):][:320]
     # 审阅轮：setMode 改**单向**锁（锁进编辑、放行回预览）——双向锁 + landOn/landCell 直写
     # state.previewMode 旁路 = 模式死胡同（进编辑可达、回预览被挡）。旁路入口自带同守卫收口。
+    # （机器区只读扩展：landOn/landCell 守卫并 docReadonly——同旁路同锁）
     for fn in ("function landOn", "function landCell"):
-        assert "if (state?.docMissing) return" in ep[ep.index(fn):][:200], fn
+        assert "if (state?.docMissing || docReadonly.value) return" in ep[ep.index(fn):][:200], fn
     assert "docMissing: { type: Boolean, default: false }" in tb
-    assert tb.count(':disabled="!currentPath || docMissing"') == 6  # 退役态钉：TopBar 整壳已 lg:hidden 移动专属——
-    # 原「桌面三项 + 移动菜单三项」现全为移动形态（内部零改动原则保留），钉数与口径不变
+    # 退役态钉：TopBar 整壳已 lg:hidden 移动专属——原「桌面三项 + 移动菜单三项」六处
+    # disabled 中，编辑/保存四处已并机器区只读旗（docMachine 变体，见
+    # test_machine_zone_ui.test_viewer_topbar_readonly），余下载二处（读面保留）原样
+    assert tb.count(':disabled="!currentPath || docMissing"') == 2  # 下载 ×2（桌面 + 移动菜单）
+    assert tb.count(':disabled="!currentPath || docMissing || docMachine"') == 4  # 编辑 ×2 + 保存 ×2
     assert tb.count("disabled:opacity-40") >= 4  # 关联既有 + 移动三项补（另三项走 .topbar-btn:disabled CSS，移动在用到）
     assert "docMissing: { type: Boolean, default: false }" in ep
-    assert ':disabled="docMissing"' in ep       # textarea 双保险
+    assert ':disabled="docMissing || docReadonly"' in ep  # textarea 双保险（机器区只读并锁）
     assert app.count(':doc-missing="state.docMissing"') == 4  # TopBar + EditorPane + RightDock（T5 dock 传通）+ BubblePeek（T7 契约保留位）
     assert app.count("if (!state.currentPath || state.docMissing) return") == 2  # saveWithRetry + downloadDoc
     # ── B：（原「Escape 关台对齐 @close 清理集合」段随记忆控制台退役整删，Task 4）──

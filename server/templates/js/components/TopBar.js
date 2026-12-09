@@ -3,6 +3,7 @@ const { ref, watch, computed, nextTick, onMounted, onBeforeUnmount } = Vue
 import { ICONS } from '../utils/icons.js'
 import { initMenuNav } from '../utils/menuNav.js'
 import { isPrivacyScoped } from '../utils/privacy.js'
+import { isMachineZone } from '../utils/machineZone.js'
 
 export const TopBar = {
   name: 'TopBar',
@@ -98,8 +99,11 @@ export const TopBar = {
 
     // 隐私徽标（spec §2.5）：当前文档落在隐私目录（首段命中）→ 编辑器头「锁 · 模型不可见」
     const docPrivate = computed(() => !!props.currentPath && isPrivacyScoped(props.privacyDirs, props.currentPath))
+    // 机器区只读徽标：当前文档在机器区（index/ 等）→「机器区 · 只读」弱提示（与隐私徽标同形态，文案区分）；
+    // 写侧 affordance（编辑/保存）随之禁用——下载是读面保留
+    const docMachine = computed(() => !!props.currentPath && isMachineZone(props.currentPath))
 
-    return { ICONS_LOCAL, rootEl, moreMenuEl, setMode, save, download, toggleToc, onTocClick, openDocFace, goHome, docPrivate }
+    return { ICONS_LOCAL, rootEl, moreMenuEl, setMode, save, download, toggleToc, onTocClick, openDocFace, goHome, docPrivate, docMachine }
   },
   template: `
     <!-- 沉浸式壳 T4：降级移动专属——根挂 lg:hidden（内部零改动，移动更多菜单/目录/铃铛全保留）；
@@ -119,6 +123,8 @@ export const TopBar = {
 
       <!-- 隐私徽标（spec 2026-11-18 §2.5）：文档在隐私目录内 → 「锁 · 模型不可见」（中性灰墨，非告警） -->
       <span v-if="docPrivate" class="priv-badge" title="此文档位于隐私目录，内容模型不可见"><span v-html="ICONS_LOCAL.lock"></span><span class="priv-badge-label">模型不可见</span></span>
+      <!-- 机器区徽标：只读弱提示（与隐私徽标同形态，文案区分——语义是只读不是隐私 scoped） -->
+      <span v-if="docMachine" class="priv-badge" title="机器区 · 只读"><span v-html="ICONS_LOCAL.lock"></span><span class="priv-badge-label">机器区 · 只读</span></span>
 
       <!-- 通知铃铛 -->
       <button data-notif-bell
@@ -138,7 +144,7 @@ export const TopBar = {
       <!-- 桌面端模式切换：无外框分段控件，仅激活态黄铜 -->
       <div class="hidden lg:flex mode-pill">
         <button class="mode-btn topbar-btn" :class="{ active: mode === 'edit' }" :aria-pressed="mode === 'edit'"
-          :disabled="!currentPath || docMissing"
+          :disabled="!currentPath || docMissing || docMachine"
           @click="setMode('edit')" title="编辑" aria-label="编辑">
           <svg aria-hidden="true" class="icon icon-sm" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg><span class="tb-label">编辑</span>
         </button>
@@ -183,7 +189,7 @@ export const TopBar = {
         <svg aria-hidden="true" class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg><span class="tb-label">下载</span>
       </button>
       <button class="hidden lg:inline-flex topbar-btn btn-save"
-        :disabled="!currentPath || docMissing"
+        :disabled="!currentPath || docMissing || docMachine"
         @click="save" title="保存" aria-label="保存">
         <svg aria-hidden="true" class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg><span class="tb-label">保存</span>
       </button>
@@ -196,7 +202,7 @@ export const TopBar = {
         </button>
         <div v-show="moreMenuOpen" ref="moreMenuEl" role="menu" class="absolute right-0 top-full mt-1 w-36 bg-surface border border-border rounded-lg shadow-lg z-50">
           <button role="menuitem" class="w-full text-left flex items-center gap-2 px-3 py-2.5 text-xs hover:bg-[color-mix(in_srgb,var(--brass)_10%,transparent)] disabled:opacity-40"
-            :disabled="!currentPath || docMissing"
+            :disabled="!currentPath || docMissing || docMachine"
             @click="$emit('setMode', 'edit'); $emit('toggleMoreMenu')">
             <svg aria-hidden="true" class="icon icon-sm" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>编辑
           </button>
@@ -210,7 +216,7 @@ export const TopBar = {
             <svg aria-hidden="true" class="icon icon-sm" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/></svg>关联
           </button>
           <button role="menuitem" class="w-full text-left flex items-center gap-2 px-3 py-2.5 text-xs hover:bg-[color-mix(in_srgb,var(--brass)_10%,transparent)] disabled:opacity-40"
-            :disabled="!currentPath || docMissing"
+            :disabled="!currentPath || docMissing || docMachine"
             @click="$emit('save'); $emit('toggleMoreMenu')">
             <svg aria-hidden="true" class="icon icon-sm" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>保存
           </button>

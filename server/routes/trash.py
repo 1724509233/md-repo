@@ -10,6 +10,11 @@ from __future__ import annotations
 from fastapi import HTTPException, Request
 
 from ..services import trash as trash_core
+from ..vault.fs.vault_ops import is_machine_zone_first
+
+# Keep in sync with console._MACHINE_ZONE_DETAIL (same vocabulary source:
+# vault_ops.is_machine_zone_first — web write-surface machine-zone guards).
+_MACHINE_ZONE_DETAIL = "machine zone is not writable from the web"
 
 
 def _meta(ctx, batch: str) -> dict:
@@ -28,6 +33,29 @@ def _selected_path(meta: dict, path) -> str | None:
     if not isinstance(path, str) or path not in {f["path"] for f in meta.get("files", [])}:
         raise HTTPException(status_code=400, detail="path not in batch")
     return path
+
+
+def _guard_restore_targets(meta: dict, path: str | None) -> None:
+    """Machine-zone guard on the restore write surface (web).
+
+    Restore renames the batch's files back to their ORIGINAL paths — the
+    user picks the batch (and optionally one file); the write target is
+    whatever meta.json recorded. A batch whose original path sits in the
+    machine zone (shape reachable via pre-guard batches / other channels)
+    would write back into it: refuse the WHOLE restore (403, zero writes)
+    when any target's first segment hits the machine zone. Vocabulary
+    single source: ``vault_ops.is_machine_zone_first`` (same as
+    MachineZoneGate / console). purge/empty are trash-framework mechanics
+    (they only touch .trash/ + referrer link cleanup) — deliberately
+    unguarded.
+    """
+    rels = [path] if path is not None else [
+        f["path"] for f in meta.get("files", [])
+    ]
+    for rel in rels:
+        first = rel.replace("\\", "/").split("/")[0] if rel else ""
+        if is_machine_zone_first(first):
+            raise HTTPException(status_code=403, detail=_MACHINE_ZONE_DETAIL)
 
 
 def list_trash(ctx) -> dict:
@@ -55,6 +83,7 @@ async def act(request: Request, ctx) -> dict:
     if action == "restore":
         meta = _meta(ctx, body.get("batch"))
         path = _selected_path(meta, body.get("path"))
+        _guard_restore_targets(meta, path)
         try:
             restored = trash_core.restore(
                 ctx.db_conn, ctx.vault_dir, body["batch"], path)
