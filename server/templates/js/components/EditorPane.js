@@ -1,6 +1,7 @@
 /* EditorPane 组件：textarea + markdown 预览 + 编辑/预览切换 + page-turn 动画 */
 const { ref, computed, watch, nextTick, onMounted, inject } = Vue
 import { renderMarkdown, postProcessPreview, writeSrcLineMapping } from '../utils/markdown.js'
+import { clearErrataPanels, injectErrataPanels } from '../utils/errataPanel.js'
 import { highlightDocTerms, clearDocHits } from '../utils/bodyHighlight.js'
 import { dirOf } from '../utils/vaultLinks.js'
 import { isMachineZone } from '../utils/machineZone.js'
@@ -92,14 +93,57 @@ export const EditorPane = {
       if (hl.path === state.currentPath && previewHtmlEl.value) applySearchHighlight()
     })
 
+    // 勘误折叠面板（spec 2026-12-04 §6.2/§7）：DOM 后处理注入——在 renderMarkdown+DOMPurify
+    // 之后、writeSrcLineMapping 之后（面板不进顶层 token 计数，选区→源码映射/TOC/块选中零扰）。
+    // 数据源 = app.js openDoc 定向 fetch 的 state.errataForDoc = {path, errata}；path ===
+    // currentPath 守卫（迟到响应不跨文档）。面板自身 HTML 由 errataPanel.js 构造：chrome 面
+    // （section/errata_on/verdict 兜底）escapeHtml；body 面（卡全文）经下方 renderBody =
+    // renderMarkdown 安全链（marked+DOMPurify，与正文同链——XSS 面：body 来自 vault 卡文件）。
+    function currentErrata() {
+      const e = state && state.errataForDoc
+      if (!e || e.path !== state.currentPath) return []
+      return Array.isArray(e.errata) ? e.errata : []
+    }
+
+    function applyErrataPanels() {
+      if (!previewHtmlEl.value) return
+      clearErrataPanels(previewHtmlEl.value)   // 幂等：先撤旧面板（内容未变不重 patch 路径兜底）
+      const list = currentErrata()
+      if (!list.length) return
+      // 内容未落地（openDoc fetch/page-turn 在途）：DOM 仍是旧文档，跳过注入防错挂；
+      // docLoading 落定后由下方 watch 重挂（兜内容字节相同 → localContent watch 不跑路）
+      if (state && state.docLoading) return
+      // env = 渲染环境（v2 面板自含内容）：body 走 renderMarkdown 安全链；链接语境由
+      // errataPanel.js 按卡构造（baseDir = dirOf(card_path)——卡居 index/errata/，相对
+      // 链接按卡语境解析；wikilink 恒根相对）。files 空 → 链接降级原样（正文缺上下文同纪律）。
+      injectErrataPanels(previewHtmlEl.value, list, {
+        files: state ? state.files : null,
+        renderBody: (text, ctx) => renderMarkdown(text, { context: ctx }),
+      })
+    }
+
+    // 勘误数据到达/退役（openDoc 定向 fetch 异步，可能晚于内容渲染落地）：重挂面板；
+    // 切文档清零（errataForDoc=null）也经此路（零面板零残余）。
+    watch(() => state && state.errataForDoc, () => { applyErrataPanels() })
+    // docLoading 落定 = 内容已落地（或 fetch 已决）：重挂面板——覆盖「勘误先到被
+    // docLoading 门跳过 + 内容字节相同 → localContent watch 不触发」的失挂路。
+    watch(() => state && state.docLoading, (loading) => {
+      if (!loading) applyErrataPanels()
+    })
+
     async function refreshPreview() {
       clearBlockSel() // 重渲染即 v-html 重建，sticky 选中随之作废（spec 2026-11-17 §3.2）
       if (!previewEl.value || !previewHtmlEl.value) return
       await nextTick()
       if (!previewEl.value || !previewHtmlEl.value) return
+      // 面板先撤：writeSrcLineMapping 顶层 token↔元素计数不得含勘误面板（§9.2 对齐；
+      // v-html 重 patch 路径旧面板天然被清，此处兜「内容未变不 patch」路径）
+      clearErrataPanels(previewHtmlEl.value)
       postProcessPreview(previewHtmlEl.value)
       applySearchHighlight()
       writeSrcLineMapping(previewHtmlEl.value, localContent.value, renderOpts())
+      // 面板最后注入（映射写后）：无 data-src-line → 不参与块选中/✎ 落位/hover
+      applyErrataPanels()
     }
 
     // 内容变更 = 映射重建不变量（spec §3.2）：渲染对变更不可见时（插入/删除空行、强调记号互换等）

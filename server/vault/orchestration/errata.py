@@ -1,4 +1,4 @@
-"""勘误卡抽取：frontmatter 法源 → errata_index 投影（写面）。
+"""勘误卡：frontmatter 法源 → errata_index 投影（写面抽取）+ 读面共享底座。
 
 Spec 2026-12-04-doc-supersession-lifecycle-design §6.1：勘误卡 frontmatter
 （``target`` / ``section`` / ``errata_on``）是法源，``errata_index`` 表是
@@ -21,6 +21,16 @@ supersession D18 死端点留表相异：目标消亡不减卡账（§6.4），�
 销行）。单文件重抽 delete-first（改 target/删 frontmatter 后旧行不残留）；
 全量重建批 clear-first（投影 = 在盘卡可推导集，``graph_rebuild_all``
 先例）。
+
+读面共享底座（模块末尾，Plan 2 errata-wiring 提取——supersession 读面
+helper 同站位先例）：``errata_verdict_lines``（卡「## 裁决」节非空行，
+现行值法源）+ ``errata_card_body`` / ``errata_card_view``（卡全文——剥首
+个 frontmatter 块；view 为同卡同读合并面，端点消费）+ heading 归一双件
+（``HEADING_RE`` / ``norm_heading_text``，原 read_doc.py 本地——彼处注释
+「届时上提 orchestration」即此）。消费方：read_doc 内联注入（§6.2）与
+web ``GET /api/errata`` 定向端点（§7，Plan 3 折叠面板措辞底座）。层序：
+routes/agent 同 import 本模块（routes 不得 import agent.tools）；名字公开
+（R3 禁跨目录 import 私有名）。
 """
 from __future__ import annotations
 
@@ -169,3 +179,128 @@ def errata_rebuild_all(conn: sqlite3.Connection, vault_dir: Path) -> int:
         errata_extract_file(conn, vault_dir, rel)
     conn.commit()   # 零卡批兜底（clear 无内部 commit——graph_clear 房规）
     return count_errata(conn)
+
+
+# ── 读面共享底座（supersession 读面 helper 同站位——模块末尾）───────────────
+#
+# heading 双件 + 裁决节读取 + 卡全文（body）读取，read_doc 内联注入（spec
+# §6.2）与 web GET /api/errata 定向端点（§7）共用。公开名（R3：跨目录禁
+# import 私有名）。verdict/body 同卡同读（``_read_card_content`` 单读点）
+# ——端点经 ``errata_card_view`` 一次读取取两值，杜绝一卡两读的竞态半行。
+
+# ATX heading（与 segmenter.segment_markdown 同款 `^(#{1,6})\s+(.+)$`）——
+# 勘误锚扫描（read_doc 注入点定位）与裁决节扫描共用。
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+
+
+def norm_heading_text(raw: str) -> str:
+    """heading 行 / section 值 → 归一 heading 文本（机械精确比对，不模糊）。
+
+    section 字段自由形态（ErrataPayload 只约束 str）：heading 行形态 ``"## A"``、
+    裸文本 ``"A"``、面包屑 ``"A > B"``（segments heading_path 形态，spec §6.1）
+    → 先剥 heading 前缀、再取最深段。两侧经同一函数归一，形态收敛同串
+    （heading 名自带 " > " 时两侧同取最深段，亦收敛）。"""
+    text = raw.strip()
+    m = HEADING_RE.match(text)
+    if m:
+        text = m.group(2).strip()
+    return text.rsplit(" > ", 1)[-1].strip()
+
+
+def _read_card_content(vault_dir: Path, card_path: str) -> str | None:
+    """卡文件 → 全文；不在盘/不可读 → None（verdict/body 底座共用读点）。
+
+    读法与写面 ``errata_extract_file`` 同款（``read_bytes`` + UTF-8 replace
+    解码——坏字节不炸读面）；``is_file`` 门 + OSError 竞态兜底。"""
+    fp = vault_dir / card_path
+    if not fp.is_file():
+        return None
+    try:
+        return fp.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _verdict_lines(content: str) -> list[str]:
+    """全文 → 「## 裁决」节非空行（无裁决节 → ``[]``）。纯函数（读点外置）。
+
+    止于下一个同级/更高级 heading；更深子节的行属本节——照收。"""
+    lines = content.splitlines()
+    start = -1
+    level = 0
+    for i, ln in enumerate(lines):
+        m = HEADING_RE.match(ln)
+        if m and norm_heading_text(ln) == "裁决":
+            start = i
+            level = len(m.group(1))
+            break
+    if start < 0:
+        return []
+    out: list[str] = []
+    for ln in lines[start + 1:]:
+        m = HEADING_RE.match(ln)
+        if m and len(m.group(1)) <= level:
+            break
+        if ln.strip():
+            out.append(ln.strip())
+    return out
+
+
+def errata_verdict_lines(vault_dir: Path, card_path: str) -> list[str] | None:
+    """卡 ``## 裁决`` 节的非空行（现行值法源——卡正文人所有，照读不加工）。
+
+    卡不在盘/不可读 → None（调用方跳过该卡——投影行可能陈旧，fail-open）；
+    无裁决节 → ``[]``（块降为声明+卡指针，卡本体仍可达）。"""
+    content = _read_card_content(vault_dir, card_path)
+    if content is None:
+        return None
+    return _verdict_lines(content)
+
+
+def _strip_frontmatter(content: str) -> str:
+    """全文 → 剥首个 frontmatter 块后的正文；无（完整）frontmatter 块 → 全文。
+
+    机械精确剥离，边界三钉：
+    ① 闸门 = 写面同款 ``_frontmatter``（YAML dict 才算 frontmatter 块——
+       「什么是 frontmatter」单一来源纪律）。首行 ``---`` hr + 后文再一个
+       ``---`` hr 的无 frontmatter 卡：块内文非 mapping → 闸门拒剥，全文
+       保全（位置剥离在此形态会把 hr 间正文误吞为块）。
+    ② 只剥**首个**块：自首行 ``---`` 起扫首个裸 ``---`` 闭合行（行首列、
+       尾随空白可——CRLF 的 ``\\r`` 经 rstrip 容忍），其后全文即 body；
+       正文中的 ``---`` hr 在闭合行之后，原样不动。
+    ③ 闸门过但无裸 ``---`` 闭合行（``--- xxx`` 形态——写面 ``_FM_RE`` 前缀
+       匹配会认闭合，读面位置剥离只认裸行）→ 全文兜底，绝不吞正文。
+    闭合行后的首空白行剥离（物化卡 ``---\\n\\n## 裁决`` 形态——前导空行是
+    块尾伪影非正文语义；只吃 CR/LF，不碰 ``---``/代码栅栏）。"""
+    if _frontmatter(content) is None:
+        return content
+    lines = content.split("\n")
+    for i in range(1, len(lines)):
+        if lines[i].rstrip() == "---":
+            return "\n".join(lines[i + 1:]).lstrip("\r\n")
+    return content
+
+
+def errata_card_body(vault_dir: Path, card_path: str) -> str | None:
+    """卡全文（剥首个 frontmatter 块——``_strip_frontmatter`` 边界见彼）。
+
+    卡不在盘/不可读 → None（与 ``errata_verdict_lines`` 同 fail-open 语义：
+    投影行可能陈旧，调用方整行跳过）。"""
+    content = _read_card_content(vault_dir, card_path)
+    if content is None:
+        return None
+    return _strip_frontmatter(content)
+
+
+def errata_card_view(vault_dir: Path, card_path: str) -> dict | None:
+    """同卡同读合并面：``{"verdict": [str, ...], "body": str}``。
+
+    卡不在盘/不可读 → None（verdict/body 同缺——端点整行跳过，无「verdict
+    有值 body None」半行：两值出自同一次读取的同一份内容，读间竞态下同
+    None 同跳）。端点（web ``GET /api/errata``）消费；read_doc 注入路径
+    仍走 ``errata_verdict_lines``（零扰动）。"""
+    content = _read_card_content(vault_dir, card_path)
+    if content is None:
+        return None
+    return {"verdict": _verdict_lines(content),
+            "body": _strip_frontmatter(content)}

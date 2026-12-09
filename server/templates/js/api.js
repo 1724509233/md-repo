@@ -30,6 +30,17 @@ export const api = {
     return res.json()
   },
 
+  /** GET /api/errata?path= — 文档定向勘误卡（spec 2026-12-04 §7：定向读面，
+   *  不暴露目录浏览）；{errata: [{section, errata_on, card_path, verdict}]}，
+   *  (section, card_path) 升序；卡离盘的行后端已跳过；无勘误 → 空数组；
+   *  path 非法 400。「每次要数据」型：ok-check 直取（非树缓存语义——无 ETag，
+   *  每次 openDoc 现取，载荷小）。 */
+  async getErrata(path) {
+    const res = await fetch('/api/errata?path=' + encodeURIComponent(path))
+    if (!res.ok) throw new Error(`GET /api/errata → ${res.status}`)
+    return res.json()
+  },
+
   /** GET /api/docs/{path} — 读取文档内容 */
   async getDoc(path) {
     const res = await fetch('/api/docs/' + encodeURIComponent(path))

@@ -26,6 +26,7 @@ import { BubblePeek } from './components/BubblePeek.js'
 import { ICONS } from './utils/icons.js'
 import { isPrivacyScoped } from './utils/privacy.js'
 import { isMachineZone } from './utils/machineZone.js'
+import { isErrataCardPath, parseErrataCardMeta, normHeadingText } from './utils/errataPanel.js'
 import { drawerNext, escTarget, loadSlots, saveSlots } from './utils/shellState.js'
 import { dedupeAppend } from './utils/peekFeed.js'
 
@@ -50,6 +51,9 @@ const state = reactive({
   docContent: '',        // 当前文档内容
   docLoading: false,     // openDoc fetch 在途（骨架屏源旗标，backlog #20）：EditorPane 经阈值门消费，与「有旧内容」合成两分支判据
   docMissing: false,     // 当前文档加载失败（404，目检轮 A）：锁编辑/保存/下载——保存 = PUT 重建幽灵文档
+  errataForDoc: null,    // 勘误定向取数（spec 2026-12-04 §6.2/§7）：{path, errata}|null——openDoc 与文档内容
+                         // 同批并行 fetch（不 await，失败静默）；消费方 EditorPane 以 path === currentPath 门控，
+                         // 迟到响应不跨文档；面板 = 对应标题后折叠注入（DOM 后处理，非 v-html 内容）
   notifOpen: false,
   notifications: [],
   unreadCount: 0,
@@ -167,7 +171,8 @@ const panelWidth = computed(() => {
   if (treePinned.value) return 260
   return DESKTOP_W[state.drawer] || 320
 })
-/* ─── 沉浸式壳 T4：桌面文档头行（doc-head，信息位非交互件 = T5 dock 的前置位）───
+/* ─── 沉浸式壳 T4：桌面文档头行（doc-head，信息位非交互件 = T5 dock 的前置位；
+    唯一交互件例外 = 勘误卡回程 chip errata-back，二轮修订新增，见下方 computed）───
    面包屑按 / 分段；隐私判定与文案口径照 TopBar 现稿（isPrivacyScoped + 「模型不可见」）；
    渲染双条件 v-if="isDesktop && state.currentPath"（Home 态无路径不渲染、移动恒 false——
    与 TopBar 根 lg:hidden 两路互不干扰，≤1023px 顶栏照旧承载全部信息）。 */
@@ -176,6 +181,27 @@ const docPrivate = computed(() =>
   !!state.currentPath && isPrivacyScoped(state.privacyDirs, state.currentPath))
 // 机器区只读徽标（index/ 等运行时生成区）：与 docPrivate 同形态弱提示，文案区分
 const docMachine = computed(() => !!state.currentPath && isMachineZone(state.currentPath))
+// 勘误卡回程 chip（spec 2026-12-04 §6.2/§7 二轮修订）：当前文档 = index/errata/ 卡
+// 且 frontmatter 有 target → 「← 回到目标 §节名」（doc-head，机器区徽标邻位）；
+// 点击 = openDoc(target, 归一节名)——回程闭环：文档→面板→树→卡→chip→文档§节
+// （目标文档勘误面板由 openDoc 定向 fetch 自然重挂）。解析失败/无 target/加载在途
+// → null（无 chip，优雅降级零报错）。卡 = 机器区只读——chip 是读面导航，非写入口。
+const errataCard = computed(() => {
+  if (!state.currentPath || state.docLoading) return null
+  if (!isErrataCardPath(state.currentPath)) return null
+  const meta = parseErrataCardMeta(state.docContent)
+  if (!meta) return null
+  // section 归一（与面板锚匹配/openDoc heading 落点同一收敛口径：「## A」/面包屑
+  // 「A > B」皆收敛为 heading 文本；空 → chip 文案降「← 回到勘误目标」）
+  return { target: meta.target, section: normHeadingText(meta.section), on: meta.on }
+})
+function onErrataBack() {
+  const c = errataCard.value
+  if (!c) return
+  // heading = 归一节名（openDoc heading 支路：id 优先/文本兜底 + 闪光，既有机制）；
+  // 空 → fromLink 支路滚文档首部（预览容器跨文档复用滚动位，不归零即落半截）。
+  openDoc(c.target, c.section, true)
+}
 // 沉浸式壳 T5：dock 渲染口径 = 存在文档（含 docMissing 加载失败态——「加载失败」文案与
 // 「文档缺失」锁钮同属该态，复用既有 docMissing 旗标，不另立新态）；Home 态 false → 零 chrome
 const hasDoc = computed(() => !!state.currentPath)
@@ -312,6 +338,10 @@ async function openDoc(path, heading, fromLink) {
   // 监控页的退场在函数首行既有 exitMonitorPage 调用（开文档需文档区可见，原有契约不动）。
   state.drawer = null
   state.currentPath = path
+  // 勘误面换档（spec 2026-12-04 §6.2/§7）：旧文档勘误即刻退役（零面板零残余），
+  // 新数据走下方定向 fetch；消费方（EditorPane）以 path === currentPath 门控，
+  // 迟到响应不跨文档
+  state.errataForDoc = null
   // 正文搜索高亮清零闸门（spec 2026-11-24 §4）：非搜索来源（文件树/链接/hash 深链）一律清；
   // 搜索跳转经 searchNavGrant 一次性令牌放行。落账必须先于 docContent 更新——那才是
   // EditorPane 重渲染的扳机，届时高亮状态须已定
@@ -323,6 +353,18 @@ async function openDoc(path, heading, fromLink) {
   // 机器区（index/ 等）只读：无条件落预览——编辑态携入机器区文档 = textarea 可输入，
   // 写抑制被源头击穿（setMode 单向锁管不住此 carry-over 路）
   if ((fromLink && !heading) || isMachineZone(path)) state.previewMode = true
+
+  // 勘误定向取数（spec 2026-12-04 §6.2/§7）：与文档内容同批并行、fire-and-forget——
+  // 面板是增强面，不得阻断文档打开；失败/400 静默 fail-open（null = 无面板，不提示）。
+  // 机器区文档同样 fetch（读面，面板照常渲染；卡自身无勘误 → 后端空数组）。
+  // 迟到响应经 currentPath 守卫不跨文档；EditorPane watch errataForDoc 重挂面板。
+  api.getErrata(path).then(
+    (data) => {
+      if (state.currentPath !== path) return
+      state.errataForDoc = { path, errata: Array.isArray(data && data.errata) ? data.errata : [] }
+    },
+    () => { /* 静默 fail-open：增强面失败不提示不阻断（null = 无面板） */ }
+  )
 
   // fetch 先行：成功后才播放动画
   let text
@@ -370,6 +412,7 @@ async function openDoc(path, heading, fromLink) {
         const el = hit.id
           ? (scope ? scope.querySelector('#' + CSS.escape(hit.id)) : null)
           : (Array.from(document.querySelectorAll('#preview h1, #preview h2, #preview h3, #preview h4, #preview h5, #preview h6'))
+              .filter(h => !(h.closest && h.closest('.errata-panel')))   // 勘误面板体标题非落点（卡内容 ≠ 正文）
               .find(h => h.textContent.trim() === lastCrumb) || null)
         if (el) flashHeading(el)
       }, 200)
@@ -1496,7 +1539,8 @@ export function createApp() {
         handleToolResult, startNewSession, toggleAI, requestAIClose, renderMarkdown, onSwitchSession, onSessionActive,
         toggleNotifDropdown, markAllRead, openNotif, relativeTime,
         onEditorInput, acceptConflict, skipToMain,
-        tocItems, toggleToc, onTocClickItem
+        tocItems, toggleToc, onTocClickItem,
+        errataCard, onErrataBack   // 勘误卡回程 chip（spec 2026-12-04 §7 二轮修订）
       }
     },
     template: `
@@ -1632,6 +1676,9 @@ export function createApp() {
                   <span class="doc-bp"><template v-for="(seg, di) in docHeadSegs" :key="di"><span v-if="di > 0" class="doc-sep">/</span><span :class="{ 'doc-cur': di === docHeadSegs.length - 1 }">{{ seg }}</span></template></span>
                   <span v-if="docPrivate" class="doc-lock" title="此文档位于隐私目录，内容模型不可见"><span v-html="ICONS.lock"></span>模型不可见</span>
                   <span v-if="docMachine" class="doc-lock" title="机器区 · 只读"><span v-html="ICONS.lock"></span>机器区 · 只读</span>
+                  <button v-if="errataCard" type="button" class="errata-back"
+                    :title="'目标：' + errataCard.target + ' · 勘误确权：' + (errataCard.on || '日期未知')"
+                    @click="onErrataBack">{{ errataCard.section ? '← 回到目标 §' + errataCard.section : '← 回到勘误目标' }}</button>
                   <span v-if="state.dirty" class="doc-dirty" title="有未保存改动">未保存</span>
                 </div>
                 <div class="doc-scroll flex-1 min-w-0 overflow-y-auto p-4 md:p-6">

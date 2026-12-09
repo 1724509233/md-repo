@@ -32,7 +32,7 @@
     "server/services/trash.py:38:_find_referrers",
     "server/services/trash.py:39:_iter_vault_md",
     "server/vault/db/graph_sql.py:14:_iter_vault_md",
-    "server/vault/orchestration/errata.py:39:_clear_wikilink_cache,_resolve_wikilink",
+    "server/vault/orchestration/errata.py:49:_clear_wikilink_cache,_resolve_wikilink",
     "server/vault/orchestration/indexer.py:30:_clear_wikilink_cache,_resolve_wikilink",
     "server/vault/orchestration/indexer.py:31:_tokenize_for_index",
     "server/vault/orchestration/indexer.py:33:_iter_vault_md",

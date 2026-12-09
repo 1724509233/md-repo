@@ -23,6 +23,9 @@ export function buildToc(previewEl) {
   const items = []
   if (!previewEl) return items
   previewEl.querySelectorAll('h1, h2, h3').forEach(h => {
+    // 勘误面板体标题不进 TOC（卡内容 ≠ 文档目录；面板标题 id 已剥、空 id 入表
+    // 会让 scrollspy 的 querySelector('#') 抛 SyntaxError——排除面双保险）
+    if (h.closest && h.closest('.errata-panel')) return
     const dn = h.dataset && h.dataset.line
     items.push({
       id: h.id,
@@ -90,6 +93,7 @@ export function scrollToPreviewHeading(target, flash = true, previewEl = null) {
   if (target.id) el = previewEl ? previewEl.querySelector('#' + CSS.escape(target.id)) : document.getElementById(target.id)
   if (!el && target.text) {
     el = Array.from(document.querySelectorAll('#preview h1, #preview h2, #preview h3, #preview h4, #preview h5, #preview h6'))
+      .filter(h => !(h.closest && h.closest('.errata-panel')))   // 面板体标题非落点（卡内容 ≠ 正文）
       .find(h => h.textContent.trim() === target.text.trim()) || null
   }
   if (!el) return false

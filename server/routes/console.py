@@ -340,6 +340,57 @@ def register(app, ctx) -> None:
 
         return graph_get_related(ctx.db_conn, path, hops=hops)
 
+    @app.get("/api/errata")
+    async def get_errata(path: str | None = None) -> dict:
+        """Errata for ONE target document (spec 2026-12-04 §7, web 消费面).
+
+        定向读面硬约束（§7）：``path`` 必填（缺失 → 400）——无列表/浏览模式，
+        不接受任何「返回全部卡」形态（不提前替机器区三件套第 3 条做决定）。
+        读面刻意全库（红线 5）：机器区文档作为 target 不特判——路径守卫只拦
+        ``.trash``/``.sync`` 首段与穿越形态（safe_rel_path，照 get_doc）。
+
+        响应契约 v2（前端线按此编码）::
+
+            {"errata": [{"section": str, "errata_on": str | null,
+                         "card_path": str, "verdict": [str, ...],
+                         "body": str}]}
+
+        verdict = 共享底座 ``errata_verdict_lines``（卡「## 裁决」节非空行，
+        Plan 3 §7 折叠面板措辞底座）；body = 卡全文（剥首个 frontmatter 块，
+        正文 ``---`` hr 不动——面板直接展示卡内容：裁决 + 矛盾摘录/证据附录，
+        spec §6.2「卡正文保留引文摘录供人工核对锚漂移」）。两值经
+        ``errata_card_view`` 同卡同读；卡不在盘/不可读 → 整行跳过（fail-open
+        ——投影行可能陈旧，循 read_doc 注入同语义；verdict/body 同缺，无半行）。
+        ``errata_on`` NULL → null（绝不造日期）。表不承诺次序 →
+        (section, card_path) 升序确定输出（循 read_doc 注入排序契约）。
+        无勘误 → ``{"errata": []}``。
+        """
+        from ..vault.db.errata_sql import errata_for_target
+        from ..vault.orchestration.errata import errata_card_view
+
+        if path is None:
+            raise HTTPException(status_code=400, detail="path required")
+        rel = _safe_rel_path(path)
+        if rel is None:
+            raise HTTPException(status_code=400, detail="invalid path")
+        rows = sorted(
+            errata_for_target(ctx.db_conn, rel.as_posix()),
+            key=lambda r: (r["section"], r["card_path"]),
+        )
+        errata: list[dict] = []
+        for row in rows:
+            view = errata_card_view(ctx.vault_dir, row["card_path"])
+            if view is None:
+                continue   # 卡不在盘/不可读：投影行可能陈旧，整行跳过（fail-open）
+            errata.append({
+                "section": row["section"],
+                "errata_on": row["errata_on"],
+                "card_path": row["card_path"],
+                "verdict": view["verdict"],
+                "body": view["body"],
+            })
+        return {"errata": errata}
+
     @app.get("/api/docs/{path:path}")
     async def get_doc(path: str) -> PlainTextResponse:
         rel = _safe_rel_path(path)

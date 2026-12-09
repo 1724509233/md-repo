@@ -1,30 +1,16 @@
 """read_doc tool."""
 from __future__ import annotations
 
-import re
 import time
 
 from pydantic import BaseModel, Field, field_validator
 
+from ...vault.orchestration.errata import (
+    HEADING_RE,
+    errata_verdict_lines,
+    norm_heading_text,
+)
 from .tool import DocTool, ToolContext, _check_md_path
-
-# ATX heading（与 segmenter.segment_markdown 同款 `^(#{1,6})\s+(.+)$`）——
-# 勘误注入的锚扫描用。read_doc.py 本地（MCP 同源若需，届时上提 orchestration）。
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
-
-
-def _norm_heading_text(raw: str) -> str:
-    """heading 行 / section 值 → 归一 heading 文本（机械精确比对，不模糊）。
-
-    section 字段自由形态（ErrataPayload 只约束 str）：heading 行形态 ``"## A"``、
-    裸文本 ``"A"``、面包屑 ``"A > B"``（segments heading_path 形态，spec §6.1）
-    → 先剥 heading 前缀、再取最深段。两侧经同一函数归一，形态收敛同串
-    （heading 名自带 " > " 时两侧同取最深段，亦收敛）。"""
-    text = raw.strip()
-    m = _HEADING_RE.match(text)
-    if m:
-        text = m.group(2).strip()
-    return text.rsplit(" > ", 1)[-1].strip()
 
 
 def _section_last_line(lines: list[str], start: int, end: int) -> int:
@@ -44,7 +30,7 @@ def _find_section_insert_at(lines: list[str], section: str) -> int | None:
     heading（exclusive——子节属本节）；注入点 = 节内最后非空行之后（补丁
     贴着内容）。None = section 空（文档级勘误）或 heading 找不到（改名/
     删除）→ 调用方降档文末（§6.2 机械降档，非淘汰——非 R4 所禁存活校验）。"""
-    want = _norm_heading_text(section)
+    want = norm_heading_text(section)
     if not want:
         return None
     n = len(lines)
@@ -58,11 +44,11 @@ def _find_section_insert_at(lines: list[str], section: str) -> int | None:
     target_idx = -1
     target_level = 0
     for i in range(start, n):
-        m = _HEADING_RE.match(lines[i].rstrip("\r\n"))
+        m = HEADING_RE.match(lines[i].rstrip("\r\n"))
         if not m:
             continue
         if target_idx < 0:
-            if _norm_heading_text(lines[i]) == want:
+            if norm_heading_text(lines[i]) == want:
                 target_idx = i
                 target_level = len(m.group(1))
         elif len(m.group(1)) <= target_level:
@@ -70,39 +56,6 @@ def _find_section_insert_at(lines: list[str], section: str) -> int | None:
     if target_idx < 0:
         return None
     return _section_last_line(lines, target_idx, n)
-
-
-def _errata_verdict_lines(vault_dir, card_path: str) -> list[str] | None:
-    """卡 ``## 裁决`` 节的非空行（现行值法源——卡正文人所有，照读不加工）。
-
-    卡不在盘/不可读 → None（调用方跳过该卡——投影行可能陈旧，fail-open）；
-    无裁决节 → ``[]``（块降为声明+卡指针，卡本体仍可达）。"""
-    fp = vault_dir / card_path
-    if not fp.is_file():
-        return None
-    try:
-        content = fp.read_bytes().decode("utf-8", errors="replace")
-    except OSError:
-        return None
-    lines = content.splitlines()
-    start = -1
-    level = 0
-    for i, ln in enumerate(lines):
-        m = _HEADING_RE.match(ln)
-        if m and _norm_heading_text(ln) == "裁决":
-            start = i
-            level = len(m.group(1))
-            break
-    if start < 0:
-        return []
-    out: list[str] = []
-    for ln in lines[start + 1:]:
-        m = _HEADING_RE.match(ln)
-        if m and len(m.group(1)) <= level:
-            break
-        if ln.strip():
-            out.append(ln.strip())
-    return out
 
 
 class ReadDocArgs(BaseModel):
@@ -224,7 +177,7 @@ class ReadDocTool(DocTool):
             # 依赖行序，errata_for_target 契约）。
             for row in sorted(errata_for_target(conn, args.path),
                               key=lambda r: (r["section"], r["card_path"])):
-                verdict = _errata_verdict_lines(ctx.vault_dir, row["card_path"])
+                verdict = errata_verdict_lines(ctx.vault_dir, row["card_path"])
                 if verdict is None:
                     continue   # 卡不在盘/不可读：投影行可能陈旧，跳过（fail-open）
                 section = row["section"] or ""

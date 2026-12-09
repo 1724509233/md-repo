@@ -275,6 +275,44 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 #preview th, #preview td { border: 1px solid var(--line); padding: .5rem .75rem; }
 #preview tr:hover td { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 
+/* ============ 勘误折叠面板（spec 2026-12-04 §6.2/§7：对应标题后 / 锚失效降档文末）============
+   原生 details/summary = 默认折叠 + 零 JS + 可访问（summary 键盘可达，Enter/Space 原生切换）。
+   视觉循 .pp-excp 勘误卡语言（黄铜左沿 + surface 底 + line 描边），颜色全取纸墨既有 token，
+   不引入新色系。选择器 #preview 作用域：压过 #preview p/#preview a 排版规则（特异度）。
+   面板 = DOM 后处理注入（writeSrcLineMapping 计数之外），无 data-src-line → 不参与块选中/✎ 落位。 */
+#preview .errata-panel { border: 1px solid var(--line); border-left: 3px solid var(--brass); border-radius: 8px;
+  background: var(--surface); margin: .5rem 0 1.25rem; font-size: 14px; }
+#preview .errata-panel > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline;
+  gap: 8px; flex-wrap: wrap; padding: 8px 12px; color: var(--ink); }
+#preview .errata-panel > summary::-webkit-details-marker { display: none; }
+#preview .errata-panel[open] > summary { border-bottom: 1px solid var(--line); }
+#preview .errata-chev { display: inline-block; font-size: 10px; color: var(--ink-soft); transition: transform .15s ease; }
+#preview .errata-panel[open] .errata-chev { transform: rotate(90deg); }
+#preview .errata-decl { font-weight: 600; }
+#preview .errata-sec, #preview .errata-date { color: var(--ink-soft); font-size: 12px; }
+#preview .errata-miss { color: color-mix(in srgb, var(--brass) 80%, var(--ink)); font-size: 12px; }
+#preview .errata-body { padding: 6px 12px 0; }
+#preview .errata-vline { margin: 0 0 6px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+/* 面板体 = 卡全文 markdown（v2 自含内容；循 .rpt-md 容器化排版先例——压过 #preview
+   全局排版：14px 面板语境收字号/边距。blockquote = 矛盾摘录区：黄铜族弱沿 + 弱色斜体，
+   与面板左沿同族不同重（嵌套不叠粗线）。代码块复用 .code-block（收边距/字号）。 */
+#preview .errata-md { padding: 8px 12px 10px; font-size: 14px; }
+#preview .errata-md > :first-child { margin-top: 0; }
+#preview .errata-md > :last-child { margin-bottom: 0; }
+#preview .errata-md p { margin: .375rem 0; line-height: 1.75; }
+#preview .errata-md h1, #preview .errata-md h2 { font-size: 15px; font-weight: 600; line-height: 1.5; margin: .75rem 0 .25rem; }
+#preview .errata-md h3, #preview .errata-md h4, #preview .errata-md h5, #preview .errata-md h6 { font-size: 14px; font-weight: 600; margin: .5rem 0 .25rem; }
+#preview .errata-md ul, #preview .errata-md ol { margin: .375rem 0; }
+#preview .errata-md li { margin: .125rem 0; }
+#preview .errata-md blockquote { margin: .5rem 0; padding: .125rem 0 .125rem .75rem;
+  border-left: 2px solid color-mix(in srgb, var(--brass) 55%, var(--line));
+  background: color-mix(in srgb, var(--brass) 5%, transparent); border-radius: 0 6px 6px 0;
+  color: var(--ink-soft); font-style: italic; }
+#preview .errata-md hr { margin: .75rem 0; }
+#preview .errata-md .code-block { margin: .5rem 0; }
+#preview .errata-md .code-block pre { font-size: 12.5px; }
+@media (prefers-reduced-motion: reduce) { #preview .errata-chev { transition: none; } }
+
 /* ============ 编辑/预览切换：内容淡入（换视图，非换文档）============ */
 @keyframes viewFade { from { opacity: 0; } to { opacity: 1; } }
 .view-fade { animation: viewFade .15s ease both; }
@@ -2364,6 +2402,17 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
   border-radius: 999px; padding: 1px 8px 1px 6px;
 }
 .doc-lock .icon { width: 11px; height: 11px; }
+/* 勘误卡回程 chip（spec 2026-12-04 §6.2/§7 二轮修订）：doc-head 机器区徽标邻位——
+   形态循 .doc-lock 胶囊族，但为交互件（button）：黄铜弱底弱沿 + 主墨 hover 加深。
+   点击 = openDoc(target, 归一节名)（读面导航；卡自身机器区只读承接不变）。 */
+.errata-back { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  font-family: inherit; font-size: 10.5px; line-height: 1.6; color: var(--brass); cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--brass) 38%, var(--line));
+  background: color-mix(in srgb, var(--brass) 7%, transparent);
+  border-radius: 999px; padding: 1px 9px; }
+.errata-back:hover { background: color-mix(in srgb, var(--brass) 14%, transparent);
+  color: color-mix(in srgb, var(--brass) 80%, var(--ink)); }
+.errata-back:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
 .doc-dirty { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
   font-size: 10.5px; color: var(--ink-soft); }
 .doc-dirty::before { content: ''; width: 6px; height: 6px; border-radius: 999px; background: var(--brass); }
