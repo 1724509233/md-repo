@@ -103,7 +103,7 @@ POST /api/agent/chat {session_id, message}
 ```
 
 - 15 工具一模块一工具（`agent/tools/`）；`execute_tool()` 只解析名字，DB 访问由各工具经 `conn.get_index_conn()` / `get_ledger_conn()` 懒加载。
-- 路径安全单入口 `policy.validate_tool_call`；`VAULT_GATES` 承载 vault 不变量（`PrivacyGate`——move 出隐私界收口；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07）。
+- 路径安全单入口 `policy.validate_tool_call`；`VAULT_GATES` 承载 vault 不变量（`MachineZoneGate`——机器区写门：顶层 `index/`（=EXCLUDED_INDEX_DIRS）与点前缀顶层目录不对 agent ask 工具直写开放，只判首段，`report_dir` 显式授权例外；`PrivacyGate`——move 出隐私界收口；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07）。
 
 spec `~/md-vault/projects/md-repo/specs/2026-10-22-agent-permission-policy-design.md`。
 

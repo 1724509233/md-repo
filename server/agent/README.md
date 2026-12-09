@@ -51,7 +51,7 @@
 | `AgentSpec.policy` | `policy() -> ChannelPolicy` | 从 spec 派生通道能力（`auto_approve` 刻意不在内——它是 runtime 流程输入，非检查项） |
 | `ChannelPolicy` | `ChannelPolicy(vault_dir, write_scope=None, report_dir=None, gates=())` | frozen dataclass，`validate_tool_call` 的唯一输入 |
 | `validate_tool_call` | `validate_tool_call(name, args, policy) -> str \| None` | L1 schema → L2 语义边界 → L3 gates；返回错误串或 None |
-| `VAULT_GATES` | `tuple[WriteGate, ...] = (PrivacyGate(),)` | vault 不变量 gate，任何通道不可关（`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07） |
+| `VAULT_GATES` | `tuple[WriteGate, ...] = (MachineZoneGate(), PrivacyGate())` | vault 不变量 gate，任何通道不可关（`MachineZoneGate` 机器区写门，2026-12-03 待办落地；`SuggestionsGate` 随 suggestions 区退役删除，spec 2026-12-07） |
 | `execute_tool` | `execute_tool(name, args, ctx) -> str` | 工具执行门面（未知工具 → 错误串） |
 | `TOOL_REGISTRY` | `dict[str, Tool]` | 20 个工具，按注册序（= 发给 LLM 的顺序） |
 | `TOOL_ARGS` | `dict[str, type[BaseModel]]` | 每工具的 pydantic 参数模型 |
