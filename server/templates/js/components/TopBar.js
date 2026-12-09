@@ -79,6 +79,9 @@ export const TopBar = {
       if (props.tocOpen) emit('toggleToc')
     }
     function onKeydown(e) {
+      // IME 组合态守卫（基准 = SearchPanel.onKeydown）：组合期 Esc 归输入法取消组合，
+      // 不得连带关目录浮层（document 级监听，任何聚焦输入的 Esc 都会到这里）
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape' && props.tocOpen) emit('toggleToc')
     }
     onMounted(() => {

@@ -152,7 +152,12 @@ export const SearchPanel = {
         tagsPopOpen.value = false
       }
     }
-    function onTagPopEsc() { tagsPopOpen.value = false }
+    function onTagPopEsc(e) {
+      // document 级 keydown 原无键名过滤——IME 组合期任何键（候选导航/选词）都会关浮层；
+      // 只认 Esc，且组合期 Esc 归输入法取消组合（基准 = SearchPanel.onKeydown 守卫）
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
+      tagsPopOpen.value = false
+    }
     watch(tagsPopOpen, (open) => {
       if (open) {
         document.addEventListener('mousedown', onTagPopDocMouseDown)
@@ -211,7 +216,11 @@ export const SearchPanel = {
         showTierPop.value = false
       }
     }
-    function onTierPopEsc() { showTierPop.value = false }
+    function onTierPopEsc(e) {
+      // 同 onTagPopEsc：只认 Esc + IME 组合态守卫（document 级 keydown 无键名过滤即组合期误关）
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return
+      showTierPop.value = false
+    }
     watch(showTierPop, (open) => {
       if (open) {
         document.addEventListener('mousedown', onTierPopDocMouseDown)

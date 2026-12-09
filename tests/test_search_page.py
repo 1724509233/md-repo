@@ -841,7 +841,11 @@ def test_s9_tag_pop_state_machine_pins():
         "卸载未摘 mousedown（双实例泄漏）"
     assert "document.removeEventListener('keydown', onTagPopEsc)" in sp.split("onBeforeUnmount")[1], \
         "卸载未摘 Esc keydown"
-    assert "function onTagPopEsc() { tagsPopOpen.value = false }" in sp, "Esc 关闭件缺席"
+    m_esc = re.search(r"function onTagPopEsc\(e\) \{(.*?)\n    \}", sp, re.S)
+    assert m_esc, "Esc 关闭件缺席"
+    assert "tagsPopOpen.value = false" in m_esc.group(1), "Esc 关闭件本体缺席"
+    assert "e.key !== 'Escape'" in m_esc.group(1) and "e.isComposing" in m_esc.group(1), \
+        "Esc 关闭件缺键名过滤/IME 守卫（document 级 keydown 组合期任何按键会关浮层）"
     # ③ 守卫体形态：面板内不关 + toggle 入口不关（同点抵消防线）
     m = re.search(r"function onTagPopDocMouseDown\(e\) \{(.*?)\n    \}", sp, re.S)
     assert m and "tagPopEl.value.contains(e.target)" in m.group(1), "守卫缺面板内豁免"

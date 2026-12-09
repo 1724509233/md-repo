@@ -896,6 +896,9 @@ export const SettingsPage = {
       dirActive.value = -1
     }
     function onDirKeydown(e) {
+      // IME 组合态守卫（基准 = SearchPanel.onKeydown）：组合期 Enter 先确认候选词、↑↓ 走候选
+      // 导航、Tab/Esc 归输入法——不拦截则选词瞬间误 addDir/抢导航键/误关下拉
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape') {
         // 下拉开着时 Esc 只关下拉，不外溢关设置浮层（层级归位）
         if (dirOpen.value) { e.stopPropagation(); dirOpen.value = false; dirActive.value = -1 }

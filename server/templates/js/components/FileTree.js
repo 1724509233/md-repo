@@ -73,6 +73,7 @@ const TreeNode = {
         <input id="child-new-input" type="text"
           class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
           v-model="treeOps.editing.name" @keydown="treeOps.onEditKeydown($event)"
+          @compositionstart="treeOps.composing = true" @compositionend="treeOps.composing = false"
           @blur="treeOps.confirmEdit()">
       </div>
       <!-- 子目录 -->
@@ -100,6 +101,7 @@ const TreeNode = {
             <input v-if="treeOps.editing && treeOps.editing.path === childPath(name) && treeOps.editing.mode === 'rename'"
               class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
               v-model="treeOps.editing.name" @keydown.stop="treeOps.onEditKeydown($event)"
+              @compositionstart="treeOps.composing = true" @compositionend="treeOps.composing = false"
               @blur="treeOps.confirmEdit()" @click.stop.prevent v-focus-select>
             <span v-else class="font-medium flex-1 min-w-0 truncate">{{ name }}</span>
             <span class="tree-count ml-auto">{{ child.count }}</span>
@@ -132,6 +134,7 @@ const TreeNode = {
           <input v-if="treeOps.editing && treeOps.editing.path === f.path && treeOps.editing.mode === 'rename'"
             class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
             v-model="treeOps.editing.name" @keydown.stop="treeOps.onEditKeydown($event)"
+            @compositionstart="treeOps.composing = true" @compositionend="treeOps.composing = false"
             @blur="treeOps.confirmEdit()" @click.stop.prevent v-focus-select>
           <span v-else class="font-medium flex-1 truncate">{{ f.name }}</span>
           <button class="tree-more ml-1 opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted hover:text-text"
@@ -236,6 +239,10 @@ export const FileTree = {
     const editing = ref(null)
     // 根目录新建输入（树流末行，Windows 资源管理器新建效果）：{ mode, name } | null
     const rootInput = ref(null)
+    // IME 组合态跟踪（compositionstart 置位 / compositionend 清位）：重命名与新建输入
+    // 同一时刻只有一个（editing 与 rootInput 互斥），单旗标够用。blur 确认在组合态跳过
+    // ——防半截候选词被失焦确认落盘（回归：输入法失焦误提交）；编辑态保留，用户重新聚焦或 Esc 退出
+    const composing = ref(false)
     // 拖拽移动
     const dragPath = ref(null)
     const dragIsDir = ref(false)
@@ -271,11 +278,13 @@ export const FileTree = {
 
     function startRename(path, isDir) {
       const name = path.split('/').pop()
+      composing.value = false  // 新编辑会话从非组合态起（防上一个输入组合中卸载留下的滞留旗标吞掉 blur 确认）
       editing.value = { path, isDir, name: isDir ? name : (name.endsWith('.md') ? name.slice(0, -3) : name), mode: 'rename' }
       menu.value = null
     }
 
     function startNew(dirPath, mode) {
+      composing.value = false  // 同 startRename：新编辑会话从非组合态起
       if (dirPath === '') {
         // 根目录新建：树流末行（Windows 资源管理器「新建文件夹」效果）
         rootInput.value = {
@@ -302,6 +311,7 @@ export const FileTree = {
     }
 
     async function confirmEdit() {
+      if (composing.value) return  // IME 组合态 blur：半截候选词不落盘，编辑态保留（重新聚焦或 Esc 退出）
       const ed = editing.value
       if (!ed) return
       editing.value = null
@@ -326,7 +336,11 @@ export const FileTree = {
     }
 
     function onEditKeydown(e) {
-      if (e.key === 'Enter') confirmEdit()
+      // IME 组合态（中文输入法）Enter 先确认候选词：此时 keydown 带 isComposing=true
+      // （部分旧浏览器 keyCode=229），不拦截则选词瞬间误提交重命名/新建（基准 =
+      // SearchPanel.onKeydown / AIChatPanel.onKeydown）；Esc 同守（组合期 Esc 归输入法取消组合）
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.key === 'Enter') { e.preventDefault(); confirmEdit() }
       else if (e.key === 'Escape') editing.value = null
     }
 
@@ -338,12 +352,15 @@ export const FileTree = {
     }
 
     function onRootInputKeydown(e) {
-      if (e.key === 'Enter') confirmRootInput()
+      // IME 组合态守卫（基准同款）：选词 Enter 不得触发根新建确认；Esc 归输入法取消组合
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.key === 'Enter') { e.preventDefault(); confirmRootInput() }
       else if (e.key === 'Escape') rootInput.value = null
     }
 
     // 根目录新建确认（树流末行）：先清状态防 blur 二次触发（blur 在 input 被 v-if 卸载时触发）
     function confirmRootInput() {
+      if (composing.value) return  // IME 组合态 blur：半截候选词不落盘，输入态保留（重新聚焦或 Esc 退出）
       const r = rootInput.value
       if (!r) return
       rootInput.value = null  // 先清状态
@@ -450,7 +467,7 @@ export const FileTree = {
     // 挡行 padding/边缘点击。两层之一 = 行是 <a href="#doc/…">（P1-4 深链），行内 input/⋯ 的
     // click 即使 .stop 仍激活祖先 <a>（activation behavior 走 hashchange→openDoc），故须 .prevent。
     function isEditing(path) { return !!editing.value && editing.value.path === path }
-    const treeOps = reactive({ menu, editing, openMenu, closeMenu, startRename, startNew, confirmEdit, onEditKeydown, confirmDelete, moveItem, dragPath, dragIsDir, dropTarget, onDragStart, onDragEnd, canDropOn, onDragOver, onDrop, isEditing })
+    const treeOps = reactive({ menu, editing, composing, openMenu, closeMenu, startRename, startNew, confirmEdit, onEditKeydown, confirmDelete, moveItem, dragPath, dragIsDir, dropTarget, onDragStart, onDragEnd, canDropOn, onDragOver, onDrop, isEditing })
     provide('treeOps', treeOps)
 
     // ============ RAG 搜索下拉框（共享控制器，spec §4.3）============
@@ -514,6 +531,9 @@ export const FileTree = {
     }
 
     function onKeydown(e) {
+      // IME 组合态守卫（基准 = SearchPanel.onKeydown）：组合期 Enter 先确认候选词，
+      // 不拦截则移动支路 pickResult→openDoc 误跳转；桌面支路 Esc 清词同让位输入法取消组合
+      if (e.isComposing || e.keyCode === 229) return
       if (props.isDesktop) {
         // 桌面纯筛选：下拉不存在，仅 Esc 清词（↑↓/Enter 无对象可导航）。
         // stopPropagation 承重：不放行则同键冒泡进全局 Esc 链（escTarget=drawer）——
@@ -601,7 +621,7 @@ export const FileTree = {
     })
 
     return {
-      searchQuery, tree, toggleDir, selectFile, skelOn,
+      searchQuery, tree, toggleDir, selectFile, skelOn, composing,
       results, loading, activeIndex, searchOpen, shapedResults, pickResult, onKeydown, resultOptId,
       ICONS, menu, menuEl, editing, rootInput, closeMenu, startNew, startRename, confirmDelete, moveItem,
       onNavContextmenu, onRootInputKeydown, confirmRootInput,
@@ -698,6 +718,7 @@ export const FileTree = {
               class="tree-edit w-full px-1 py-0.5 text-sm border border-border rounded outline-none"
               v-model="rootInput.name"
               @keydown="onRootInputKeydown($event)"
+              @compositionstart="composing = true" @compositionend="composing = false"
               @blur="confirmRootInput()">
           </div>
         </template>
