@@ -72,7 +72,9 @@ def _open_ledger_db(vault: Path):
 
 # Legal state-machine paths from create() (status=pending) to each target
 # status, per proposals.TRANSITIONS. merged sets merged_at; reject/expire
-# come via the awaiting_review branch (the only legal route to them).
+# come via the awaiting_review branch (the only legal route to them); the
+# three errata direct-edit states (spec 2026-12-09 §3.6) come via adopted
+# (two-stage mapping — the executor outcome hop).
 _DRIVE_PATHS: dict[str, tuple[str, ...]] = {
     "pending": (),
     "processing": ("processing",),
@@ -82,6 +84,9 @@ _DRIVE_PATHS: dict[str, tuple[str, ...]] = {
     "merged": ("processing", "adopted", "merged"),
     "rejected": ("processing", "awaiting_review", "rejected"),
     "expired": ("processing", "awaiting_review", "expired"),
+    "applied": ("processing", "adopted", "applied"),
+    "repo_pending": ("processing", "adopted", "repo_pending"),
+    "conflict": ("processing", "adopted", "conflict"),
 }
 
 

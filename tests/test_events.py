@@ -279,6 +279,12 @@ def test_advance_publishes_only_adopted(ledger_conn, vault_dir):
                 proposals.advance(ledger_conn, vault_dir, rid, "processing", actor="test")
                 proposals.advance(ledger_conn, vault_dir, rid, "awaiting_review", actor="test")
                 proposals.advance(ledger_conn, vault_dir, rid, "expired", actor="test")
+            elif status in ("repo_pending", "conflict"):
+                # Two-stage mapping (spec 2026-12-09 §3.6): the executor
+                # outcome states hang off adopted, not awaiting_review.
+                proposals.advance(ledger_conn, vault_dir, rid, "processing", actor="test")
+                proposals.advance(ledger_conn, vault_dir, rid, "adopted", actor="test")
+                proposals.advance(ledger_conn, vault_dir, rid, status, actor="test")
             return rec
 
         def prop_events():
@@ -289,7 +295,7 @@ def test_advance_publishes_only_adopted(ledger_conn, vault_dir):
 
         pairs = [(s, d) for s, ds in proposals.TRANSITIONS.items()
                  for d in ds]
-        assert len(pairs) == 10
+        assert len(pairs) == 18  # 10 + 三新态出边 8（adopted×3 + repo_pending×2 + conflict×3）
         for src, dst in pairs:
             rec.clear()
             crec = rec_at(src)  # setup may emit (e.g. adopted passes through)

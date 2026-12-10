@@ -15,10 +15,29 @@ are ledger-only, end to end).
 State machine (illegal transitions raise ``ValueError``):
 
     pending → processing → adopted | awaiting_review | failed
-    adopted → merged | failed    (merge failure → failed: read-only archive;
-                                  remedy = the agent re-proposes a new record, v2.2 Q6)
+    adopted → merged | failed | applied | repo_pending | conflict
+                                  (merge failure → failed: read-only archive;
+                                   remedy = the agent re-proposes a new
+                                   record, v2.2 Q6)
     awaiting_review → adopted | rejected | expired
+    repo_pending → applied | rejected    (mirror path: backflow-hit
+                                          auto-close / human close)
+    conflict → applied | conflict | rejected   (re-adopt re-runs the hit
+                                          check — applied or still conflict;
+                                          reject closes; rebase = a NEW
+                                          proposal, the old stays conflict)
+    applied → ∅    (terminal — direct-edit landed / mirror revision backflow)
     expired → awaiting_review    (revive — human-only, invariant 12)
+
+Two-stage mapping (spec 2026-12-09 §3.6): the human adopt hop is
+unchanged (``awaiting_review → adopted``); the executor's direct-edit
+outcome lands on ``adopted → applied | repo_pending | conflict`` (it
+replaces errata's old ``adopted → merged``). The spec's graph
+``awaiting_review →(adopt)→ applied|...`` is a logical view — the
+``adopted`` hop is load-bearing, the table has no shortcut edges.
+``merged``/``failed`` stay for the other proposal types (the table is
+type-agnostic; "errata produces the new states instead of merged" is
+executor behavior, not a table rule).
 
 Authorization tiers (spec §四 verb catalog — the full-table replacement of
 constitution v0.1 §5, "授权初分表"):
@@ -81,10 +100,25 @@ RETIRED_TYPES = frozenset({"link", "correction", "archive"})
 TRANSITIONS: dict[str, frozenset[str]] = {
     "pending": frozenset({"processing"}),
     "processing": frozenset({"adopted", "awaiting_review", "failed"}),
-    "adopted": frozenset({"merged", "failed"}),
+    # Two-stage mapping (spec 2026-12-09 §3.6): the human adopt hop stays
+    # awaiting_review → adopted; the executor's direct-edit outcome lands
+    # here — applied (native hit) | repo_pending (mirror path) | conflict
+    # (hit-check miss/ambiguity/TOCTOU). merged/failed stay for the other
+    # types (summary/reminder/auto); the table is type-agnostic.
+    "adopted": frozenset({"merged", "failed", "applied", "repo_pending",
+                          "conflict"}),
     "awaiting_review": frozenset({"adopted", "rejected", "expired"}),
     "failed": frozenset(),
     "merged": frozenset(),
+    # Mirror-path proposals awaiting the repo-side revision: backflow hit
+    # auto-closes to applied; a human close books rejected (reason ledgered).
+    "repo_pending": frozenset({"applied", "rejected"}),
+    # Human re-review queue: re-adopt re-runs the hit check (applied, or
+    # still conflict — the self-loop); reject closes. rebase = a NEW
+    # proposal (the old record stays conflict — immutability principle).
+    "conflict": frozenset({"applied", "conflict", "rejected"}),
+    # Terminal: direct-edit landed / mirror revision backflow.
+    "applied": frozenset(),
     "rejected": frozenset(),
     "expired": frozenset({"awaiting_review"}),
 }
@@ -359,17 +393,24 @@ def revive(conn, vault_dir, record_id: int) -> dict:
 # the DB shape stays in the vault.
 
 # Console sort priority: actionable states first, terminal + parse failures
-# last. awaiting_review is the human's review queue, so it always comes first.
+# last. awaiting_review is the human's review queue, so it always comes first;
+# conflict/repo_pending are needs-human states too (spec 2026-12-09 §3.6 —
+# conflict first: a human decision is due now; repo_pending's exit is partly
+# automatic backflow), right after the review queue. applied joins the
+# terminal cluster (merged's neighbour).
 STATUS_ORDER = {
     "awaiting_review": 0,
-    "pending": 1,
-    "adopted": 2,
-    "processing": 3,
-    "failed": 4,
-    "rejected": 5,
-    "expired": 6,
-    "merged": 7,
-    "malformed": 8,
+    "conflict": 1,
+    "repo_pending": 2,
+    "pending": 3,
+    "adopted": 4,
+    "processing": 5,
+    "failed": 6,
+    "rejected": 7,
+    "expired": 8,
+    "applied": 9,
+    "merged": 10,
+    "malformed": 11,
 }
 
 
@@ -501,8 +542,10 @@ def trail(ledger_conn, index_conn, record_id: int) -> list[dict]:
 
 def status_summary(conn, now: float | None = None) -> dict:
     """The ``data["proposals"]`` segment of ``/api/memory/status``:
-    ``by_status`` (all 9 statuses, zero-filled — stable shape for the
-    poller) + ``awaiting_review`` (the review queue, age_days descending).
+    ``by_status`` (all 12 statuses, zero-filled — stable shape for the
+    poller; the three errata direct-edit states applied/repo_pending/
+    conflict joined, spec 2026-12-09 §3.6) + ``awaiting_review`` (the
+    review queue, age_days descending).
 
     ``now`` is injectable (tests); defaults to ``time.time()``.
     """
@@ -512,7 +555,8 @@ def status_summary(conn, now: float | None = None) -> dict:
     # poller); awaiting holds the review queue (oldest first).
     by_status = {
         s: 0 for s in ("pending", "processing", "awaiting_review", "adopted",
-                       "rejected", "expired", "merged", "failed", "malformed")}
+                       "applied", "repo_pending", "conflict", "rejected",
+                       "expired", "merged", "failed", "malformed")}
     awaiting = []
     for p in scan(conn):
         age_days = int((now - p["created_at"]) // 86400)
