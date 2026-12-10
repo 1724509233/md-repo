@@ -197,7 +197,8 @@ def test_errata_single_excerpt_rejected_zero_disk(vault_dir, ledger_conn):
     contradiction — refused at the write entry."""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"target": "notes/test.md",
+                {"target": "notes/test.md", "section": "## A",
+                 "section_revised": "the revised section text",
                  "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"}],
                  "candidate": "k", "rationale": "r"})
@@ -205,12 +206,61 @@ def test_errata_single_excerpt_rejected_zero_disk(vault_dir, ledger_conn):
     _zero_disk(vault_dir, ledger_conn, *before)
 
 
-def test_errata_missing_target_rejected_zero_disk(vault_dir, ledger_conn):
-    """Task 3（spec 2026-12-04 §6.1，Open Decision #1）：target 是槽键法源
-    ——缺失/空白的 errata payload 在写入口拒收（零落盘）。"""
+def test_errata_section_required_nonempty_rejected_zero_disk(vault_dir, ledger_conn):
+    """裁决（spec 2026-12-09 §3.1 开问 9）：文档级勘误不再支持——缺省/空/
+    非串 section 在写入口拒收（文档级修订转取代/重写通道），零落盘。"""
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    base = {"target": "notes/test.md",
+            "section_revised": "the revised section text",
+            "contradiction": "c",
+            "excerpts": [{"path": "notes/a.md", "quote": "q"},
+                         {"path": "notes/b.md", "quote": "q2"}],
+            "candidate": "k", "rationale": "r"}
+    for section in ("", "   ", ["## A"], {"h": "## A"}):
+        out = _call(tool, vault_dir, {**base, "section": section})
+        assert "non-empty string 'section'" in out, section
+    out = _call(tool, vault_dir, dict(base))  # 缺省形态（无 section 键）同拒
+    assert "non-empty string 'section'" in out
+    _zero_disk(vault_dir, ledger_conn, *before)
+
+
+def test_errata_blank_section_revised_rejected_zero_disk(vault_dir, ledger_conn):
+    """修订后全文即通过时应用文本——``section_revised`` 空白等于无文可
+    应用，写入口拒收（零落盘）。"""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"contradiction": "c",
+                {"target": "notes/test.md", "section": "## A",
+                 "section_revised": "   ",
+                 "contradiction": "c",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
+                              {"path": "notes/b.md", "quote": "q2"}],
+                 "candidate": "k", "rationale": "r"})
+    assert "non-empty 'section_revised'" in out
+    _zero_disk(vault_dir, ledger_conn, *before)
+
+
+def test_errata_old_form_without_section_revised_rejected_zero_disk(vault_dir, ledger_conn):
+    """兼容性断裂是有意的（spec 2026-12-09 §3.1 新提案拒旧形态）：无
+    ``section_revised`` 的旧形态（卡时代）payload 在写入口拒收，零落盘。"""
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
+                {"target": "notes/test.md", "section": "## A",
+                 "contradiction": "c",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
+                              {"path": "notes/b.md", "quote": "q2"}],
+                 "candidate": "k", "rationale": "r"})
+    assert "non-empty 'section_revised'" in out
+    _zero_disk(vault_dir, ledger_conn, *before)
+
+
+def test_errata_missing_target_rejected_zero_disk(vault_dir, ledger_conn):
+    """Task 3（spec 2026-12-04 §6.1，Open Decision #1）：target 是节修订
+    定位的第一半（本勘误所修订的文档）——缺失/空白的 errata payload 在写
+    入口拒收（零落盘）。（槽键语义已退役，spec 2026-12-09 §3.1。）"""
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
+                {"section": "## A", "section_revised": "the revised section text",
+                 "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
                  "candidate": "k", "rationale": "r"})
@@ -223,7 +273,8 @@ def test_errata_missing_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
     「缺 refs 会被工具直接拒绝」在两角色 prompt 里是假陈述。补齐写入口校验。"""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"target": "notes/test.md",
+                {"target": "notes/test.md", "section": "## A",
+                 "section_revised": "the revised section text",
                  "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
@@ -245,7 +296,8 @@ def test_errata_excerpt_blank_path_rejected_zero_disk(vault_dir, ledger_conn):
     boundary — see the plan's 已知边界)."""
     tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
     out = _call(tool, vault_dir,
-                {"target": "notes/test.md",
+                {"target": "notes/test.md", "section": "## A",
+                 "section_revised": "the revised section text",
                  "contradiction": "c",
                  "excerpts": [{"path": " ", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
@@ -287,7 +339,8 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
     no suggestions/."""
     before = _snapshot(vault_dir, ledger_conn)
     out = _call(ProposeErrataTool, vault_dir,
-                {"target": "notes/test.md",
+                {"target": "notes/test.md", "section": "## A",
+                 "section_revised": "the revised section text",
                  "contradiction": "c",
                  "excerpts": [{"path": "notes/a.md", "quote": "q"},
                               {"path": "notes/b.md", "quote": "q2"}],
@@ -358,33 +411,75 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata payload requires a non-empty 'target' field"),
     ("errata", {"target": "notes/test.md", "section": ["## A"],
+                "section_revised": "the revised section text",
                 "contradiction": "c", "candidate": "k", "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
-     "Error: errata payload 'section' must be a string "
-     "(empty or omitted = document-level erratum)"),
-    ("errata", {"target": "notes/test.md", "contradiction": "", "candidate": "k",
+     "Error: errata payload requires a non-empty string 'section' "
+     "(document-level erratum is no longer supported — empty or omitted "
+     "section is rejected at proposal time; route document-level "
+     "corrections to the supersession/rewrite channel)"),
+    ("errata", {"target": "notes/test.md", "section": "",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty string 'section' "
+     "(document-level erratum is no longer supported — empty or omitted "
+     "section is rejected at proposal time; route document-level "
+     "corrections to the supersession/rewrite channel)"),
+    # section 缺省（旧形态文档级勘误）→ 同拒（开问 9 裁决）
+    ("errata", {"target": "notes/test.md",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty string 'section' "
+     "(document-level erratum is no longer supported — empty or omitted "
+     "section is rejected at proposal time; route document-level "
+     "corrections to the supersession/rewrite channel)"),
+    # 旧形态 payload（无 section_revised）→ 拒（兼容性断裂有意，§3.1）
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty 'section_revised' field"),
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "  ",
+                "contradiction": "c", "candidate": "k", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
+     "Error: errata payload requires a non-empty 'section_revised' field"),
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "", "candidate": "k",
                 "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata payload requires a non-empty 'contradiction' field"),
-    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k",
                 "rationale": "",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata payload requires a non-empty 'rationale' field"),
-    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k",
                 "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}]},
      "Error: errata payload requires 'excerpts': a list of at least 2 "
      "entries [{path, quote, label?}] — one per contradicting passage "
      "(a single excerpt is a claim, not a contradiction)"),
-    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k",
                 "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, "x"]},
      "Error: errata excerpt #1 must be a dict {path, quote, label?}"),
-    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k",
                 "rationale": "r",
                 "excerpts": [{"path": "", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata excerpt #0 requires a non-empty 'path'"),
-    ("errata", {"target": "notes/test.md", "contradiction": "c", "candidate": "k",
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "candidate": "k",
                 "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "  "}]},
      "Error: errata excerpt #1 requires a non-empty 'quote' (the verbatim passage)"),

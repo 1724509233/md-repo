@@ -256,24 +256,31 @@ class SummaryPayload(BaseModel):
 
 
 class ErrataPayload(BaseModel):
-    """``{target, section?, contradiction, excerpts: [{path, quote, label?}]
-    x ≥2, candidate, rationale}`` — the slot key ``(target, section)`` is
-    explicit fields (Open Decision #1): ``target`` = the document this
-    erratum adjudicates (required, non-empty — the card's frontmatter 法源
-    and the slot's first half); ``section`` = the heading within it (may be
-    empty or omitted = document-level erratum, slot's second half).
-    (spec 2026-12-04 §6.1)"""
+    """``{target, section, section_revised, contradiction, candidate,
+    rationale, excerpts: [{path, quote, label?}] x ≥2}`` — a section-level
+    revision proposal (spec 2026-12-09 §3.1). ``target`` = the document this
+    erratum revises; ``section`` = the heading within it — together the
+    section-revision locator (the card-era slot-key semantics are retired:
+    no card is materialized, the revision lands in the document itself on
+    approval). ``section`` is a required non-empty string — document-level
+    errata are no longer supported (empty/omitted section is rejected at
+    proposal time; route document-level corrections to the
+    supersession/rewrite channel). ``section_revised`` = the full revised
+    text applied on approval. ``section_current`` is NOT an input field —
+    the server extracts it at proposal time (the same span logic as
+    hit-validation) and merges it into the stored payload."""
     model_config = ConfigDict(extra="allow")
 
     target: Any = Field(default=None, validate_default=True)
     section: Any = Field(default=None, validate_default=True)
+    section_revised: Any = Field(default=None, validate_default=True)
     contradiction: Any = Field(default=None, validate_default=True)
     candidate: Any = Field(default=None, validate_default=True)
     rationale: Any = Field(default=None, validate_default=True)
     excerpts: Any = Field(default=None, validate_default=True)
 
     @field_validator("target", "contradiction", "candidate", "rationale",
-                     mode="before")
+                     "section_revised", mode="before")
     @classmethod
     def _check_fields(cls, v, info):
         if not _nonblank(v):
@@ -283,14 +290,16 @@ class ErrataPayload(BaseModel):
     @field_validator("section", mode="before")
     @classmethod
     def _check_section(cls, v):
-        # section 可空（缺省/空串 = 文档级勘误）；在场必须是串——
-        # 无 lax 强转（房规标量纪律；list/dict 形态拒收）。
-        if v is None:
-            return v
-        if not isinstance(v, str):
+        # section 必填非空串（spec 2026-12-09 §3.1 开问 9 裁决：文档级勘误
+        # 不支持——空/缺省 section 提案期拒，转取代/重写通道）；在场必须是
+        # 串——无 lax 强转（房规标量纪律；list/dict 形态拒收）。
+        if not isinstance(v, str) or not v.strip():
             raise ValueError(
-                "errata payload 'section' must be a string "
-                "(empty or omitted = document-level erratum)")
+                "errata payload requires a non-empty string 'section' "
+                "(document-level erratum is no longer supported — empty or "
+                "omitted section is rejected at proposal time; route "
+                "document-level corrections to the supersession/rewrite "
+                "channel)")
         return v
 
     @field_validator("excerpts", mode="before")

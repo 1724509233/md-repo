@@ -92,14 +92,16 @@ class ProposeSummaryArgs(_ProposeArgsBase):
 
 
 class ProposeErrataArgs(_ProposeArgsBase):
-    """Propose a contradiction card (review tier; the original text is never touched)."""
+    """Propose a section revision (review tier; the revised text is applied
+    to the document on approval)."""
     payload: ErrataPayload = Field(
         description=(
-            "{target: <document path this erratum adjudicates — the card's "
-            "slot key first half>, section?: <heading within the document — "
-            "empty/omitted = document-level erratum>, contradiction, "
-            "excerpts: [{path, quote, label?}] (at least 2, one per "
-            "contradicting passage), candidate, rationale}"
+            "{target: <document path this erratum revises>, section: <heading "
+            "within the document — required non-empty; document-level errata "
+            "are no longer supported>, section_revised: <full revised text "
+            "applied on approval>, contradiction, excerpts: [{path, quote, "
+            "label?}] (at least 2, one per contradicting passage), candidate, "
+            "rationale}"
         ),
     )
 

@@ -69,7 +69,8 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
     # Review channel: errata → awaiting_review, the human adopts it.
     assert ProposeErrataTool().call(
         {"title": "两注矛盾",
-         "payload": {"target": "notes/test.md",
+         "payload": {"target": "notes/test.md", "section": "## A",
+                     "section_revised": "the revised section text",
                      "contradiction": "the notes disagree",
                      "excerpts": [{"path": "notes/test.md", "quote": "A"},
                                   {"path": "notes/other.md", "quote": "B"}],
@@ -86,7 +87,9 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
 
     # Machine-zone artifacts only: file landings in index/, the edge DB-only.
     assert (vault_dir / "index" / "entities.md").is_file()
-    assert (vault_dir / "index" / "errata" / "test.md").is_file()
+    # 节级卡（section="## A"）落 <stem>--<section-slug>.md（_merge_errata
+    # 槽键命名；Task 4 直改模型接手后本断言随卡退役改造）
+    assert (vault_dir / "index" / "errata" / "test--A.md").is_file()
     assert ledger_conn.execute("SELECT COUNT(*) FROM relatedness").fetchone()[0] == 1
     assert not (vault_dir / "archive").is_dir()
 
