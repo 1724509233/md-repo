@@ -280,43 +280,46 @@ def test_summary_no_source_refs_failed(vault_dir, ledger_conn):
     assert "no source_refs" in p["reject_reason"]
 
 
-# ── errata (additive card, machine zone, D6) ──────────────────────────────
+# ── errata (direct edit of the target document, spec 2026-12-09 §3.2) ─────
 
-def test_errata_card_lands_machine_zone(vault_dir, ledger_conn):
+def test_errata_direct_edit_lands_in_target_document(vault_dir, ledger_conn):
+    """Direct-edit model (spec 2026-12-09 §3.2): adopt = 直改授权 — the
+    revision lands in the target document itself (every read face sees truth
+    on landing; zero injection/projection layers). The card layer
+    (index/errata/ materialization) is retired with the model — zero
+    card landing, record advances adopted→applied."""
+    (vault_dir / "notes" / "test.md").write_bytes(
+        b"# Test note\n\n## A\n\nX is A.\n")
     (vault_dir / "notes" / "other.md").write_bytes(b"# Other\n\nconflicting line\n")
-    user_before = {
-        "notes/test.md": (vault_dir / "notes" / "test.md").read_bytes(),
-        "notes/other.md": (vault_dir / "notes" / "other.md").read_bytes(),
-    }
     rec = _adopted(vault_dir, ledger_conn, "errata",
                    source_refs=["notes/test.md"],
                    payload={
                        "target": "notes/test.md",
+                       "section": "## A",
+                       "section_current": "## A\n\nX is A.",
+                       "section_revised": "## A\n\nX is B (corrected).",
                        "contradiction": "the two notes disagree on X",
                        "excerpts": [
                            {"path": "notes/test.md", "quote": "X is A"},
                            {"path": "notes/other.md", "quote": "X is B",
                             "label": "section 2"},
                        ],
-                       "candidate": "X is A (B is the later correction)",
+                       "candidate": "X is B (B is the later correction)",
                        "rationale": "the dates conflict",
                    })
     summary = run_executor(vault_dir, ledger_conn)
     assert summary["merged"] == 1
     assert summary["errors"] == []
 
-    card = vault_dir / "index" / "errata" / "test.md"
-    assert card.is_file()
-    text = card.read_text(encoding="utf-8")
-    assert "## 矛盾" in text
-    assert "X is A" in text and "X is B" in text
-    # The candidate is annotated as a draft awaiting a human signature
-    # (invariant 7) — never a silent assertion.
-    assert "candidate, by: consolidator" in text
-    # The original text is never touched, no pointer added (D6).
-    assert user_before["notes/test.md"] == (vault_dir / "notes" / "test.md").read_bytes()
-    assert user_before["notes/other.md"] == (vault_dir / "notes" / "other.md").read_bytes()
-    assert proposals.record(ledger_conn, rec["id"])["status"] == "merged"
+    text = (vault_dir / "notes" / "test.md").read_text(encoding="utf-8")
+    assert "X is B (corrected)" in text
+    assert "X is A." not in text
+    # The evidence doc is untouched (the revision targets the erratum's
+    # document only); the card zone is never created.
+    assert (vault_dir / "notes" / "other.md").read_bytes() == \
+        b"# Other\n\nconflicting line\n"
+    assert not (vault_dir / "index" / "errata").exists()
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "applied"
 
 
 def test_errata_single_excerpt_failed(vault_dir, ledger_conn):
@@ -324,6 +327,9 @@ def test_errata_single_excerpt_failed(vault_dir, ledger_conn):
     rec = _adopted(vault_dir, ledger_conn, "errata",
                    payload={
                        "target": "notes/test.md",
+                       "section": "## A",
+                       "section_current": "## A\n\nX is A.",
+                       "section_revised": "## A\n\nX is B.",
                        "contradiction": "c",
                        "excerpts": [{"path": "notes/test.md", "quote": "q"}],
                        "candidate": "k", "rationale": "r",

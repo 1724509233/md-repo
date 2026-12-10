@@ -1,10 +1,14 @@
 """Spec invariants for reversible-automation v2 (P2) — full-flow integration.
 
 Invariant 1 (iron rule: 用户区零自动化写入): the user area is zero-write
-through the ENTIRE v2 pipeline — propose (auto + review) → executor merge
+through the v2 pipeline — propose (auto + review) → executor merge
 (entity_index → index/entities.md; relatedness → DB-only; summary →
-index/summaries/; errata → index/errata/) — no user-area byte changes, no
-user-area files added or moved.
+index/summaries/) — no user-area byte changes, no user-area files added or
+moved. Exception (spec 2026-12-09-errata-direct-edit §2-5, user ruling):
+errata direct edit — human approval IS the edit authorization (写权限升级),
+the approved revision lands in the target section itself; the invariant
+narrows to "no write beyond the authorized revision" (the changed user-area
+set must equal exactly the erratum's target).
 
 Invariant 6 (machine zone is FTS-excluded): after the full flow and
 re-indexing, ZERO segments exist for index/* paths — the machine zone
@@ -91,13 +95,22 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
 
     # Machine-zone artifacts only: file landings in index/, the edge DB-only.
     assert (vault_dir / "index" / "entities.md").is_file()
-    # 节级卡（section="## A"）落 <stem>--<section-slug>.md（_merge_errata
-    # 槽键命名；Task 4 直改模型接手后本断言随卡退役改造）
-    assert (vault_dir / "index" / "errata" / "test--A.md").is_file()
+    # Errata direct edit (spec 2026-12-09 §3.2, Task 4): the revision lands
+    # in the target document itself — the card layer is retired (index/
+    # errata/ zero materialization; the old <stem>--<slug>.md slot-key
+    # naming died with _merge_errata).
+    assert not (vault_dir / "index" / "errata").exists()
+    revised = (vault_dir / "notes" / "test.md").read_text(encoding="utf-8")
+    assert "the revised section text" in revised
     assert ledger_conn.execute("SELECT COUNT(*) FROM relatedness").fetchone()[0] == 1
     assert not (vault_dir / "archive").is_dir()
 
-    assert _user_area(vault_dir) == before  # invariant 1
+    # Invariant 1 (narrowed caliber — §2-5 直改授权): the user-area delta is
+    # EXACTLY the authorized erratum target, nothing else.
+    after = _user_area(vault_dir)
+    changed = {k for k in set(before) | set(after)
+               if before.get(k) != after.get(k)}
+    assert changed == {"notes/test.md"}
 
 
 def test_machine_zone_absent_from_segments_after_flow(vault_dir, db_conn, ledger_conn):

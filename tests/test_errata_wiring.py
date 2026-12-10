@@ -412,22 +412,26 @@ def test_apply_change_card_moved_upserts_new_path(db_conn, vault_dir):
         ("index/errata/c2.md", "2026-12-08", "## A")]
 
 
-# ── Task 3 生产线接线钉：_merge_errata 物化卡 → 抽取回环 ──────────────────
+# ── Task 4 生产线接线钉：_apply_errata 直改 → change_log 归因回环 ──────────
+# （ruling 9：旧「物化卡 → 抽取回环」钉随卡模型退役——_merge_errata 不再
+# 存在；直改模型的接缝 = 节整换 + batch_id=proposal:<id> 归因。）
 
-def test_production_card_roundtrips_through_extraction(vault_dir, db_conn,
-                                                       ledger_conn):
-    """生产线 → 抽取回环钉（⚠️② 闭合的另一半）：_merge_errata 写出的
-    frontmatter（target/section/errata_on）正是 errata_extract_file 消费
-    的法源——物化节级卡 → 抽取 → errata_index 行 = (target, section,
-    card_path, errata_on=物化日)。写面与读面同一法源，投影可再推导。
-    （_merge_errata 走 ledger_conn：snapshots 表在 ledger 侧；抽取走
-    db_conn：errata_index 是 index.db 投影。）"""
-    from datetime import date
+def test_production_errata_direct_edit_books_proposal_batch(vault_dir, db_conn,
+                                                            ledger_conn):
+    """生产线直改钉（spec 2026-12-09 §3.2 写纪律）：_apply_errata 新式
+    payload → 目标节 [标题行, 最后命中行] 整换（逐字节，周围空行原样保留）
+    + register 前置归因 batch_id=proposal:<id>——修订历史面（Task 14）以
+    此键 join change_log；run_id 已在提案行上（裁决 4）。
+    （_apply_errata 走 ledger_conn：snapshots 表在 ledger 侧；消费侧记账走
+    db_conn：change_log 在 index 侧。）"""
+    from server.bgagent.executor import _apply_errata
 
-    from server.bgagent.executor import _merge_errata
-
-    _merge_errata(ledger_conn, vault_dir, {
+    _w(vault_dir, "notes/test.md", "# Test\n\n## A\n\nold body\n")
+    out = _apply_errata(ledger_conn, vault_dir, {
+        "id": 42,
         "payload": {"target": "notes/test.md", "section": "## A",
+                    "section_current": "## A\n\nold body",
+                    "section_revised": "## A\n\nnew body\n",
                     "contradiction": "两注矛盾", "candidate": "现行值",
                     "rationale": "日期冲突",
                     "excerpts": [{"path": "notes/test.md", "quote": "q1"},
@@ -435,11 +439,14 @@ def test_production_card_roundtrips_through_extraction(vault_dir, db_conn,
         "source_refs": ["notes/test.md"], "actor": "proofreader",
         "run_id": "batch-test",
     })
-    rel = "index/errata/test--A.md"
-    assert (vault_dir / rel).is_file()
-    errata_extract_file(db_conn, vault_dir, rel)
-    assert _rows(db_conn, "notes/test.md") == [
-        (rel, date.today().isoformat(), "## A")]
+    assert out == "applied"
+    # 逐字节：revised 自带尾换行 → 其空行元素插在周围空行之前（裁决 7）。
+    assert (vault_dir / "notes/test.md").read_bytes() == (
+        "# Test\n\n## A\n\nnew body\n\n".encode("utf-8"))
+    # 归因回环：消费侧记账 = (executor, proposal:42)——batch_id 非 run_id。
+    attribution = simulate_consumer(db_conn, vault_dir, "notes/test.md",
+                                    "modified")
+    assert attribution == ("executor", "proposal:42", False)
 
 
 # ── Task 4: read_doc 内联勘误注入（spec §6.2）──────────────────────────────

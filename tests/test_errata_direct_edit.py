@@ -1,7 +1,10 @@
-"""勘误直改管道钉——Task 3: 提案期服务端抽取 section_current。
+"""勘误直改管道钉——Task 3（提案期抽取）+ Task 4（adopt 期直改五路）。
 
 法源 spec 2026-12-09-errata-direct-edit §3.1（开问 6 裁——服务端抽取）+
-§4 闸①（结构闸：节标识可机械抽取）。钉面：
+§4 闸①（结构闸：节标识可机械抽取）；Task 4 段追加 §3.2（adopt 直改伪
+代码）+ §3.3（归一/拼接边界）+ §3.6（两段式状态机）。钉面：
+
+Task 3（提案期）：
 
 - 抽取成功 → 存储 payload 含 section_current = 目标节现行全文（归一后，
   含标题行；agent 不转录——开问 6 裁的落地点）。
@@ -15,11 +18,31 @@
 - 存储的是归一后文本（CRLF/行尾空白文档 → section_current 归一形，
   与 Task 4 命中校验同侧归一对齐——控制器裁决 4）。
 
-Task 4（adopt 期命中校验/直改）的钉后续追加在本文件。
+Task 4（adopt 期直改，``_apply_errata``）五路（控制器裁决 11）：
+
+- ① 原生·唯一命中·稳定 → ``applied`` + 文档逐字节 = replace_section 结果
+  （§3.3 拼接边界：[标题行, 最后命中行] 整换，周围空行原样保留）。
+- ② 原生·miss（含文档漂移 / 节现行文漂移 / 标题级别漂移）→ 零写 +
+  ``conflict``。
+- ③ 原生·多命中（歧义）→ 零写 + ``conflict``。
+- ④ TOCTOU（校验后写前文档被并发修改，声明值不符）→ 零写 + ``conflict``
+  （循 archive.py rejected_toctou 先例——Review Focus #1）。
+- ⑤ 镜像（pin 子树 ∪ frontmatter 兜底）→ 零写 + ``repo_pending`` +
+  best-effort 提示（repo 名 + dst）；adopt 期零命中校验（§2-3）。
+- 写纪律：register（batch_id=``proposal:<id>``，非 run_id——裁决 4）前置
+  + snapshot op="update"（裁决 5）+ finalize；卡机器零物化（裁决 10）。
+- 结构缺陷（旧形态 payload / 缺 section_current / 非法路径）→ ValueError /
+  _MergeFailed（框架 park failed——§3.5 期 0 drain 语义）；非串
+  section_revised → conflict（裁决 6：schema _nonblank 类型宽，executor
+  自检，绝不盲改）。
 """
 from __future__ import annotations
 
+import logging
+import time
 from pathlib import Path
+
+import pytest
 
 from server.agent.tools.propose_tools import ProposeErrataTool
 from server.agent.tools.tool import ToolContext
@@ -243,3 +266,360 @@ def test_section_current_stored_normalized_not_raw(vault_dir, ledger_conn):
     stored = proposals.scan(ledger_conn)[0]["payload"]["section_current"]
     assert stored == "## A\n\nline one.\nline two."
     assert "\r" not in stored
+
+
+# ── Task 4: adopt 期直改（_apply_errata）——五路钉 ────────────────────────
+#
+# 法源 spec 2026-12-09-errata-direct-edit §3.2（adopt 直改伪代码）：目标
+# 探测（镜像 → repo_pending 零写；原生 → 直改路）→ 归一 → 节级命中校验
+# （miss/多命中 → conflict）→ TOCTOU 复核 → capture(op="update") → 整节
+# 替换 → register 前置（batch_id=proposal:<id>）→ atomic_write → finalize。
+# 宁可不换不可错换（§3.3）：任何校验失败 = 零写 + conflict，待人复审。
+
+import server.bgagent.executor as _ex
+from server.bgagent.executor import _apply_errata
+from server.services import ledger as _ledger_mod
+from server.services.snapshots import hash_bytes, live_preimage
+from server.vault.db import archive_state
+from tests.conftest import simulate_consumer
+
+# 直改目标文档：与抽取钉同形态（frontmatter + ## 背景 / ## 其他）。
+# 「## 背景」span = 行 [6, 9]（标题行起、最后内容行止；周围空行不入）。
+APPLY_REVISED = "## 背景\n\n修订后文本。\n"
+# 逐字节期望（§3.3 拼接边界独立推导——非调 replace_section 的循环论证）：
+# 原文以 [标题行, 最后命中行] 替换为 section_revised，其余字节不变；
+# revised 自带尾换行 → 其 split 末元素（空行）插在周围空行之前（裁决 7：
+# 修订后文本。 与 ## 其他 之间两个空行）。
+APPLY_EXPECTED_DOC = (
+    "---\ntitle: t\n---\n\n# Doc\n\n## 背景\n\n修订后文本。\n"
+    "\n\n## 其他\n\n其他内容。\n"
+)
+
+
+def _apply_p(target=TARGET_REL, section="## 背景",
+             section_current=EXPECTED_CURRENT,
+             section_revised=APPLY_REVISED, prop_id=7, **payload_over):
+    """完整合法 ErrataPayload 形态（新式：含服务端抽取的 section_current）
+    + 记录骨架（id → batch_id=proposal:<id>，裁决 4）。"""
+    payload = {
+        "target": target,
+        "section": section,
+        "section_current": section_current,
+        "section_revised": section_revised,
+        "contradiction": "两注矛盾",
+        "candidate": "reading A",
+        "rationale": "dates",
+        "excerpts": [{"path": "notes/doc.md", "quote": "q1"},
+                     {"path": "notes/other.md", "quote": "q2"}],
+    }
+    payload.update(payload_over)
+    return {"id": prop_id, "payload": payload,
+            "source_refs": [TARGET_REL], "actor": "proofreader",
+            "run_id": "batch-test"}
+
+
+def _n_snapshots(ledger_conn) -> int:
+    return ledger_conn.execute(
+        "SELECT COUNT(*) FROM snapshots").fetchone()[0]
+
+
+# ── ① 原生·唯一命中·稳定 → applied（逐字节 + 写纪律） ─────────────────────
+
+
+def test_apply_errata_native_unique_hit_applied_byte_exact(
+        vault_dir, ledger_conn):
+    # ① 命中且稳定 → applied：文档新文 = 原文以 section_revised 替换
+    # [标题行, 最后命中行]，其余字节不变（§3.3 逐字节钉）。
+    _write_target(vault_dir)
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "applied"
+    assert (vault_dir / TARGET_REL).read_bytes() == \
+        APPLY_EXPECTED_DOC.encode("utf-8")
+    # 卡机器退役（裁决 10）：零物化 index/errata/。
+    assert not (vault_dir / "index" / "errata").exists()
+
+
+def test_apply_errata_native_applied_write_discipline(vault_dir, db_conn,
+                                                      ledger_conn):
+    # 写纪律钉（裁决 11）：snapshot op="update"（直改 = 改既有文档，裁决 5）
+    # pre-image = 旧全文（可回滚）+ finalize post_hash = 新全文 hash +
+    # change_log 归因 = (executor, proposal:<id>)——修订历史面（Task 14）
+    # 的 join 键；batch_id 非 run_id（裁决 4：run_id 已在提案行上）。
+    _write_target(vault_dir)
+    before = (vault_dir / TARGET_REL).read_bytes()
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p(prop_id=7))
+    assert out == "applied"
+    live = live_preimage(ledger_conn, TARGET_REL)
+    assert live is not None
+    assert live["op"] == "update"
+    assert live["actor"] == "executor"
+    assert live["run_id"] == "batch-test"
+    blob = (vault_dir / ".sync" / "snapshots" / live["blob_name"]).read_bytes()
+    assert blob == before  # pre-image = 旧全文
+    assert live["post_hash"] == hash_bytes(APPLY_EXPECTED_DOC.encode("utf-8"))
+    # 消费侧记账归因：register 的 (executor, proposal:7) 被 watcher 弹走。
+    attribution = simulate_consumer(db_conn, vault_dir, TARGET_REL, "modified")
+    assert attribution == ("executor", "proposal:7", False)
+    rows = db_conn.execute(
+        "SELECT source, batch_id FROM change_log WHERE path = ?",
+        (TARGET_REL,)).fetchall()
+    assert [(r["source"], r["batch_id"]) for r in rows] == \
+        [("executor", "proposal:7")]
+
+
+def test_apply_errata_registers_before_write(vault_dir, ledger_conn,
+                                              monkeypatch):
+    # register 前置钉（AGENTS.md「写入与审计」）：atomic_write 时刻账本
+    # registry 已携本路径 (executor, proposal:<id>) 标记——watcher 恰一行
+    # 记账依赖此顺序（register-before-write）。
+    _write_target(vault_dir)
+    seen: list = []
+    real_write = _ex.atomic_write_bytes
+
+    def spy(fp, data):
+        entry = _ledger_mod._registry.get(TARGET_REL)
+        seen.append(entry[0] if entry else None)
+        return real_write(fp, data)
+
+    monkeypatch.setattr(_ex, "atomic_write_bytes", spy)
+    out = _ex._apply_errata(ledger_conn, vault_dir, _apply_p(prop_id=9))
+    assert out == "applied"
+    assert seen == [("executor", "proposal:9", False)]
+
+
+# ── ② 原生·miss → 零写 + conflict ─────────────────────────────────────────
+
+
+def test_apply_errata_native_miss_conflicts_zero_writes(vault_dir,
+                                                        ledger_conn):
+    # ② 节不存在（文档已漂移）→ 零写 + conflict（宁可不换不可错换）。
+    _write_target(vault_dir)
+    before = (vault_dir / TARGET_REL).read_bytes()
+    out = _apply_errata(ledger_conn, vault_dir,
+                        _apply_p(section="## 不存在",
+                                 section_current="## 不存在\n\nx"))
+    assert out == "conflict"
+    assert (vault_dir / TARGET_REL).read_bytes() == before
+    assert _n_snapshots(ledger_conn) == 0
+    assert not _ledger_mod._registry.get(TARGET_REL)
+    assert not (vault_dir / "index" / "errata").exists()
+
+
+def test_apply_errata_native_content_drift_conflicts(vault_dir,
+                                                     ledger_conn):
+    # 命中校验边界：标题仍命中但节现行文与 section_current 不符（提案后
+    # 文档被改）→ conflict（§2-3：现行全文仍唯一命中才整换）。
+    _write_target(vault_dir)
+    drifted = TARGET_DOC.replace("第一行现行文本。", "第一行已被改过。")
+    (vault_dir / TARGET_REL).write_bytes(drifted.encode("utf-8"))
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "conflict"
+    assert (vault_dir / TARGET_REL).read_bytes() == drifted.encode("utf-8")
+    assert _n_snapshots(ledger_conn) == 0
+
+
+def test_apply_errata_heading_level_drift_conflicts(vault_dir,
+                                                    ledger_conn):
+    # 标题级别漂移（## 背景 → ### 背景）= miss = conflict（§3.3 有意行为：
+    # 标题行是节标识的一部分；heading 前缀形态级别严格）。
+    doc = TARGET_DOC.replace("## 背景", "### 背景")
+    (vault_dir / TARGET_REL).write_bytes(doc.encode("utf-8"))
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "conflict"
+    assert _n_snapshots(ledger_conn) == 0
+
+
+def test_apply_errata_target_missing_conflicts(vault_dir, ledger_conn):
+    # 目标文档缺失（提案后被删）→ 文档漂移族 → conflict（零写；非 native
+    # 可改——人复审：文档回来再 re-adopt 或 reject/rebase）。
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "conflict"
+    assert _n_snapshots(ledger_conn) == 0
+    assert not (vault_dir / "notes" / "doc.md").exists()
+
+
+# ── ③ 原生·多命中 → 零写 + conflict ───────────────────────────────────────
+
+
+def test_apply_errata_native_multi_hit_conflicts(vault_dir, ledger_conn):
+    # ③ 同文档两个「## 背景」= 歧义 → 零写 + conflict（§3.3 宁可不换不可
+    # 错换——非首命中即止）。
+    dup = "# T\n\n## 背景\n\nfirst\n\n## B\n\n## 背景\n\nsecond\n"
+    (vault_dir / "notes/dup.md").write_bytes(dup.encode("utf-8"))
+    out = _apply_errata(ledger_conn, vault_dir,
+                        _apply_p(target="notes/dup.md",
+                                 section_current="## 背景\n\nfirst"))
+    assert out == "conflict"
+    assert (vault_dir / "notes/dup.md").read_bytes() == dup.encode("utf-8")
+    assert _n_snapshots(ledger_conn) == 0
+
+
+# ── ④ TOCTOU → 零写 + conflict（Review Focus #1） ─────────────────────────
+
+
+def test_apply_errata_toctou_conflicts_zero_writes(vault_dir, ledger_conn,
+                                                    monkeypatch):
+    # ④ 命中校验后、写前文档被并发修改（声明值不符）→ 零写 + conflict——
+    # 循 archive.py:537 rejected_toctou 先例（声明值重算）。注入缝 = span
+    # 抽取之后（读→写窗口内的合法注入点）：真实 race 的确定性模拟。
+    _write_target(vault_dir)
+    real_extract = _ex.extract_unique_section
+
+    def race(content, section):
+        hit = real_extract(content, section)
+        fp = vault_dir / TARGET_REL
+        fp.write_bytes(fp.read_bytes() + "\n并发修改。\n".encode("utf-8"))
+        return hit
+
+    monkeypatch.setattr(_ex, "extract_unique_section", race)
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "conflict"
+    # 并发版本原样保留（未被覆写）；修订文未落盘。
+    after = (vault_dir / TARGET_REL).read_bytes()
+    assert after.endswith("并发修改。\n".encode("utf-8"))
+    assert "修订后文本".encode("utf-8") not in after
+    assert _n_snapshots(ledger_conn) == 0
+    assert not _ledger_mod._registry.get(TARGET_REL)
+
+
+def test_apply_errata_toctou_deleted_between_read_and_write(vault_dir,
+                                                             ledger_conn,
+                                                             monkeypatch):
+    # TOCTOU 边界：读后写前文档被删 → 声明值无法复核 → conflict（零写）。
+    _write_target(vault_dir)
+    real_extract = _ex.extract_unique_section
+
+    def race(content, section):
+        hit = real_extract(content, section)
+        (vault_dir / TARGET_REL).unlink()
+        return hit
+
+    monkeypatch.setattr(_ex, "extract_unique_section", race)
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "conflict"
+    assert not (vault_dir / TARGET_REL).exists()
+    assert _n_snapshots(ledger_conn) == 0
+
+
+# ── ⑤ 镜像（pin ∪ frontmatter 兜底）→ 零写 + repo_pending + 提示 ─────────
+
+
+def test_apply_errata_mirror_pin_hit_repo_pending(vault_dir, db_conn,
+                                                  ledger_conn, caplog):
+    # ⑤ 镜像·pin 子树成员（机械且权威——裁决 2）→ 零写 + repo_pending +
+    # best-effort 提示（repo 名 + dst）。adopt 期零命中校验（§2-3 明示）：
+    # section_current 故意与文档不符——镜像路不校验现文。
+    archive_state.set_pin(db_conn, "repo-x", ["1-项目"], time.time())
+    rel = "1-项目/repo-x/notes/mirror.md"
+    doc = "# Mirror\n\n## A\n\nvault 侧旧文。\n"
+    (vault_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+    (vault_dir / rel).write_bytes(doc.encode("utf-8"))
+    before = (vault_dir / rel).read_bytes()
+    with caplog.at_level(logging.INFO):
+        out = _apply_errata(ledger_conn, vault_dir,
+                            _apply_p(target=rel, section="## A",
+                                     section_current="## A\n\ndrifted"))
+    assert out == "repo_pending"
+    assert (vault_dir / rel).read_bytes() == before  # 零写
+    assert _n_snapshots(ledger_conn) == 0
+    assert not _ledger_mod._registry.get(rel)
+    assert not (vault_dir / "index" / "errata").exists()
+    # best-effort 提示：repo 名 + vault dst 日志可见。
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("repo-x" in m and rel in m for m in msgs), msgs
+
+
+def test_apply_errata_mirror_frontmatter_fallback_repo_pending(
+        vault_dir, ledger_conn, caplog):
+    # ⑤ 镜像·frontmatter 兜底（有 archive_frozen/archive_repo 而未命中 pin
+    # → 保守路由，§2-4）→ 零写 + repo_pending + 提示（archive_repo 名 +
+    # dst）。无 pin 在场（兜底独立于 pin 表）。
+    rel = "notes/mirror.md"
+    doc = ('---\narchive_sha: "abc123def456"\narchive_repo: "repo-y"\n'
+           'archive_git: "789abc"\narchive_date: "2026-12-01"\n'
+           'archive_frozen: true\n---\n\n# Mirror\n\n## A\n\nbody\n')
+    (vault_dir / rel).write_bytes(doc.encode("utf-8"))
+    before = (vault_dir / rel).read_bytes()
+    with caplog.at_level(logging.INFO):
+        out = _apply_errata(ledger_conn, vault_dir,
+                            _apply_p(target=rel,
+                                     section_current="## A\n\nbody"))
+    assert out == "repo_pending"
+    assert (vault_dir / rel).read_bytes() == before  # 零写（frontmatter 未动）
+    assert _n_snapshots(ledger_conn) == 0
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("repo-y" in m and rel in m for m in msgs), msgs
+
+
+def test_apply_errata_mirror_frontmatter_frozen_only_still_mirror(
+        vault_dir, ledger_conn):
+    # 兜底边界形态：仅 archive_frozen（无 archive_repo）→ 仍镜像（保守路
+    # 由）；提示降级（repo 名未知）——best-effort 的 best-effort。
+    rel = "notes/mirror2.md"
+    doc = "---\narchive_frozen: true\n---\n\n# M\n\n## A\n\nbody\n"
+    (vault_dir / rel).write_bytes(doc.encode("utf-8"))
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p(target=rel))
+    assert out == "repo_pending"
+    assert (vault_dir / rel).read_bytes() == doc.encode("utf-8")
+
+
+def test_apply_errata_native_doc_without_frontmatter_is_native(
+        vault_dir, ledger_conn):
+    # 反向钉：普通文档（无归档 frontmatter、无 pin）= 原生路——兜底不误伤。
+    # （① 的文档即此形态；此钉显式钉「无 stamp → 直改」分支。）
+    _write_target(vault_dir)
+    out = _apply_errata(ledger_conn, vault_dir, _apply_p())
+    assert out == "applied"
+
+
+# ── 结构缺陷（ValueError/_MergeFailed → 框架 park failed） ────────────────
+
+
+def test_apply_errata_old_form_payload_raises_structural(vault_dir,
+                                                         ledger_conn):
+    # 旧形态 payload（无 section/section_revised）→ 结构 ValueError——
+    # run_executor park failed（§3.5 期 0 drain：在途旧提案切换前清零，
+    # 防御分支兜住漏网者）。
+    _write_target(vault_dir)
+    with pytest.raises(ValueError, match="section"):
+        _apply_errata(ledger_conn, vault_dir, {
+            "id": 1,
+            "payload": {"target": TARGET_REL,
+                        "contradiction": "c", "candidate": "k",
+                        "rationale": "r",
+                        "excerpts": [{"path": "a", "quote": "q1"},
+                                     {"path": "b", "quote": "q2"}]},
+            "source_refs": [TARGET_REL], "actor": "x", "run_id": "r",
+        })
+
+
+def test_apply_errata_missing_section_current_raises_structural(
+        vault_dir, ledger_conn):
+    # section_current 缺失（绕过工具直写的记录）→ 结构 ValueError——无命中
+    # 校验锚的提案绝不盲改（Review Focus #4 陷阱的 executor 侧）。
+    _write_target(vault_dir)
+    with pytest.raises(ValueError, match="section_current"):
+        _apply_errata(ledger_conn, vault_dir, _apply_p(section_current=None))
+
+
+def test_apply_errata_non_str_section_revised_conflicts(vault_dir,
+                                                        ledger_conn):
+    # 裁决 6：schema _nonblank 类型宽（123/["x"] 可过非空闸）——executor
+    # 类型自检：非串 section_revised → conflict（零写），绝不盲改。
+    _write_target(vault_dir)
+    before = (vault_dir / TARGET_REL).read_bytes()
+    for bad in (123, ["## 背景\n\nx"], {"text": "x"}, True):
+        out = _apply_errata(ledger_conn, vault_dir,
+                            _apply_p(section_revised=bad))
+        assert out == "conflict", bad
+    assert (vault_dir / TARGET_REL).read_bytes() == before
+    assert _n_snapshots(ledger_conn) == 0
+
+
+def test_apply_errata_unsafe_target_parks(vault_dir, ledger_conn):
+    # 路径守卫：target 走 safe_rel_path——越界路径 → _MergeFailed（park
+    # failed，绝不写 vault 外；写边界防御：target 是提案载荷串）。
+    from server.bgagent.executor import _MergeFailed
+    with pytest.raises(_MergeFailed, match="illegal vault path"):
+        _apply_errata(ledger_conn, vault_dir, _apply_p(target="../escape.md"))
+    assert _n_snapshots(ledger_conn) == 0
