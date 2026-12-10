@@ -199,9 +199,12 @@ def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[st
     (``RETIRED_REDIRECTS`` — the retired verbs stay on the EXTERNAL surface
     only, [r1 P0-3]) → envelope (VALID_TYPES) → ``parse_payload`` (pydantic
     schema module; error wording verbatim per §3.1) → ``check_source_refs`` →
-    ``create`` + ``process_proposal``. Success string: ``proposal #<id>
-    created (status: X)`` (id 寻址, spec 2026-12-07); DB-unavailable string
-    verbatim [r1 P2-6].
+    errata structural gate (server-side section_current extraction via the
+    shared ``prepare_errata_payload`` — the SAME single implementation as the
+    agent tool channel: identical payload shape + identical reject strings,
+    spec 2026-12-09 §3.1 开问 6) → ``create`` + ``process_proposal``. Success
+    string: ``proposal #<id> created (status: X)`` (id 寻址, spec
+    2026-12-07); DB-unavailable string verbatim [r1 P2-6].
 
     ``privacy``/``db_conn`` are kept for the tool-wrapper signature (channel
     entry passes them); the proposal pipeline reads neither (v2a: ledger
@@ -237,13 +240,28 @@ def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[st
     if err is not None:
         return err
 
+    # 4b. errata structural gate: server-side section_current extraction —
+    # the SAME single implementation as the agent tool channel
+    # (prepare_errata_payload; identical payload shape + identical reject
+    # strings, spec 2026-12-09 §3.1 开问 6). The agent never transcribes the
+    # current section text; a reject string short-circuits before any DB
+    # touch (no proposal without section_current is ever created).
+    prepared = parsed
+    if type == "errata":
+        from server.vault.orchestration.errata_span import (
+            prepare_errata_payload,
+        )
+        prepared = prepare_errata_payload(vault_dir, parsed)
+        if isinstance(prepared, str):
+            return prepared
+
     # 5. insert (pending) → process (adopted/awaiting_review per tier)
     if ledger_conn is None:
         return "Error: proposal database unavailable (server DB not initialized)"
 
     try:
         rec = create(ledger_conn, vault_dir, type, "mcp", "",
-                     list(source_refs or []), justification, parsed,
+                     list(source_refs or []), justification, prepared,
                      title=title)
         final = process_proposal(ledger_conn, vault_dir, rec["id"], actor="mcp")
     except ValueError as e:
@@ -605,7 +623,7 @@ def main():
     @mcp.tool()
     async def propose(type: str, payload: dict, source_refs: list[str],
                       title: str, justification: str = "") -> str:
-        """Create a proposal record — the only write path into the proposal channel (ledger records; zero file-landing). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {target, section?, contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
+        """Create a proposal record — the only write path into the proposal channel (ledger records; zero file-landing). Types: entity_index {entity, attrs: {field: value}} | relatedness {target} | summary {form: 'cache'|'report', body, assertions?} | errata {target, section, section_revised, contradiction, excerpts: [{path, quote, label?}], candidate, rationale} | reminder {body}. errata: section is a required non-empty heading (document-level errata are no longer supported); do NOT supply section_current — the server extracts the current section text from the target document at proposal time (the section must exist uniquely there or the proposal is rejected). title: short human-readable card title — pass a meaningful one-line summary of the proposal, NOT a file path or slug (one line, ≤80 chars; extra is auto-truncated). source_refs: vault-relative paths the proposal is based on. justification: human-readable reason (becomes the review material). Auto-channel types (entity_index, relatedness) merge on the next executor cycle; review-channel types (summary, errata, reminder) wait for a human decision."""
         return _mcp_propose(vault_dir, type, payload, source_refs, title,
                             justification,
                             privacy=privacy, db_conn=db_conn, ledger_conn=ledger_conn)

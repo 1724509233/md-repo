@@ -1127,7 +1127,7 @@ def test_abort_analyzer_verb_gate(vault_dir, ledger_conn):
         "entity_index": {"entity": "偏好X", "attrs": {"口径": "乙"}},
         "relatedness": {"target": "notes/b.md"},
         "summary": {"form": "cache", "body": "b"},
-        "errata": {"target": "notes/a.md", "section": "## A",
+        "errata": {"target": "notes/test.md", "section": "Test note",
                    "section_revised": "the revised section text",
                    "contradiction": "c", "candidate": "d", "rationale": "r",
                    "excerpts": [{"path": "index/entities.md", "quote": "q1"},

@@ -142,6 +142,9 @@ def test_mcp_propose_creates_stamped_record(ledger_conn, tmp_path):
     from server.mcp_server import _mcp_propose
 
     vault = tmp_path / "vault"
+    # 提案期服务端抽取（spec 2026-12-09 §3.1）：目标节须在文档中唯一存在。
+    (vault / "notes").mkdir(parents=True, exist_ok=True)
+    (vault / "notes" / "a.md").write_bytes(b"# A\n\n## A\n\nsection a body.\n")
     out = _mcp_propose(
         vault, "errata",
         {"target": "notes/a.md", "section": "## A",

@@ -34,8 +34,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from ...core.text import normalize_text
+from ..fs.vault_ops import safe_rel_path
 from .errata import HEADING_RE, norm_heading_text
 
 
@@ -139,6 +141,67 @@ def section_text(content: str, span: SectionSpan) -> str:
     """节现行全文（含标题行；首尾无空行——span 边界保证，§3.3 剥除参与匹配）。"""
     lines = content.split("\n")
     return "\n".join(lines[span.start:span.end + 1])
+
+
+def prepare_errata_payload(vault_dir: Path, payload: dict) -> dict | str:
+    """提案期服务端抽取 section_current——两通道共用的**单实现**（agent 工具
+    ``propose_errata`` 与 MCP ``_mcp_propose`` errata 分支；spec 2026-12-09
+    §3.1 开问 6 裁）。
+
+    薄包装：读 target 文档 → ``normalize_doc`` → ``extract_unique_section``
+    → ``section_text``，并入 payload 的**副本**返回（入参不改动；agent 供给
+    的 ``section_current`` 一律被覆盖——服务端不信任，重抽覆写，
+    ``extra="allow"`` 挡不住它）。存储值为**归一后**节文本（与
+    Task 4 命中校验同一套归一/span 逻辑——两侧对齐）。
+
+    结构拒 → 错误串（``Error: `` 前缀——两通道原样返回 → 拒形逐字一致）。
+    **绝不静默产无 section_current 的提案**——那会让 executor 盲改（Review
+    Focus #4 陷阱）：target/section 缺失、路径不安全、文档缺失/不可读、
+    节未找到、节歧义多命中，全部拒收，错误串点名问题 + 可行动出路。
+
+    调用方先行 pydantic 校验（target/section 已保证非空串）；防御分支
+    （缺键/非串）兜直调形态，不得 KeyError 崩溃。
+    """
+    target = payload.get("target")
+    section = payload.get("section")
+    if not isinstance(target, str) or not target.strip():
+        return ("Error: errata payload requires a non-empty string 'target' "
+                "(server-side section extraction needs the document path)")
+    if not isinstance(section, str) or not section.strip():
+        return ("Error: errata payload requires a non-empty string 'section' "
+                "(server-side section extraction needs the section identifier)")
+    rel = safe_rel_path(target)
+    if rel is None:
+        return (f"Error: errata target is not a safe vault-relative path: "
+                f"'{target}' — use a vault-relative path (no '..', not "
+                f"absolute, no .sync/.trash) and re-propose")
+    fp = vault_dir / rel
+    if not fp.is_file():
+        return (f"Error: errata target document not found: '{target}' — the "
+                f"section cannot be extracted; verify the document path "
+                f"(list_files / search_docs) and re-propose with the correct "
+                f"target")
+    try:
+        content = fp.read_bytes().decode("utf-8")  # strict（F10 纪律：非 UTF-8 不得混抽取）
+    except (OSError, UnicodeDecodeError) as e:
+        return (f"Error: errata target document could not be read: "
+                f"'{target}' ({e}) — the section cannot be extracted; fix or "
+                f"replace the document and re-propose")
+    normalized = normalize_doc(content)
+    hit = extract_unique_section(normalized, section)
+    if hit is None:
+        return (f"Error: errata section not found in '{target}': "
+                f"'{section}' — the server extracts the current section text "
+                f"at proposal time and requires a unique heading match; check "
+                f"the heading text and level ('## X' matches level-strictly, "
+                f"bare text matches any level) and re-propose")
+    if isinstance(hit, Ambiguous):
+        return (f"Error: errata section matches multiple sections in "
+                f"'{target}': '{section}' — ambiguous (better to leave it "
+                f"unreplaced than replace wrongly); qualify the section with "
+                f"a heading prefix (e.g. '## <title>') so exactly one "
+                f"section matches, and re-propose")
+    return {**payload, "section_current": section_text(normalized, hit)}
 
 
 def replace_section(content: str, span: SectionSpan, revised: str) -> str:

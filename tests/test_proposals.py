@@ -573,7 +573,7 @@ def test_propose_privileged_verb_rejected(vault_dir, ledger_conn):
     (ProposeRelatednessTool, "relatedness", {"target": "notes/other.md"}),
     (ProposeSummaryTool, "summary", {"form": "cache", "body": "b"}),
     (ProposeErrataTool, "errata",
-     {"target": "notes/test.md", "section": "## A",
+     {"target": "notes/test.md", "section": "Test note",
       "section_revised": "the revised section text",
       "contradiction": "c", "candidate": "k", "rationale": "r",
       "excerpts": [{"path": "notes/a.md", "quote": "q"},

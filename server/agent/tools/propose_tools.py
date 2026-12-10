@@ -22,7 +22,12 @@ identity nor forge a batch id.
    bgagent registration pre-filters tools by verbs ∩ family, so this gate
    only backs up direct-call surfaces — double insurance, spec §3.2.)
 2. source_refs gate (``check_source_refs`` — per-type wording, verbatim).
-3. success — insert the record (pending) → process (processing →
+3. payload preparation (``_prepare_payload`` hook) — default pass-through;
+   the errata override extracts ``section_current`` server-side from the
+   target document (spec 2026-12-09 §3.1 开问 6: the agent never transcribes
+   it). A ``str`` return is a structural reject: verbatim to the caller,
+   zero DB/disk.
+4. success — insert the record (pending) → process (processing →
    adopted/awaiting_review per the authorization tier). v2a (D25): the
    proposal channel lands no file — the DB record + proposal_transitions
    rows are the whole state.
@@ -101,7 +106,10 @@ class ProposeErrataArgs(_ProposeArgsBase):
             "are no longer supported>, section_revised: <full revised text "
             "applied on approval>, contradiction, excerpts: [{path, quote, "
             "label?}] (at least 2, one per contradicting passage), candidate, "
-            "rationale}"
+            "rationale} — do NOT supply section_current: the server extracts "
+            "the current section text from the document at proposal time "
+            "(any supplied value is overridden); the section must exist "
+            "uniquely in the target or the proposal is rejected"
         ),
     )
 
@@ -114,12 +122,22 @@ class ProposeReminderArgs(_ProposeArgsBase):
 
 
 class _ProposeToolBase(Tool):
-    """Shared propose-tool skeleton: verbs gate → source_refs gate → create +
-    process. Subclasses declare ``name = 'propose_<type>'`` + the matching
-    ``proposal_type`` + their args model."""
+    """Shared propose-tool skeleton: verbs gate → source_refs gate → payload
+    preparation → create + process. Subclasses declare ``name =
+    'propose_<type>'`` + the matching ``proposal_type`` + their args model."""
 
     proposal_type: str
     permission = "allow"
+
+    def _prepare_payload(self, args, ctx: ToolContext) -> dict | str:
+        """Hook between the gates and create(): type-specific payload prep.
+
+        Default = pass-through (the validated payload dict via model_dump —
+        extra keys land unchanged). A ``str`` return is a structural reject:
+        verbatim to the caller, zero DB/disk. The errata subclass overrides
+        for server-side section_current extraction (spec 2026-12-09 §3.1).
+        """
+        return args.payload.model_dump()
 
     def _execute(self, args, ctx: ToolContext) -> str:
         # 1. privilege (role verb whitelist; None = unrestricted channel)
@@ -134,7 +152,14 @@ class _ProposeToolBase(Tool):
         if err is not None:
             return err
 
-        # Success path: DB unavailable → error, nothing on disk.
+        # 3. payload preparation (type hook; the errata override extracts
+        #    section_current server-side — a reject string short-circuits
+        #    before any DB touch)
+        prepared = self._prepare_payload(args, ctx)
+        if isinstance(prepared, str):
+            return prepared
+
+        # 4. Success path: DB unavailable → error, nothing on disk.
         from ...services.proposals import create, process_proposal
 
         conn = ctx.ledger_conn
@@ -146,7 +171,7 @@ class _ProposeToolBase(Tool):
             rec = create(
                 conn, ctx.vault_dir, self.proposal_type, actor, ctx.run_id,
                 list(args.source_refs), args.justification,
-                args.payload.model_dump(), title=args.title,
+                prepared, title=args.title,
             )
             final = process_proposal(conn, ctx.vault_dir, rec["id"], actor=actor)
         except ValueError as e:
@@ -182,6 +207,17 @@ class ProposeErrataTool(_ProposeToolBase):
     name = "propose_errata"
     proposal_type = "errata"
     args_model = ProposeErrataArgs
+
+    def _prepare_payload(self, args, ctx: ToolContext) -> dict | str:
+        """Server-side section_current extraction (spec 2026-12-09 §3.1 开问 6):
+        the stored payload's current-section text comes from the target
+        document via the shared ``prepare_errata_payload`` (the same single
+        implementation the MCP channel uses — identical reject shape), never
+        from the model. A structural reject (section missing/ambiguous/target
+        unreadable) short-circuits before create() — no proposal without
+        section_current is ever created."""
+        from ...vault.orchestration.errata_span import prepare_errata_payload
+        return prepare_errata_payload(ctx.vault_dir, args.payload.model_dump())
 
 
 class ProposeReminderTool(_ProposeToolBase):

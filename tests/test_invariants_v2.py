@@ -50,6 +50,10 @@ def _user_area(vault_dir) -> dict[str, str]:
 
 def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
     (vault_dir / "notes" / "other.md").write_bytes(b"# Other\n\nbody text\n")
+    # 提案期服务端抽取（spec 2026-12-09 §3.1）：errata 提案要求目标节在
+    # 文档中唯一存在——给 notes/test.md 补一节 ## A（抽取钩子的前提）。
+    (vault_dir / "notes" / "test.md").write_bytes(
+        b"# Test note\n\nSample content.\n\n## A\n\nsection a body.\n")
     before = _user_area(vault_dir)
 
     ctx = ToolContext(vault_dir=vault_dir, write_source="consolidator",
