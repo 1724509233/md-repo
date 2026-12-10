@@ -364,13 +364,14 @@ def test_adopted_to_merged_still_legal(vault_dir, ledger_conn):
 
 
 def test_repo_pending_outcomes(vault_dir, ledger_conn):
-    """repo_pending → applied（回流命中自动关单）/ → rejected（人工关单）
-    合法。"""
-    for target, actor in (("applied", "sentinel"), ("rejected", "human")):
+    """repo_pending → applied（回流命中自动关单）/ → rejected（人工关单，
+    理由必填——Task 6 守卫）合法。"""
+    for target, actor, reason in (("applied", "sentinel", ""),
+                                  ("rejected", "human", "仓库侧不修")):
         rec = _create(vault_dir, ledger_conn, type="errata")
         _drive_executor_state(vault_dir, ledger_conn, rec["id"], "repo_pending")
         out = proposals.advance(ledger_conn, vault_dir, rec["id"], target,
-                                actor=actor)
+                                actor=actor, reject_reason=reason)
         assert out["status"] == target
 
 

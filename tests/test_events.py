@@ -302,7 +302,11 @@ def test_advance_publishes_only_adopted(ledger_conn, vault_dir):
             rec.clear()
             # The expired→awaiting_review revive pair is human-only (invariant 12).
             act = "human" if (src == "expired" and dst == "awaiting_review") else "test"
-            proposals.advance(ledger_conn, vault_dir, crec["id"], dst, actor=act)
+            # The repo_pending→rejected manual close carries a reason
+            # (Task 6 guard — the close action must ledger it).
+            reason = "t" if (src == "repo_pending" and dst == "rejected") else ""
+            proposals.advance(ledger_conn, vault_dir, crec["id"], dst, actor=act,
+                              reject_reason=reason)
             if dst == "adopted":
                 assert prop_events() == [
                     {"id": crec["id"], "status": "adopted"}], (src, dst, rec)

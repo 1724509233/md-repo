@@ -21,7 +21,9 @@ State machine (illegal transitions raise ``ValueError``):
                                    record, v2.2 Q6)
     awaiting_review → adopted | rejected | expired
     repo_pending → applied | rejected    (mirror path: backflow-hit
-                                          auto-close / human close)
+                                          auto-close / human close —
+                                          the human close's reason is
+                                          MANDATORY, advance() guards it)
     conflict → applied | conflict | rejected   (re-adopt re-runs the hit
                                           check — applied or still conflict;
                                           reject closes; rebase = a NEW
@@ -278,6 +280,22 @@ def advance(
     if new_status not in TRANSITIONS.get(cur_status, frozenset()):
         raise ValueError(
             f"illegal transition: {cur_status or '<empty>'} → {new_status}"
+        )
+
+    # Manual close exit (spec 2026-12-09 §3.6, review must-fix #5): the
+    # repo_pending → rejected edge is a HUMAN close — the reason is
+    # MANDATORY. The reject_reason ledger gap (5 failed dead-letters with
+    # all-None reasons) is fixed at the close chokepoint: a close without
+    # a reason raises before any write. Scoped to this edge (the
+    # awaiting_review reject path keeps its own reason handling — the
+    # console route and the agent tool both already require one).
+    if (cur_status == "repo_pending" and new_status == "rejected"
+            and not str(reject_reason or "").strip()):
+        raise ValueError(
+            "manual close (repo_pending → rejected) requires a non-empty "
+            "reject_reason — the close action must ledger the reason "
+            "(spec 2026-12-09 §3.6; the all-None reject_reason ledger gap "
+            "fixes here)"
         )
 
     # Invariant 12: the expired → awaiting_review revive route is

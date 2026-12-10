@@ -35,6 +35,23 @@ Task 4（adopt 期直改，``_apply_errata``）五路（控制器裁决 11）：
   _MergeFailed（框架 park failed——§3.5 期 0 drain 语义）；非串
   section_revised → conflict（裁决 6：schema _nonblank 类型宽，executor
   自检，绝不盲改）。
+
+Task 6（repo_pending 混合关单 + 哨兵账龄 + 人工关单，§3.2-2b/§3.6）：
+
+- ① 回流文命中 section_revised（仓库侧修订落地 + 回流进镜像）→ 自动关单
+  ``applied``（repo_pending→applied，actor executor；巡检零写——关单只动
+  状态）。
+- ② 镜像 archive_sha 变更（回流——戳自洽 = applier 写入，classify() tamper
+  同纪律）而 section_revised miss（人改写措辞/改标题）→ 哨兵候选：不自动
+  关单，浮出待人确认；vault 侧手改（戳不自洽 = tampered）非落地信号。
+- ③ 人工关单出口：reject 必附理由——缺理由 ValueError 零写（reject_reason
+  账本缺口〔5 条全 None〕同形修复，评审 must-fix #5）；附理由 → rejected +
+  理由落账（proposals 行 + proposal_transitions 行）。
+- ④ 长龄 repo_pending（无落地信号）→ 账龄提醒浮出（Review Focus #5——不
+  静默沉没）；TTL 不走窗：不自动关单，态留 repo_pending（§3.6 开问 7）。
+- repo 再导出（裁决 4：提示 log-only 不落提案——巡检从 pins/frontmatter
+  再导出 repo 名进提醒）。
+- run_executor 接线钉：巡检随周期跑（回流命中同周期自动关 + summary 计数）。
 """
 from __future__ import annotations
 
@@ -623,3 +640,186 @@ def test_apply_errata_unsafe_target_parks(vault_dir, ledger_conn):
     with pytest.raises(_MergeFailed, match="illegal vault path"):
         _apply_errata(ledger_conn, vault_dir, _apply_p(target="../escape.md"))
     assert _n_snapshots(ledger_conn) == 0
+
+
+# ── Task 6: repo_pending 混合关单 + 哨兵账龄 + 人工关单 ───────────────────
+#
+# 法源 spec 2026-12-09 §3.2-2b/§3.6（混合关单：回流命中 → 自动 applied；
+# sha 变 + miss → 哨兵候选；长龄无动静 → 账龄提醒；人工关单 → rejected
+# 附理由）+ Review Focus #5（repo_pending 不得静默沉没）。控制器裁决：
+# 1（混合关单逻辑）/ 2（archive_sha 落地信号）/ 3（reject_reason 必填）/
+# 4（repo 再导出——提示 log-only 不落提案）。
+
+
+def _write_mirror(vault_dir: Path, rel: str, body: str,
+                  repo: str = "repo-x") -> str:
+    """回流形态的镜像文档：独立归档戳（自洽——archive_sha ==
+    content_sha(body)，applier 回流写入的形状）+ body。二进制写入
+    （Windows 换行纪律，AGENTS.md）。返回写入全文。"""
+    from server.services.archive import content_sha, render_frontmatter
+    text = (render_frontmatter(content_sha(body), repo, "abc1234",
+                               "2026-12-10") + body)
+    fp = vault_dir / rel
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_bytes(text.encode("utf-8"))
+    return text
+
+
+def _repo_pending_rec(ledger_conn, vault_dir, *, target, section_current,
+                      section_revised, section: str = "## A"):
+    """errata 提案驱动至 repo_pending（两段式：pending → processing →
+    adopted → repo_pending——巡检消费的输入态；记录骨架直建，不经
+    _apply_errata——巡检的输入是记录 + vault 文档，路由已由 T4 钉）。"""
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-patrol", source_refs=[target], justification="j",
+        payload={"target": target, "section": section,
+                 "section_current": section_current,
+                 "section_revised": section_revised,
+                 "contradiction": "两注矛盾", "candidate": "reading A",
+                 "rationale": "dates",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q1"},
+                              {"path": "notes/b.md", "quote": "q2"}]},
+        title="errata patrol pin")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing",
+                      actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "adopted",
+                      actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "repo_pending",
+                      actor="executor")
+    return proposals.record(ledger_conn, rec["id"])
+
+
+_MIRROR_REL = "1-项目/repo-x/mirror.md"
+_MIRROR_OLD_BODY = "# Mirror\n\n## A\n\nvault 侧旧文。\n"
+_CUR_OLD = "## A\n\nvault 侧旧文。"
+_REV = "## A\n\n仓库修订文。\n"
+
+
+def test_patrol_repo_pending_backflow_hit_auto_applied(vault_dir,
+                                                       ledger_conn):
+    # ① 回流文命中 section_revised（仓库侧修订落地 + 回流进镜像，戳自洽）
+    # → 自动关单 applied（§3.2-2b 首条；repo_pending→applied，actor
+    # executor）。巡检零写：关单只动状态，vault 字节不变。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    _write_mirror(vault_dir, _MIRROR_REL,
+                  "# Mirror\n\n## A\n\n仓库修订文。\n")
+    before = (vault_dir / _MIRROR_REL).read_bytes()
+    out = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert out["closed"] == [rec["id"]]
+    assert out["candidates"] == [] and out["aged"] == []
+    p = proposals.record(ledger_conn, rec["id"])
+    assert p["status"] == "applied"
+    assert (vault_dir / _MIRROR_REL).read_bytes() == before  # 零写
+
+
+def test_patrol_repo_pending_sha_change_miss_surfaces_candidate(
+        vault_dir, ledger_conn, caplog):
+    # ② 镜像 archive_sha 变更（回流——戳自洽）而 section_revised miss
+    # （人改写措辞）→ 哨兵候选：不自动关单，浮出待人确认（§3.2-2b 次条）。
+    # repo 名经 frontmatter 再导出（裁决 4——提示 log-only 不落提案）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    # 回流的修订被人改写了措辞（≠ section_revised 逐字）。
+    _write_mirror(vault_dir, _MIRROR_REL,
+                  "# Mirror\n\n## A\n\n仓库改写文。\n")
+    before = (vault_dir / _MIRROR_REL).read_bytes()
+    with caplog.at_level(logging.WARNING):
+        out = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert out["closed"] == []  # 不自动关单
+    assert [c["id"] for c in out["candidates"]] == [rec["id"]]
+    assert out["candidates"][0]["repo"] == "repo-x"  # 裁决 4 再导出
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "repo_pending"
+    assert (vault_dir / _MIRROR_REL).read_bytes() == before  # 零写
+    msgs = [r.getMessage() for r in caplog.records
+            if r.levelno >= logging.WARNING]
+    assert any(str(rec["id"]) in m for m in msgs), msgs  # 浮出（非静默）
+
+
+def test_patrol_repo_pending_manual_vault_edit_is_not_landing_signal(
+        vault_dir, ledger_conn):
+    # ② 边界：vault 侧手改（戳不自洽 = tampered，classify() 同纪律）——
+    # 非落地信号（手改下个归档周期蒸发），不建候选；落账龄路（此处未长龄
+    # → 无浮出，态留 repo_pending）。宁可不关不可错关（§3.3 纪律延伸）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    _write_mirror(vault_dir, _MIRROR_REL, _MIRROR_OLD_BODY)
+    fp = vault_dir / _MIRROR_REL
+    fp.write_bytes(fp.read_bytes().replace(
+        "vault 侧旧文。".encode("utf-8"), "手改文本。".encode("utf-8")))
+    out = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert out == {"closed": [], "candidates": [], "aged": []}
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "repo_pending"
+
+
+def test_manual_close_repo_pending_rejected_reason_mandatory(
+        vault_dir, ledger_conn):
+    # ③ 人工关单出口（评审 must-fix #5 / 裁决 3）：reject 必附理由——
+    # reject_reason 账本缺口〔5 条全 None〕同形修复。缺理由 → ValueError
+    # 零写（态不动）；附理由 → rejected + 理由落账（proposals 行 +
+    # proposal_transitions 行，非 None）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    for bad in ("", "   "):
+        with pytest.raises(ValueError, match="reject_reason"):
+            proposals.advance(ledger_conn, vault_dir, rec["id"], "rejected",
+                              actor="human", reject_reason=bad)
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "repo_pending"
+    out = proposals.advance(ledger_conn, vault_dir, rec["id"], "rejected",
+                            actor="human", reject_reason="仓库侧不修")
+    assert out["status"] == "rejected"
+    assert out["reject_reason"] == "仓库侧不修"  # 非 None，落账
+    rows = ledger_conn.execute(
+        "SELECT reason FROM proposal_transitions WHERE proposal_id = ? "
+        "AND to_status = 'rejected'", (rec["id"],)).fetchall()
+    assert [r["reason"] for r in rows] == ["仓库侧不修"]  # 状态账同落
+
+
+def test_patrol_repo_pending_long_age_surfaces_aging_reminder(
+        vault_dir, ledger_conn, caplog):
+    # ④ 长龄 repo_pending（无落地信号——文档仍提案期现文）→ 账龄提醒浮出
+    # （Review Focus #5——不静默沉没）。TTL 不走窗（开问 7）：不自动关单，
+    # 态留 repo_pending。未长龄（默认 now）→ 无浮出（静默待下周期）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    _write_mirror(vault_dir, _MIRROR_REL, _MIRROR_OLD_BODY)
+    fresh = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert fresh == {"closed": [], "candidates": [], "aged": []}
+    with caplog.at_level(logging.WARNING):
+        out = _ex._patrol_repo_pending(
+            ledger_conn, vault_dir, now_ts=time.time() + 8 * 86400)
+    assert out["closed"] == [] and out["candidates"] == []
+    assert [a["id"] for a in out["aged"]] == [rec["id"]]
+    assert out["aged"][0]["age_days"] == 8
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "repo_pending"
+    msgs = [r.getMessage() for r in caplog.records
+            if r.levelno >= logging.WARNING]
+    assert any(str(rec["id"]) in m for m in msgs), msgs  # 浮出（非静默）
+
+
+def test_repo_pending_patrol_runs_within_executor_cycle(vault_dir,
+                                                        ledger_conn):
+    # run_executor 接线钉：巡检随周期跑——回流命中同周期自动关单 +
+    # summary 计数键（scheduler 对未知键无感，merged/expired/errors 形态不变）。
+    from server.bgagent.executor import run_executor
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    _write_mirror(vault_dir, _MIRROR_REL,
+                  "# Mirror\n\n## A\n\n仓库修订文。\n")
+    summary = run_executor(vault_dir, ledger_conn)
+    assert summary["repo_pending_applied"] == 1
+    assert summary["repo_pending_candidates"] == 0
+    assert summary["repo_pending_aged"] == 0
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "applied"
+
+
+def test_sentinel_prompt_carries_repo_pending_aging_section():
+    # 哨兵提示词新内容钉（裁决 5）：repo_pending 账龄提醒段在场——且与
+    # §6.3 勘误保鲜巡检（Task 16 退役）/ 闸② 链回显计数（Task 13 退役）
+    # 分立（本段是 repo_pending 队列 concern，不动既有两节）。
+    from pathlib import Path as _P
+    text = (_P(__file__).resolve().parents[1]
+            / "server" / "prompts" / "sentinel.md").read_text(encoding="utf-8")
+    assert "repo_pending" in text  # 新 concern 段在场
+    assert "勘误保鲜巡检" in text  # §6.3 节未被本任务触碰（T16 的地盘）

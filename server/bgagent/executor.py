@@ -13,7 +13,12 @@ One cycle (:func:`run_executor`):
    (the verbs were retired, spec §四 退役三件); human processes them
    (spec: 存量提案人工处理，不迁移).
 3. Expire overdue ``awaiting_review`` records (14 days, created_at).
-4. Return ``{"merged": n, "expired": n, "errors": [str, ...]}``.
+4. Patrol ``repo_pending`` records (the mirror revision queue): backflow-hit
+   auto-close / sha-change-miss candidates / aging reminders — the queue
+   never silently sinks (spec 2026-12-09 §3.2-2b/§3.6, Review Focus #5).
+5. Return ``{"merged": n, "expired": n, "errors": [str, ...],
+   "repo_pending_applied": n, "repo_pending_candidates": n,
+   "repo_pending_aged": n}``.
 
 Handler coverage (v2 verb table, spec §四):
 
@@ -627,6 +632,166 @@ def _apply_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> str:
     return "applied"
 
 
+# ── repo_pending 混合关单巡检（spec 2026-12-09 §3.2-2b/§3.6） ─────────────
+#
+# repo_pending 队列（镜像勘误：vault 侧零写，修订排队仓库侧）不得静默沉没
+# （Review Focus #5）——本巡检是队列的落地信号 + 账龄面，三种出口：
+#
+# ① 回流命中：镜像现文唯一命中 section 且节文 == section_revised（归一后，
+#    周围空行剥除参与匹配——§3.3 span 纪律）→ 仓库侧修订已落地回流 → 自动
+#    关单 applied（repo_pending→applied，actor executor；零 vault 写——关单
+#    只动状态）。
+# ② 落地信号（sha 变 + miss）：归档戳自洽（content_sha(剥离体) == frontmatter
+#    archive_sha——applier tamper 不变量的同款判定：自洽 = 上次写入经归档
+#    applier，无 vault 侧手改）且提案期 section_current 不再命中 = 文档在建
+#    单后被 applier 重写过（回流，仓库动过）而修订文非逐字命中（人改写措辞/
+#    改标题）→ 哨兵候选：不自动关单，WARNING 浮出待人确认。手改（戳不自洽 =
+#    tampered）非落地信号——手改下个归档周期蒸发，落账龄路（宁可不关不可
+#    错关，§3.3 纪律延伸）。
+# ③ 账龄提醒：长龄（> REPO_PENDING_AGE_S 无 updated_at 起算）无落地信号 →
+#    WARNING 浮出（TTL 不走窗——开问 7：真勘误不应静默消失，提醒不自动关单）。
+#
+# 人工关单出口（③ 的出口侧）在状态层：advance(repo_pending→rejected) 理由
+# 必填（proposals.py 守卫——reject_reason 账本缺口同形修复，评审 must-fix
+# #5）。repo 名经 pins/frontmatter 再导出（裁决 4：best-effort 提示 log-only
+# 不落提案——巡检消费时再导出，不期待持久化提示字段）。
+
+
+#: 账龄提醒阈值（秒）。7 天：哨兵心跳为每周（config 示例 cron 0 9 * * 1），
+#: 一周无落地信号 = 首次提醒；阈值是提醒面不是关单方面（TTL 不走窗）。
+REPO_PENDING_AGE_S = 7 * 86400
+
+
+def _patrol_repo_pending(conn: sqlite3.Connection, vault: Path,
+                         now_ts: float | None = None) -> dict:
+    """repo_pending 混合关单巡检（spec §3.2-2b/§3.6；见段头注释三出口）。
+
+    返回 ``{"closed": [id...], "candidates": [{id, repo, target}...],
+    "aged": [{id, repo, target, age_days}...]}``——closed = 回流命中自动关单
+    （已 advance applied）；candidates/aged = 浮出面（WARNING 日志 + 计数入
+    summary，态留 repo_pending 待人）。``now_ts`` 可注入（账龄测试）。
+
+    零 vault 写：巡检只读文档 + 动状态（与 repo_pending 路的零写纪律同侧）。
+    单条记录的并发裁决失败（invariant 11——记录在扫描与关单间被人工移走）
+    跳过不连坐；整段异常由 run_executor 的 fail-open 括号兜住（gc/egress
+    同形）。"""
+    now = now_ts if now_ts is not None else time.time()
+    closed: list[int] = []
+    candidates: list[dict] = []
+    aged: list[dict] = []
+
+    for p in scan(conn, status="repo_pending"):
+        rec_id = p["id"]
+        payload = p.get("payload") or {}
+        target = str(payload.get("target") or "").strip()
+        section = payload.get("section")
+        section_revised = payload.get("section_revised")
+        section_current = payload.get("section_current")
+
+        # 文档读取 + repo 再导出（裁决 4——best-effort：pin 先、归档
+        # frontmatter 兜底；读不到不阻塞账龄路）。
+        repo: str | None = None
+        content: str | None = None
+        safe = safe_rel_path(target) if target else None
+        if safe is not None:
+            repo = _mirror_by_pin(safe.as_posix(), vault)
+            try:
+                raw = (vault / safe).read_bytes()
+            except OSError:
+                raw = None
+            if raw is not None:
+                if repo is None:
+                    repo = _mirror_by_frontmatter(raw)
+                try:
+                    content = raw.decode("utf-8")  # strict（F10 纪律同侧）
+                except UnicodeDecodeError:
+                    content = None
+
+        landing_closed = False
+        landing_candidate = False
+        if (content is not None and isinstance(section, str)
+                and section.strip()):
+            normalized = normalize_doc(content)
+            # ① 回流命中（section_revised 可用才可判命中/落地——不可用的
+            # 畸形记录不建候选：候选语义 = 「修订落地但被改写」，畸形记录
+            # 走账龄路）。
+            if isinstance(section_revised, str) and section_revised.strip():
+                hit = extract_unique_section(normalized, section)
+                # 命中判定与 §3.3 span 纪律对齐：节文（周围空行不入 span）
+                # == 修订文归一后剥首尾空行（revised 自带尾换行是其自身
+                # 空行约定，裁决 7 同侧语义）。
+                if (hit is not None and not isinstance(hit, Ambiguous)
+                        and section_text(normalized, hit)
+                        == normalize_doc(section_revised).strip("\n")):
+                    try:
+                        advance(conn, vault, rec_id, "applied",
+                                actor="executor")
+                    except ValueError as e:
+                        # 并发裁决（invariant 11）：记录已被人工移走——人
+                        # 赢，跳过本条（②/③ 也不再评估：候选/账龄语义以
+                        # 在场 repo_pending 为前提）。
+                        logger.info(
+                            "[executor] repo_pending #%s auto-close skipped: "
+                            "%s", rec_id, e)
+                        continue
+                    closed.append(rec_id)
+                    landing_closed = True
+                    logger.info(
+                        "[executor] repo_pending #%s → applied: "
+                        "backflow hit — repo-side revision landed verbatim "
+                        "(auto-close, spec §3.2-2b; mirror '%s', repo '%s')",
+                        rec_id, target, repo or "unknown")
+                # ② 落地信号（sha 变 + miss → 候选，不自动关）。戳自洽 =
+                # applier 写入（classify() tamper 不变量同款）；section_current
+                # 不再命中 = 建单后文档被重写过（回流）→ 仓库动过而修订文
+                # 非逐字命中 → 候选浮出。
+                if not landing_closed:
+                    fm, body = archive.strip_archive_layer(content)
+                    base_sha = str((fm or {}).get("archive_sha") or "")
+                    self_consistent = (
+                        bool(fm) and bool(base_sha)
+                        and archive.content_sha(body) == base_sha)
+                    cur_usable = (isinstance(section_current, str)
+                                  and section_current.strip())
+                    if self_consistent and cur_usable:
+                        cur_hit = extract_unique_section(normalized, section)
+                        cur_still = (
+                            cur_hit is not None
+                            and not isinstance(cur_hit, Ambiguous)
+                            and section_text(normalized, cur_hit)
+                            == normalize_doc(section_current))
+                        if not cur_still:
+                            landing_candidate = True
+                            candidates.append({"id": rec_id,
+                                               "repo": repo or "",
+                                               "target": target})
+                            logger.warning(
+                                "[executor] repo_pending candidate #%s: mirror "
+                                "'%s' (repo '%s') backflowed but the revised "
+                                "section misses — repo-side revision was "
+                                "reworded/retitled; confirm or close manually "
+                                "(NO auto-close, spec §3.2-2b)",
+                                rec_id, target, repo or "unknown")
+
+        # ③ 账龄提醒（无落地信号 + 长龄 → 浮出；TTL 不走窗——不自动关单，
+        # 人工关单出口附理由，proposals.py 守卫）。
+        if not landing_closed and not landing_candidate:
+            age_s = now - (p.get("updated_at") or now)
+            if age_s > REPO_PENDING_AGE_S:
+                aged.append({"id": rec_id, "repo": repo or "",
+                             "target": target,
+                             "age_days": int(age_s // 86400)})
+                logger.warning(
+                    "[executor] repo_pending aged #%s: '%s' (repo '%s') "
+                    "pending %sd with no landing signal — needs human attention "
+                    "(close manually with reason, or let the revision land; "
+                    "Review Focus #5 — never silently sink)",
+                    rec_id, target, repo or "unknown",
+                    int(age_s // 86400))
+
+    return {"closed": closed, "candidates": candidates, "aged": aged}
+
+
 # ── reminder: no-op merge, adopt 即 merged (D5, spec 2026-11-26 §3.5) ──────
 # The delivery surface = the console notification card: the adopt action
 # (human gate) IS the delivery moment. The executor's only job is to close
@@ -660,7 +825,9 @@ _PRIVACY_AWARE = frozenset({"entity_index", "relatedness"})
 
 def run_executor(vault_dir, conn: sqlite3.Connection,
                  privacy_dirs: tuple[str, ...] = ()) -> dict:
-    """One executor cycle. Returns {"merged": n, "expired": n, "errors": [...]}.
+    """One executor cycle. Returns {"merged": n, "expired": n, "errors": [...],
+    "repo_pending_applied": n, "repo_pending_candidates": n,
+    "repo_pending_aged": n}.
 
     See the module docstring for the failure taxonomy. Handler return
     contract: a handler returning a NON-EMPTY STRING advances the record to
@@ -738,6 +905,18 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
                 logger.warning("[executor] merge error #%s: %s: %s", rec_id, type(e).__name__, e)
                 errors.append(f"proposal #{rec_id}: {type(e).__name__}: {e}")
 
+    # repo_pending 混合关单巡检（spec 2026-12-09 §3.2-2b/§3.6）：回流命中
+    # 自动关单 / sha 变 miss 候选 / 长龄账龄提醒——队列不得静默沉没（Review
+    # Focus #5）。fail-open 括号（gc/egress 同形）：巡检异常不砸合并周期，
+    # 入 errors 异常通道。
+    try:
+        patrol = _patrol_repo_pending(conn, vault)
+    except Exception as e:
+        logger.warning("[executor] repo_pending patrol error: %s: %s",
+                       type(e).__name__, e)
+        errors.append(f"repo_pending patrol: {type(e).__name__}: {e}")
+        patrol = {"closed": [], "candidates": [], "aged": []}
+
     expired = expire_overdue(conn, vault)
 
     # Retention sweep (P1, spec D18): reclaim superseded pre-images (and
@@ -759,4 +938,7 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
     except Exception:
         logger.warning("[executor] egress prune failed", exc_info=True)
 
-    return {"merged": merged, "expired": expired, "errors": errors}
+    return {"merged": merged, "expired": expired, "errors": errors,
+            "repo_pending_applied": len(patrol["closed"]),
+            "repo_pending_candidates": len(patrol["candidates"]),
+            "repo_pending_aged": len(patrol["aged"])}
