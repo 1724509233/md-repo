@@ -1,0 +1,151 @@
+"""勘误直改管道——节 span 定位/抽取/整换（spec 2026-12-09-errata-direct-edit §3.1/§3.3）。
+
+提案期服务端抽取 section_current（Task 3）与 adopt 期命中校验（Task 4）共用
+的**单实现**——抽取与校验同一套 span 逻辑，消灭 agent 转录漂移整类 miss
+（开问 6 裁）。
+
+语义要点（全部 spec 钉死）：
+
+- **归一单一源**：``normalize_doc`` 委托 ``core.text.normalize_text``（archive
+  applier 同款，D3′——NFC + LF + BOM 剥除 + 逐行 rstrip；禁另写）。镜像体由
+  applier 的 normalize_text 写入，命中校验归一与其不一致 → 语义相同的修订文
+  也可能不命中（归一不对称，评审 Q2）。节首尾空行的剥除发生在 **span 级**
+  （见 SectionSpan 边界），不在归一。
+- **节边界**：循 read_doc._find_section_insert_at 的扫描纪律——首部 frontmatter
+  块跳过（YAML ``#`` 注释非 heading；无闭合行 = 畸形，从头扫不猜）；边界 =
+  下一个同级或更高级 heading（exclusive——更深子节属本节）；span =
+  [标题行, 节内最后内容行]（含端点；空节 = heading 行本身；周围空行不入 span）。
+- **heading 匹配** = ``norm_heading_text`` 同串 + heading 前缀形态级别严格
+  （``## A`` 不命中 ``### A``——标题级别漂移 = miss = conflict，有意行为，
+  §3.3「标题行是节标识的一部分」；裸文本/面包屑无级别 → 任意级别命中）。
+  ``HEADING_RE``/``norm_heading_text`` 自 errata.py import（单一源，退役批
+  后批迁本模块——勿另写）。
+- **多命中 → Ambiguous**（宁可不换不可错换，§3.3）：``find_section_spans``
+  返回全部命中（歧义检测用，非首命中即止）；``extract_unique_section`` 收敛
+  为 唯一 SectionSpan / Ambiguous / None 三态。
+- **整换**：``replace_section`` 以 ``revised`` 整换 [标题行, 最后内容行]，
+  周围空行原样保留（逐字节钉可判定化，§3.3 拼接边界）。
+
+行模型：``content.split("\n")`` / ``"\n".join(...)`` 严格互逆（行索引 0-based、
+含端点；尾换行表现为末尾空元素，恒在 span 外原样保留）。调用方应传
+``normalize_doc`` 归一后的文本（Task 4 纪律）；heading 匹配对 stray ``\r``
+宽容（norm_heading_text strip 兜底）。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ...core.text import normalize_text
+from .errata import HEADING_RE, norm_heading_text
+
+
+@dataclass(frozen=True)
+class SectionSpan:
+    """节命中 span（行索引，含端点）。
+
+    start = 标题行；end = 节内最后内容行（周围空行不入——§3.3 首尾空行剥除
+    参与匹配、整换时周围空行原样保留）；heading = 标题行原文。
+    """
+
+    start: int
+    end: int
+    heading: str
+
+
+@dataclass(frozen=True)
+class Ambiguous:
+    """多命中（歧义）信号——同文档多个同名节：宁可不换不可错换（§3.3）。
+
+    信号值（isinstance 判定），无载荷；消费方经 ``extract_unique_section``
+    的返回三态区分 唯一/歧义/未找到。
+    """
+
+
+def normalize_doc(text: str) -> str:
+    """文档归一——单一源委托：``core.text.normalize_text``（archive applier
+    同款，D3′）。禁另写（Review Focus #3）；首尾空行剥除属 span 级，不在此。"""
+    return normalize_text(text)
+
+
+def _body_start(lines: list[str]) -> int:
+    """frontmatter 块跳过的起扫行（read_doc._find_section_insert_at 同款）。
+
+    首行 ``---`` 起找下一个 ``---`` 闭合行；无闭合行 = frontmatter 畸形：
+    从头扫（退化形态，不猜）。"""
+    if lines and lines[0].strip() == "---":
+        for j in range(1, len(lines)):
+            if lines[j].strip() == "---":
+                return j + 1
+    return 0
+
+
+def _section_last_line(lines: list[str], start: int, end: int) -> int:
+    """``[start, end)`` 内最后非空行（0-based）；无则 start（heading 行本身）。"""
+    last = start
+    for i in range(start + 1, end):
+        if lines[i].strip():
+            last = i
+    return last
+
+
+def find_section_spans(content: str, section: str) -> list[SectionSpan]:
+    """``content`` 中 ``section`` 的全部命中 span（多命中检测用）。
+
+    heading 前缀形态的节标识 → 级别严格匹配（漂移即 miss，§3.3）；裸文本/
+    面包屑 → 任意级别。空/纯空白 section → ``[]``（文档级勘误提案期已拒，
+    开问 9 裁——本模块不提供文档级面）。
+    """
+    want_text = norm_heading_text(section)
+    if not want_text:
+        return []
+    sm = HEADING_RE.match(section.strip())
+    # heading 前缀形态 → 级别严格；裸文本/面包屑 → 无级别约束。
+    want_level = len(sm.group(1)) if sm else None
+    lines = content.split("\n")
+    headings = [
+        (i, len(m.group(1)))
+        for i in range(_body_start(lines), len(lines))
+        if (m := HEADING_RE.match(lines[i])) is not None
+    ]
+    spans: list[SectionSpan] = []
+    for idx, (i, level) in enumerate(headings):
+        if norm_heading_text(lines[i]) != want_text:
+            continue
+        if want_level is not None and level != want_level:
+            continue
+        # 节边界：下一个同级或更高级 heading（exclusive——更深子节属本节）。
+        end = len(lines)
+        for j, jlevel in headings[idx + 1:]:
+            if jlevel <= level:
+                end = j
+                break
+        spans.append(SectionSpan(
+            start=i, end=_section_last_line(lines, i, end), heading=lines[i]))
+    return spans
+
+
+def extract_unique_section(
+        content: str, section: str) -> SectionSpan | Ambiguous | None:
+    """唯一命中 → SectionSpan；多命中 → Ambiguous；未找到 → None。"""
+    spans = find_section_spans(content, section)
+    if len(spans) == 1:
+        return spans[0]
+    if spans:
+        return Ambiguous()
+    return None
+
+
+def section_text(content: str, span: SectionSpan) -> str:
+    """节现行全文（含标题行；首尾无空行——span 边界保证，§3.3 剥除参与匹配）。"""
+    lines = content.split("\n")
+    return "\n".join(lines[span.start:span.end + 1])
+
+
+def replace_section(content: str, span: SectionSpan, revised: str) -> str:
+    """[标题行, 最后内容行] 整换为 ``revised``；周围空行原样保留。
+
+    逐字节契约（§3.3 拼接边界）：新文 = 原文以 revised 替换 span，其余字节
+    不变（含尾换行形态——split/join 严格互逆）。"""
+    lines = content.split("\n")
+    return "\n".join(lines[:span.start] + revised.split("\n")
+                      + lines[span.end + 1:])
