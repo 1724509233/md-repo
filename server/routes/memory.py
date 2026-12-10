@@ -3,9 +3,9 @@
 Proposal routes are id-addressed (``{id}`` path parameter, int-validated
 at the endpoint signature, spec 2026-12-07): it matches a single path
 segment only — no greedy catchall swallows the adopt/revive/reject/
-trail subpaths, so registration order is convention, not a correctness
-requirement. Non-integer id → 422 (endpoint validation); unknown id →
-404 (the record lookup carries the not-found semantics).
+re-adopt/trail subpaths, so registration order is convention, not a
+correctness requirement. Non-integer id → 422 (endpoint validation);
+unknown id → 404 (the record lookup carries the not-found semantics).
 """
 from __future__ import annotations
 
@@ -195,8 +195,16 @@ def register(app, ctx) -> None:
 
     @app.post("/api/memory/proposals/{id}/reject")
     async def memory_proposal_reject(id: int, request: Request) -> dict:
-        """Move an awaiting_review proposal to rejected, threading the reason
-        into reject_reason (the trust-upgrade data source)."""
+        """Move a human-decidable proposal to rejected, threading the reason
+        into reject_reason (the trust-upgrade data source).
+
+        Source states (spec 2026-12-09 §3.6): awaiting_review (the review
+        queue) plus conflict / repo_pending (the needs-human states — the
+        conflict reject closes the re-review queue entry; the repo_pending
+        manual close is the sentinel's aging exit, reason mandatory via the
+        advance() guard). The reason is required on every reject (route
+        check precedes the status check). Terminal states (applied etc.)
+        raise 400."""
         from ..services import proposals
 
         rec = proposals.record(ctx.ledger_conn, id)
@@ -210,9 +218,12 @@ def register(app, ctx) -> None:
         if not isinstance(reason, str) or not reason.strip():
             raise HTTPException(status_code=400, detail="reason is required")
         reason = reason.strip()
-        if rec["status"] != "awaiting_review":
+        if rec["status"] not in ("awaiting_review", "conflict",
+                                 "repo_pending"):
             raise HTTPException(
-                status_code=400, detail=f"status is {rec['status']!r}, must be awaiting_review")
+                status_code=400,
+                detail=(f"status is {rec['status']!r}, must be "
+                        "awaiting_review/conflict/repo_pending"))
         try:
             proposals.advance(ctx.ledger_conn, ctx.vault_dir, id, "rejected",
                               actor="human", reject_reason=reason)
@@ -221,6 +232,59 @@ def register(app, ctx) -> None:
         except FileNotFoundError:
             raise HTTPException(status_code=404, detail="proposal not found")
         return {"id": id, "status": "rejected", "reject_reason": reason}
+
+    @app.post("/api/memory/proposals/{id}/re-adopt")
+    async def memory_proposal_re_adopt(id: int) -> dict:
+        """Re-run a conflict proposal's direct edit (spec 2026-12-09 §3.6,
+        Q5 ruling: the conflict action set keeps all three — re-adopt /
+        reject / rebase; this is the re-adopt entry).
+
+        NOT a bare advance — re-adopt RE-RUNS the executor's direct-edit
+        logic (``_apply_errata``), so a hit produces the real side effects
+        (byte-exact section edit + snapshot pre-image + change_log
+        attribution) before the state moves:
+
+        - outcome ``applied`` → advance conflict→applied (the edit landed).
+        - outcome ``conflict`` → stays conflict, ZERO writes (the edit
+          still doesn't fit — a no-op re-check, no state-ledger noise).
+        - outcome ``repo_pending`` → MAPPED to conflict: conflict→
+          repo_pending is NOT a legal edge (TRANSITIONS: {applied,
+          conflict, rejected}); a target that became a mirror while in
+          conflict (pin planted en route) stays conflict for the human.
+
+        rebase is deliberately NOT here: a human starts a separate new
+        proposal through the propose surface; the old conflict record stays
+        conflict (immutability, Q5). Structural defects (ValueError /
+        _MergeFailed) raise 400 — the record can't be fixed by re-running;
+        the human exits via reject/rebase."""
+        from ..bgagent.executor import _MergeFailed, _apply_errata
+        from ..services import proposals
+
+        rec = proposals.record(ctx.ledger_conn, id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="proposal not found")
+        if rec["status"] != "conflict":
+            raise HTTPException(
+                status_code=400,
+                detail=f"status is {rec['status']!r}, must be conflict")
+        try:
+            outcome = _apply_errata(ctx.ledger_conn, ctx.vault_dir, rec)
+        except (_MergeFailed, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if outcome == "applied":
+            try:
+                proposals.advance(ctx.ledger_conn, ctx.vault_dir, id,
+                                  "applied", actor="human")
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            except FileNotFoundError:
+                raise HTTPException(status_code=404,
+                                    detail="proposal not found")
+            return {"id": id, "status": "applied"}
+        # conflict (still miss — zero writes) and repo_pending (mirror —
+        # mapped to conflict: conflict→repo_pending is not a legal edge)
+        # both keep the record in conflict.
+        return {"id": id, "status": "conflict"}
 
     @app.get("/api/memory/proposals/{id}/trail")
     async def memory_proposal_trail(id: int) -> dict:

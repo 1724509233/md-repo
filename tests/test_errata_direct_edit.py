@@ -52,6 +52,18 @@ Task 6（repo_pending 混合关单 + 哨兵账龄 + 人工关单，§3.2-2b/§3.
 - repo 再导出（裁决 4：提示 log-only 不落提案——巡检从 pins/frontmatter
   再导出 repo 名进提醒）。
 - run_executor 接线钉：巡检随周期跑（回流命中同周期自动关 + summary 计数）。
+
+Task 7（conflict 动作集，§3.6 开问 5 裁决——reject / re-adopt / rebase 全留）：
+
+- re-adopt = 重跑直改（非裸 advance——须产副作用）：命中 → conflict→applied
+  + 文档逐字节改 + snapshot pre-image（副作用证明）；仍 miss → 留 conflict，
+  零写（记录全 dict 不变）；repo_pending（conflict 期间目标变镜像——pin
+  在途植入）→ **映射回 conflict**（conflict→repo_pending 非合法边，Task 4
+  Minor ③ 陷阱），绝不 raise。
+- reject（web 路由接线，Task 6 ⚠️ #1 缺口）：conflict / repo_pending 源态
+  可达 rejected + 理由非 None 落账；理由恒必填；终态（applied 等）→ 400。
+- rebase = 人另起新提案（真 propose 面产新 id）；旧 conflict 记录不可变
+  （status/payload/updated_at 全不动，Q5 不可变原则）。
 """
 from __future__ import annotations
 
@@ -823,3 +835,242 @@ def test_sentinel_prompt_carries_repo_pending_aging_section():
             / "server" / "prompts" / "sentinel.md").read_text(encoding="utf-8")
     assert "repo_pending" in text  # 新 concern 段在场
     assert "勘误保鲜巡检" in text  # §6.3 节未被本任务触碰（T16 的地盘）
+
+
+# ── Task 7: conflict 动作集（re-adopt / reject / rebase，§3.6 开问 5 裁决） ─
+#
+# 法源 spec 2026-12-09 §3.6（conflict 三动作全留）+ 控制器裁决 1-5：
+# re-adopt = 重跑 _apply_errata（非裸 advance——须产副作用），applied →
+# conflict→applied；conflict → 留 conflict 零写；repo_pending → 映射回
+# conflict（conflict→repo_pending 非合法边——Task 4 Minor ③ 陷阱）。
+# reject web 路由接线 conflict/repo_pending 源态（Task 6 ⚠️ #1 缺口）。
+# rebase = 人另起新提案（无新代码——旧记录不可变，Q5）。
+
+
+def _drifted_doc() -> bytes:
+    """提案期后文档漂移形（节标题仍命中、现行文不符）——命中校验必 miss
+    的最短路径（与 test_apply_errata_native_content_drift_conflicts 同形）。"""
+    return TARGET_DOC.replace(
+        "第一行现行文本。", "第一行已被改过。").encode("utf-8")
+
+
+def _drive_to_conflict(vault_dir, ledger_conn, *, target=TARGET_REL,
+                       section="## 背景", section_current=EXPECTED_CURRENT,
+                       section_revised=APPLY_REVISED):
+    """errata 提案经真实链驱动至 conflict：create → processing →
+    awaiting_review → adopted → **真跑 _apply_errata**（文档须已漂移/缺失，
+    命中校验才真 miss）→ advance adopted→conflict（executor 两段式同款）。
+    返回 conflict 记录（真态，非强转）。"""
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-t7", source_refs=[target], justification="j",
+        payload={"target": target, "section": section,
+                 "section_current": section_current,
+                 "section_revised": section_revised,
+                 "contradiction": "两注矛盾", "candidate": "reading A",
+                 "rationale": "dates",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q1"},
+                              {"path": "notes/b.md", "quote": "q2"}]},
+        title="errata t7 pin")
+    for to in ("processing", "awaiting_review", "adopted"):
+        proposals.advance(ledger_conn, vault_dir, rec["id"], to, actor="t")
+    outcome = _apply_errata(ledger_conn, vault_dir,
+                            proposals.record(ledger_conn, rec["id"]))
+    proposals.advance(ledger_conn, vault_dir, rec["id"], outcome,
+                      actor="executor")
+    return proposals.record(ledger_conn, rec["id"])
+
+
+def _n_transitions(ledger_conn, proposal_id: int) -> int:
+    return ledger_conn.execute(
+        "SELECT COUNT(*) FROM proposal_transitions WHERE proposal_id = ?",
+        (proposal_id,)).fetchone()[0]
+
+
+# ── re-adopt：重跑直改（命中 → applied；仍 miss → 留 conflict 零写；
+#    repo_pending → 映射 conflict） ─────────────────────────────────────────
+
+
+def test_re_adopt_hit_applied_and_edits_doc_byte_exact(
+        client, vault_dir, ledger_conn):
+    # re-adopt 命中钉（裁决 1）：文档漂回后重跑直改 → conflict→applied +
+    # 文档逐字节 = replace_section 结果 + snapshot pre-image 落账（副作用
+    # 证明——裸 advance 只动状态不动文档，此钉杀之）。
+    (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
+    rec = _drive_to_conflict(vault_dir, ledger_conn)
+    assert rec["status"] == "conflict"  # 真 miss 驱动（非强转）
+    # 人修复漂移（文档漂回提案期现文）→ re-adopt。
+    _write_target(vault_dir)
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/re-adopt")
+    assert resp.status_code == 200
+    assert resp.json() == {"id": rec["id"], "status": "applied"}
+    p = proposals.record(ledger_conn, rec["id"])
+    assert p["status"] == "applied"
+    # 副作用钉：文档逐字节改（§3.3 拼接边界独立推导值，非调 replace_section）。
+    assert (vault_dir / TARGET_REL).read_bytes() == \
+        APPLY_EXPECTED_DOC.encode("utf-8")
+    # 直改写纪律随行：snapshot pre-image 一份（op=update）。
+    assert _n_snapshots(ledger_conn) == 1
+    # 状态账：conflict→applied 落 proposal_transitions，actor=human（console
+    # 是人的面）。
+    rows = ledger_conn.execute(
+        "SELECT actor, to_status FROM proposal_transitions "
+        "WHERE proposal_id = ? AND to_status = 'applied'",
+        (rec["id"],)).fetchall()
+    assert [(r["actor"], r["to_status"]) for r in rows] == \
+        [("human", "applied")]
+
+
+def test_re_adopt_still_miss_stays_conflict_zero_writes(
+        client, vault_dir, ledger_conn):
+    # 仍 miss 钉（TDD pin 2）：文档未修复 → 重跑仍 conflict → 留 conflict，
+    # 零写——记录全 dict 不变（status/updated_at 都不动）、转移行零新增、
+    # 文档字节不变、零 snapshot（no-op 重查，不产状态账噪音）。
+    (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
+    rec = _drive_to_conflict(vault_dir, ledger_conn)
+    before = proposals.record(ledger_conn, rec["id"])
+    n_tr = _n_transitions(ledger_conn, rec["id"])
+    doc_before = (vault_dir / TARGET_REL).read_bytes()
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/re-adopt")
+    assert resp.status_code == 200
+    assert resp.json() == {"id": rec["id"], "status": "conflict"}
+    after = proposals.record(ledger_conn, rec["id"])
+    assert after == before  # 全 dict 不变（含 updated_at——零写最强钉）
+    assert _n_transitions(ledger_conn, rec["id"]) == n_tr
+    assert (vault_dir / TARGET_REL).read_bytes() == doc_before
+    assert _n_snapshots(ledger_conn) == 0
+
+
+def test_re_adopt_repo_pending_maps_to_conflict_no_raise(
+        client, vault_dir, db_conn, ledger_conn):
+    # Task 4 Minor ③ 陷阱钉（裁决 1）：conflict 期间目标变镜像（pin 在途
+    # 植入）→ _apply_errata 返 repo_pending——conflict→repo_pending 非合法
+    # 边（TRANSITIONS conflict: {applied, conflict, rejected}），advance 必
+    # raise。路由必须把 repo_pending 映射回 conflict：留 conflict，绝不炸。
+    (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
+    rec = _drive_to_conflict(vault_dir, ledger_conn)
+    assert rec["status"] == "conflict"
+    # pin 在 conflict 期间植入 → notes/ 入镜像区（_mirror_by_pin 认领）。
+    archive_state.set_pin(db_conn, "repo-x", ["notes"], time.time())
+    doc_before = (vault_dir / TARGET_REL).read_bytes()
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/re-adopt")
+    assert resp.status_code == 200  # 绝不 raise（映射回 conflict）
+    assert resp.json() == {"id": rec["id"], "status": "conflict"}
+    p = proposals.record(ledger_conn, rec["id"])
+    assert p["status"] == "conflict"  # 留 conflict（镜像路零写）
+    assert (vault_dir / TARGET_REL).read_bytes() == doc_before
+    assert _n_snapshots(ledger_conn) == 0
+
+
+def test_re_adopt_guards_404_422_wrong_status(client, vault_dir,
+                                              ledger_conn):
+    # 路由守卫钉（与 adopt/revive/reject 同构）：未知 id → 404；非整 id →
+    # 422；非 conflict 源态 → 400（点名 must be conflict）。
+    assert client.post(
+        "/api/memory/proposals/999999/re-adopt").status_code == 404
+    assert client.post(
+        "/api/memory/proposals/abc/re-adopt").status_code == 422
+    rec = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="consolidator",
+        run_id="r-t7", source_refs=["notes/test.md"], justification="j")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing",
+                      actor="t")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "awaiting_review",
+                      actor="t")
+    resp = client.post(f"/api/memory/proposals/{rec['id']}/re-adopt")
+    assert resp.status_code == 400
+    assert "must be conflict" in resp.json()["detail"]
+    assert proposals.record(ledger_conn, rec["id"])["status"] == \
+        "awaiting_review"  # 守卫零写
+
+
+# ── reject：web 路由接线 conflict / repo_pending 源态（Task 6 ⚠️ #1） ──────
+
+
+def test_console_reject_accepts_conflict_with_reason(
+        client, vault_dir, ledger_conn):
+    # 裁决 2 钉：web reject 路由接受 conflict 源态（此前硬检 awaiting_review
+    # ——哨兵「close manually」建议无 web 出口 = 缺口）。理由必填 + 落账。
+    (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
+    rec = _drive_to_conflict(vault_dir, ledger_conn)
+    resp = client.post(
+        f"/api/memory/proposals/{rec['id']}/reject",
+        json={"reason": "  文档已自愈，不再需要  "})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "rejected"
+    assert body["reject_reason"] == "文档已自愈，不再需要"  # strip 照旧
+    p = proposals.record(ledger_conn, rec["id"])
+    assert p["status"] == "rejected"
+    assert p["reject_reason"] == "文档已自愈，不再需要"  # 非 None 落账
+    rows = ledger_conn.execute(
+        "SELECT reason FROM proposal_transitions WHERE proposal_id = ? "
+        "AND to_status = 'rejected'", (rec["id"],)).fetchall()
+    assert [r["reason"] for r in rows] == ["文档已自愈，不再需要"]
+
+
+def test_console_reject_accepts_repo_pending_with_reason(
+        client, vault_dir, ledger_conn):
+    # 裁决 2 钉（repo_pending 侧）：哨兵账龄提醒的人工出口在 web 面可达
+    # （Task 6 只通了 advance() 闸——路由硬检 awaiting_review 是缺口）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD, section_revised=_REV)
+    resp = client.post(
+        f"/api/memory/proposals/{rec['id']}/reject",
+        json={"reason": "仓库侧不修"})
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "rejected"
+    p = proposals.record(ledger_conn, rec["id"])
+    assert p["status"] == "rejected"
+    assert p["reject_reason"] == "仓库侧不修"
+
+
+def test_console_reject_conflict_requires_reason(
+        client, vault_dir, ledger_conn):
+    # 理由恒必填（路由级，先于源态判定）：conflict 记录缺理由/空白理由 →
+    # 400，态不动。
+    (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
+    rec = _drive_to_conflict(vault_dir, ledger_conn)
+    assert client.post(
+        f"/api/memory/proposals/{rec['id']}/reject", json={}
+    ).status_code == 400
+    assert client.post(
+        f"/api/memory/proposals/{rec['id']}/reject", json={"reason": "  "}
+    ).status_code == 400
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "conflict"
+
+
+def test_console_reject_terminal_state_400(client, vault_dir, ledger_conn):
+    # 终态不可关：applied（终态）→ 400（源态集之外）。
+    rec = proposals.create(
+        ledger_conn, vault_dir, "summary", actor="consolidator",
+        run_id="r-t7", source_refs=["notes/test.md"], justification="j")
+    for to in ("processing", "awaiting_review", "adopted", "applied"):
+        proposals.advance(ledger_conn, vault_dir, rec["id"], to, actor="t")
+    resp = client.post(
+        f"/api/memory/proposals/{rec['id']}/reject", json={"reason": "x"})
+    assert resp.status_code == 400
+    assert "applied" in resp.json()["detail"]
+
+
+# ── rebase：人另起新提案（无新代码——旧 conflict 记录不可变，Q5） ──────────
+
+
+def test_rebase_is_new_proposal_old_conflict_untouched(
+        vault_dir, ledger_conn):
+    # 裁决 3 钉：rebase = 人经既有 propose 面另起提案（真工具通道）→ 新
+    # 提案 id；旧 conflict 记录不可变（全 dict 对比：status/payload/
+    # updated_at 全不动——不可变原则下旧记录不再有状态迁移）。
+    (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
+    old = _drive_to_conflict(vault_dir, ledger_conn)
+    before = proposals.record(ledger_conn, old["id"])
+    # 人修复文档后经真 propose 面另起新提案（rebase 的全部动作）。
+    _write_target(vault_dir)
+    out = _tool_call(vault_dir, ledger_conn, _payload())
+    assert out.startswith("proposal #"), out
+    new = [p for p in proposals.scan(ledger_conn) if p["id"] != old["id"]]
+    assert len(new) == 1
+    assert new[0]["status"] == "awaiting_review"  # 新提案走正常审查闸
+    # 旧记录不可变钉（Q5）：全 dict 逐键不变。
+    assert proposals.record(ledger_conn, old["id"]) == before
+    assert before["status"] == "conflict"
