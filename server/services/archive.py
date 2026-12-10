@@ -39,6 +39,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
+from ..core.text import normalize_text  # 再导出：单一源在 core/text.py（D3′）
 from ..vault.db import archive_state
 from ..vault.fs.vault_ops import atomic_write_bytes, safe_rel_path
 from . import ledger, snapshots
@@ -105,18 +106,10 @@ class PinConflict(ArchiveError):
 
 
 # ── Planner half: normalization (D3′) ─────────────────────────────────────
-
-def normalize_text(text: str) -> str:
-    """The D3′ normalization: NFC + line endings LF + strip BOM + rstrip
-    trailing whitespace per line. The hash input AND the written body form
-    (writing the normalized form keeps the mirror canonically hash-equal to
-    the repo regardless of the editor that touched it)."""
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = unicodedata.normalize("NFC", text)
-    return "\n".join(line.rstrip() for line in text.split("\n"))
-
+# normalize_text 迁 server/core/text.py（勘误直改批 · Task 1，裁决 C）：归一
+# 单一源被 orchestration 层（errata_span.normalize_doc）消费，而 orchestration
+# ⊄ services（R5 ratchet）——core 是共享纯工具的应然层。archive 面再导出
+# （文件头 import），公共 API 与 archive_sha 逐字节不变。
 
 def normalize_path(path: str) -> str:
     """Path strings get the same NFC treatment (macOS NFD / Windows NFC
