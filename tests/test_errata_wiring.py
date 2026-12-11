@@ -1,4 +1,5 @@
 # tests/test_errata_wiring.py
+import re
 import sqlite3
 
 import pytest
@@ -449,13 +450,13 @@ def test_production_errata_direct_edit_books_proposal_batch(vault_dir, db_conn,
     assert attribution == ("executor", "proposal:42", False)
 
 
-# ── Task 4: read_doc 内联勘误注入（spec §6.2）──────────────────────────────
+# ── Task 4（T10 退役）：read_doc 返回文档自身，无勘误注入 ──────────────────
 #
-# 读面第一个消费者：errata_for_target → 勘误块内联注入目标节之后（补丁贴着
-# 被修内容）。与 Plan 1 取代横幅（头部通知、<content> 之前）相异——同文件两
-# 机制不混同。锚失效（节改名/删除）→ 文末机械降档 +「锚点未定位」标注（非
-# R4 所禁存活校验子系统）。offset/limit best-effort：行段读含注入点才得注入
-# （用户已确认块级粒度——已知交互非 bug，preflight ruling 2026-12-08）。
+# 勘误直改退役批（spec 2026-12-09）：文档自身即真相——propose → 人审 adopt →
+# executor _apply_errata 直改目标节；read_doc 不再内联注入勘误 verdict。本节钉
+# = 读面退役形态：errata_index 有行时 read_doc 照旧返回文档自身（无注入块、无
+# 锚降档标注、卡内容不进读面）；取代回显（横幅）不受扰；base grounding
+# （meta["paths"] = [目标文档]）保留，勘误卡 lift 退役（Task 5 节）。
 
 from server.agent.tools.read_doc import ReadDocTool
 from server.agent.tools.tool import ToolContext
@@ -484,57 +485,27 @@ def _read(vault_dir, db_conn, path, **kw):
 DOC_TWO_SECTIONS = "# Doc\n\n## A\n\nold wrong value\n\n## B\n\nother content\n"
 
 
-def test_read_doc_injects_errata_after_target_section(vault_dir, db_conn):
-    # target=本文档、section=本文档某节 → 块注入该节内容之后（贴着
-    # "old wrong value"）、"## B" 之前；措辞 = 效力序声明（spec §6.2 逐字）
-    # + 卡现行值 + 卡指针。无取代声明 → 头部无横幅（两机制不混同）。
+def test_read_doc_returns_document_without_errata_injection(vault_dir, db_conn):
+    # T10 退役钉：勘误行在（卡在盘 + 投影行）→ read_doc 返回文档自身照旧——
+    # 无注入块（无「已确权勘误」声明行）、无锚降档标注、卡现行值不进读面；
+    # <content> 紧跟 File 头行（无取代声明 → 无横幅）。文档自身即真相。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
     upsert_errata(db_conn, "notes/doc.md", "## A",
                   "index/errata/c1.md", "2026-12-08")
     out = _read(vault_dir, db_conn, "notes/doc.md")
     lines = out.splitlines()
-    assert lines[1] == "<content>"          # 取代横幅不受扰（本 doc 无声明）
-    idx_block = next(i for i, ln in enumerate(lines)
-                     if "以下为已确权勘误，效力先于正文" in ln)
-    idx_a = next(i for i, ln in enumerate(lines) if "old wrong value" in ln)
-    idx_b = next(i for i, ln in enumerate(lines) if "## B" in ln)
-    assert idx_a < idx_block < idx_b        # 注入位：节 A 之后、节 B 之前
-    assert any("现行：现行值 Y" in ln for ln in lines)   # 现行值来自卡裁决节
-    assert any("index/errata/c1.md" in ln for ln in lines)  # 卡指针（证据附录在卡）
-    assert not any("锚点未定位" in ln for ln in lines)   # 锚命中 → 无降档标注
+    assert lines[1] == "<content>"                    # 无横幅、无注入块
+    assert "已确权勘误，效力先于正文" not in out       # 注入声明行不在
+    assert "锚点未定位" not in out                    # 锚降档标注不在
+    assert "现行：现行值 Y" not in out                # 卡内容不进读面
+    assert "old wrong value" in out                  # 文档自身照旧返回
 
 
-def test_read_doc_anchor_missing_degrades_to_end(vault_dir, db_conn):
-    # 节改名/删除（heading 找不到）→ 注入落文末 +「锚点未定位」标注（机械
-    # 降档不淘汰，§6.2）；标注点名声明节（读者知道找的是什么）；现行值不随
-    # 降档丢失。
-    _w(vault_dir, "notes/doc.md", "# Doc\n\n## Renamed\n\nnew content\n")
-    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    lines = out.splitlines()
-    idx_note = next(i for i, ln in enumerate(lines) if "锚点未定位" in ln)
-    idx_last = next(i for i, ln in enumerate(lines) if "new content" in ln)
-    assert idx_note > idx_last              # 文末降档（正文最后一行之后）
-    assert '"## A"' in lines[idx_note]     # 声明节点名
-    assert any("现行：现行值 Y" in ln for ln in lines)
-
-
-def test_read_doc_no_errata_no_injection(vault_dir, db_conn):
-    # 无勘误 → 无注入（现行为不变）：无声明行、无锚标注；<content> 紧跟
-    # File 头行（Plan 1 取代横幅形态不受扰）。
-    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    assert "已确权勘误" not in out
-    assert "锚点未定位" not in out
-    assert out.splitlines()[1] == "<content>"
-
-
-def test_read_doc_errata_coexists_with_supersession_banner(vault_dir, db_conn):
-    # 同文件两机制不混同：取代横幅 = 头部通知（File 头行后、<content> 前，
-    # Plan 1 形态不动）；勘误块 = 正文内联（目标节之后）。同读并存各就各位。
+def test_read_doc_supersession_banner_survives_retirement(vault_dir, db_conn):
+    # 取代回显（横幅）不受勘误退役影响：File 头行 → 横幅 → <content>（形态
+    # 不变）；横幅内勘误计数标记（§6.4 resolve_chain display）照旧；链上文档
+    # 的勘误行不再触发任何内联注入（T10——正文即文档自身）。
     _w(vault_dir, "notes/new.md", "# New\n")
     _w(vault_dir, "notes/old.md",
        '---\nsuperseded_by: ["[[new.md]]"]\nsupersession_on: 2026-12-01\n---\n'
@@ -546,69 +517,21 @@ def test_read_doc_errata_coexists_with_supersession_banner(vault_dir, db_conn):
     out = _read(vault_dir, db_conn, "notes/old.md")
     lines = out.splitlines()
     assert lines[0].startswith("File: notes/old.md (")
-    # 横幅逐字来自 helper（echo_line + resolve_chain display），位置不变；
-    # 链上旧节点携 §6.4 勘误计数标记（本夹具 old 恰有 1 张卡——交界回显
-    # 生效，计数标记不扰横幅位置与勘误块内联注入）。
+    # 横幅逐字来自 helper（echo_line + resolve_chain display），位置与形态不动；
+    # 计数标记照旧贴链上旧节点（携带 1 条已确权勘误）。
     assert lines[1] == ("[已被 notes/new.md 取代（2026-12-01）] "
                         "链：notes/old.md（携带 1 条已确权勘误） → "
                         "notes/new.md（现行）")
     assert lines[2] == "<content>"
-    idx_block = next(i for i, ln in enumerate(lines)
-                     if "以下为已确权勘误，效力先于正文" in ln)
-    idx_legacy = next(i for i, ln in enumerate(lines) if "legacy content" in ln)
-    assert idx_block > idx_legacy          # 勘误块内联在节 A 后（非头部）
+    # 退役形态：正文无注入块（声明行/卡内容不进 body）
+    assert "已确权勘误，效力先于正文" not in out
+    assert "现行：现行值 Y" not in out
+    assert "legacy content" in out          # 文档自身照旧返回
 
 
-def test_read_doc_doc_level_errata_no_anchor_note(vault_dir, db_conn):
-    # section=""（文档级勘误）→ 注入文末，但无「锚点未定位」标注——本就
-    # 无锚可声明（降档标注只属于「声明了节却找不到」）。
-    _w(vault_dir, "notes/doc.md", "# Doc\n\nbody line\n")
-    _card_file(vault_dir, "index/errata/doc.md", "notes/doc.md", section="")
-    upsert_errata(db_conn, "notes/doc.md", "", "index/errata/doc.md", None)
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    lines = out.splitlines()
-    idx_block = next(i for i, ln in enumerate(lines)
-                     if "以下为已确权勘误，效力先于正文" in ln)
-    idx_body = next(i for i, ln in enumerate(lines) if "body line" in ln)
-    assert idx_block > idx_body            # 文末
-    assert not any("锚点未定位" in ln for ln in lines)
-
-
-def test_read_doc_partial_read_best_effort(vault_dir, db_conn):
-    # offset/limit best-effort（preflight ruling）：doc 9 行，节 A 止于第 5
-    # 行（"old value"），注入点 = 第 5 行后。全文读必得；行段读含注入点才得。
-    _w(vault_dir, "notes/doc.md",
-       "# Doc\n\n## A\n\nold value\n\n## B\n\nother\n")
-    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
-    assert "已确权勘误" in _read(vault_dir, db_conn, "notes/doc.md")
-    # 行段含注入点（lines 5-6）→ 注入
-    out = _read(vault_dir, db_conn, "notes/doc.md", offset=5, limit=2)
-    assert "已确权勘误" in out
-    # 行段不含注入点（lines 7-8，在注入点之后）→ 不注入（已知交互非 bug）
-    out = _read(vault_dir, db_conn, "notes/doc.md", offset=7, limit=2)
-    assert "已确权勘误" not in out
-
-
-def test_read_doc_truncation_beyond_cut_skips_injection(vault_dir, db_conn):
-    # 字符预算截断先于注入点 → 补丁不达（best-effort 的截断边界）。
-    _w(vault_dir, "notes/doc.md",
-       "# Doc\n\n" + "x" * 200 + "\n\n## A\n\ntail\n")
-    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
-    tool = ReadDocTool()
-    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn,
-                      read_doc_max_chars=50)
-    out = tool.call({"path": "notes/doc.md"}, ctx)
-    assert "[truncated" in out             # 截断确实发生（预算 50 < 填充行）
-    assert "已确权勘误" not in out          # 注入点（文末节 A）被截走
-
-
-def test_read_doc_missing_card_fails_open(vault_dir, db_conn):
-    # 投影行陈旧（卡离线消亡、行未清）→ 跳过该卡（fail-open）不炸；内容
-    # 照旧（下轮重建批清行——读面不为陈旧投影崩溃）。
+def test_read_doc_stale_errata_row_returns_document(vault_dir, db_conn):
+    # 退役形态：读面不再消费 errata_index——投影行陈旧（卡离线消亡、行未清）
+    # 时 read_doc 照旧返回文档自身，不炸（清行是重建批的职责，与读面无干）。
     _w(vault_dir, "notes/doc.md", "# Doc\n\n## A\n\nbody\n")
     upsert_errata(db_conn, "notes/doc.md", "## A",
                   "index/errata/gone.md", None)
@@ -617,51 +540,9 @@ def test_read_doc_missing_card_fails_open(vault_dir, db_conn):
     assert "body" in out
 
 
-def test_read_doc_section_form_converges(vault_dir, db_conn):
-    # section 自由形态收敛（ErrataPayload 只约束 str）：裸文本 "A" 与面包屑
-    # "Doc2 > Deep"（segments heading_path 形态）都命中 "## A"/"## Deep"
-    # heading——照常注入，无降档。
-    _w(vault_dir, "notes/doc.md", "# Doc\n\n## A\n\nbody A\n")
-    _card_file(vault_dir, "index/errata/c-bare.md", "notes/doc.md", "A")
-    upsert_errata(db_conn, "notes/doc.md", "A",
-                  "index/errata/c-bare.md", None)
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    assert "已确权勘误" in out
-    assert not any("锚点未定位" in ln for ln in out.splitlines())
-
-    _w(vault_dir, "notes/doc2.md", "# Doc2\n\n## Deep\n\nbody B\n")
-    _card_file(vault_dir, "index/errata/c-bc.md", "notes/doc2.md",
-               "Doc2 > Deep")
-    upsert_errata(db_conn, "notes/doc2.md", "Doc2 > Deep",
-                  "index/errata/c-bc.md", None)
-    out2 = _read(vault_dir, db_conn, "notes/doc2.md")
-    assert "已确权勘误" in out2
-    assert not any("锚点未定位" in ln for ln in out2.splitlines())
-
-
-def test_read_doc_multiple_errata_deterministic_order(vault_dir, db_conn):
-    # 多卡并存（不同节）→ 全注入；表不承诺行序 → 输出按 (section, card_path)
-    # 升序确定（写库序反转也不影响呈现序）。
-    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
-    _card_file(vault_dir, "index/errata/c-a.md", "notes/doc.md", "## A",
-               candidate="值 A")
-    _card_file(vault_dir, "index/errata/c-b.md", "notes/doc.md", "## B",
-               candidate="值 B")
-    upsert_errata(db_conn, "notes/doc.md", "## B",
-                  "index/errata/c-b.md", None)   # 先写 B（反序）
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c-a.md", None)
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    lines = out.splitlines()
-    idx_a = next(i for i, ln in enumerate(lines) if "现行：值 A" in ln)
-    idx_b = next(i for i, ln in enumerate(lines) if "现行：值 B" in ln)
-    idx_sec_b = next(i for i, ln in enumerate(lines) if "## B" in ln)
-    # A 块贴节 A 内容（"## B" 前），B 块贴节 B 内容（文末）
-    assert idx_a < idx_sec_b < idx_b
-
-
-def test_read_doc_unwired_conn_no_injection(vault_dir):
-    # conn 未接线 → fail-open 无注入（取代回显同形态）——不炸。
+def test_read_doc_unwired_conn_reads_document(vault_dir):
+    # conn 未接线 → 基础读不炸（取代回显 fail-open 同形态）；退役形态下
+    # 读面本就不消费勘误——无注入块可言。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     tool = ReadDocTool()
     ctx = ToolContext(vault_dir=vault_dir)   # db_conn=None
@@ -670,79 +551,25 @@ def test_read_doc_unwired_conn_no_injection(vault_dir):
     assert "old wrong value" in out
 
 
-# ── 评审 fix round 1（Important #1）：块行分离钉 ────────────────────────────
+# ── Task 5（T10 退役）：base grounding 保留，勘误卡 lift 退役 ───────────────
 #
-# 评审复现：块元素（声明/现行值/卡指针）无换行符，"".join(shown_lines) 把
-# 块熔成一条畸形行，并把下一文件编号行前缀（"6: "）与 </content> 闭标签
-# 粘上块尾——agent 编辑依赖的编号行契约被打碎。既有 11 钉全是 substring/
-# 行索引断言，在熔合行上同样通过；本节钉补形态断言：块行独立成行 + 块后
-# 一行编号前缀完好 + </content> 独立。
-
-import re
-
-_NUMBERED_LINE_RE = re.compile(r"^\d+: ")
+# D9 base grounding（spec 2026-11-13 §5.2）：read_doc 上报 meta["paths"] =
+# [目标文档] → 运行体既有一行 lift（runtime.py: meta.paths →
+# agent.evidence_paths）收录——机制不动。勘误卡 lift（spec 2026-12-04
+# §6.2）随内联注入退役：卡内容不再进上下文，卡路径不再随文档上报。
 
 
-def test_read_doc_injected_block_lines_stay_separate(vault_dir, db_conn):
-    # 文中间注入：块三元素各自独立成行；块后下一文件编号行保持 "^\d+: "
-    # 前缀（不被粘连）；</content> 独立。
-    _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
-    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    lines = out.splitlines()
-    # 声明行独立成行（未与现行值行熔合）
-    assert "[以下为已确权勘误，效力先于正文]" in lines
-    # 现行值行独立（未与卡指针行熔合）
-    assert any("现行：现行值 Y" in ln for ln in lines
-               if "勘误卡" not in ln and "以下为" not in ln)
-    # 卡指针行独立成行，且下一行是文件编号行（前缀完好）
-    idx_ptr = next(i for i, ln in enumerate(lines)
-                   if ln.startswith("[勘误卡 index/errata/c1.md"))
-    assert _NUMBERED_LINE_RE.match(lines[idx_ptr + 1]), \
-        f"编号行前缀被粘连: {lines[idx_ptr + 1]!r}"
-    # </content> 独立成行
-    assert "</content>" in lines
-
-
-def test_read_doc_degraded_block_not_glued_to_content_tag(vault_dir, db_conn):
-    # 文末降档注入：块末行不得与 </content> 粘连（评审第二复现形态）——
-    # </content> 独立成行；声明行独立。
-    _w(vault_dir, "notes/doc.md", "# Doc\n\n## Renamed\n\nnew content\n")
-    _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    lines = out.splitlines()
-    assert "</content>" in lines          # 独立成行（未粘在块尾）
-    idx_ptr = next(i for i, ln in enumerate(lines)
-                   if ln.startswith("[勘误卡 index/errata/c1.md"))
-    assert lines[idx_ptr + 1] == "</content>"
-    assert "[以下为已确权勘误，效力先于正文]" in lines
-
-
-# ── Task 5: grounded 证据集扩展（spec §6.2 连带必修）───────────────────────
-#
-# read_doc 注入勘误块后，勘误卡路径随 meta["paths"] 上报 → 运行体既有一行
-# lift（runtime.py: meta.paths → agent.evidence_paths）收录 → agent 引勘误
-# 现行值时 citation grounded == in_evidence，修「引用现行值被判无事实依据」
-# 误报放大。只计实际注入的块：best-effort（行段读/截断）未达注入点 → 卡
-# 内容未进上下文 → 不 lift（证据集 = 实际呈现，非投影行全集）。
-
-
-def test_read_doc_injected_errata_card_in_meta_paths(vault_dir, db_conn):
-    # 全文读注入 → meta.paths = [目标文档, 勘误卡]（目标在前、卡在后；
-    # 运行体按 paths 逐条 lift 进 evidence_paths）。
+def test_read_doc_meta_paths_no_card_lift(vault_dir, db_conn):
+    # T10 退役钉：勘误行在 → meta.paths 仍 = [目标文档]——勘误卡 lift 已退
+    # （卡内容未进上下文 → 证据集不收）；base grounding（D9）保留。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
     upsert_errata(db_conn, "notes/doc.md", "## A",
                   "index/errata/c1.md", "2026-12-08")
     tool = ReadDocTool()
     ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
-    out = tool.call({"path": "notes/doc.md"}, ctx)
-    assert "已确权勘误" in out                    # 注入确实发生（钉的前提）
-    assert ctx.last_meta["paths"] == ["notes/doc.md", "index/errata/c1.md"]
+    tool.call({"path": "notes/doc.md"}, ctx)
+    assert ctx.last_meta["paths"] == ["notes/doc.md"]
 
 
 def test_read_doc_no_errata_meta_paths_unchanged(vault_dir, db_conn):
@@ -755,9 +582,9 @@ def test_read_doc_no_errata_meta_paths_unchanged(vault_dir, db_conn):
     assert ctx.last_meta["paths"] == ["notes/doc.md"]
 
 
-def test_read_doc_partial_read_missing_injection_point_no_card_lift(vault_dir, db_conn):
-    # best-effort 边界：行段读不含注入点（lines 7-8 在注入点之后）→ 块未
-    # 注入 → 卡内容未进上下文 → 卡路径不 lift。
+def test_read_doc_partial_read_meta_paths_base_only(vault_dir, db_conn):
+    # 行段读（offset/limit）→ meta.paths 仍 = [目标文档]——base grounding 与
+    # 读取范围无关；卡 lift 已退役（任何读段形态都无卡上报）。
     _w(vault_dir, "notes/doc.md",
        "# Doc\n\n## A\n\nold value\n\n## B\n\nother\n")
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
@@ -817,11 +644,12 @@ def _install_fake_client(monkeypatch, streams):
     monkeypatch.setattr("server.agent.runtime.AsyncOpenAI", _Client)
 
 
-def test_errata_card_citation_grounded_after_read(vault_dir, db_conn, monkeypatch):
-    # 端到端钉（§6.2 误报修复本体）：read_doc 注入勘误块 → 运行体把卡路径
-    # lift 进 agent.evidence_paths → 答案引勘误卡现行值 → citation
-    # grounded == in_evidence（修复前：ungrounded 误报）。对照钉：同答案里
-    # 未读的文档仍 ungrounded（grounding 有判别力，非全过 vacuous）。
+def test_read_doc_base_grounding_preserved_card_not_lifted(vault_dir, db_conn, monkeypatch):
+    # 端到端钉（T10 退役形态）：read_doc 把目标文档路径 lift 进
+    # agent.evidence_paths（D9 base grounding，既有机制不动）→ 文档引用
+    # grounded == in_evidence。勘误卡 lift 已退役：勘误行在，卡路径不进证据
+    # 集，引卡 ungrounded（卡内容未进上下文——诚实 grounding）。对照钉：未读
+    # 文档仍 ungrounded（grounding 有判别力，非全过 vacuous）。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     _w(vault_dir, "notes/other.md", "# Other\n\nunread content\n")
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
@@ -850,15 +678,17 @@ def test_errata_card_citation_grounded_after_read(vault_dir, db_conn, monkeypatc
         return [e async for e in agent.chat("go")]
     events = asyncio.run(go())
 
-    # 运行体 lift：勘误卡路径进会话证据集（既有 meta.paths → evidence 机制）
-    assert "index/errata/c1.md" in agent.evidence_paths
+    # 运行体 lift：目标文档进会话证据集（既有 meta.paths → evidence 机制不回归）
+    assert "notes/doc.md" in agent.evidence_paths
+    # 勘误卡 lift 退役：卡路径不进证据集
+    assert "index/errata/c1.md" not in agent.evidence_paths
     done = [e for e in events if e.type == "done"][-1]
     cites = {c["path"]: c for c in done.data["citations"]}
-    # 勘误卡引用 → in_evidence（修复前为 ungrounded——§6.2 误报放大点）
-    assert cites["index/errata/c1.md"]["grounded"] == "in_evidence"
-    assert cites["index/errata/c1.md"]["exists"] == "ok"
-    # 目标文档引用 → in_evidence（既有 lift 不回归）
+    # 目标文档引用 → in_evidence（D9 base grounding 保留）
     assert cites["notes/doc.md"]["grounded"] == "in_evidence"
+    # 勘误卡引用 → ungrounded（卡内容未进上下文——诚实 grounding；卡文件在盘）
+    assert cites["index/errata/c1.md"]["grounded"] == "ungrounded"
+    assert cites["index/errata/c1.md"]["exists"] == "ok"
     # 对照：未读文档 → ungrounded（判别力钉）
     assert cites["notes/other.md"]["grounded"] == "ungrounded"
 

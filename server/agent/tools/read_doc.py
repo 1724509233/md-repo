@@ -5,57 +5,7 @@ import time
 
 from pydantic import BaseModel, Field, field_validator
 
-from ...vault.orchestration.errata import (
-    HEADING_RE,
-    errata_verdict_lines,
-    norm_heading_text,
-)
 from .tool import DocTool, ToolContext, _check_md_path
-
-
-def _section_last_line(lines: list[str], start: int, end: int) -> int:
-    """``[start, end)`` 内最后非空行（0-based）；无则 start（heading 行本身）。"""
-    last = start
-    for i in range(start + 1, end):
-        if lines[i].strip():
-            last = i
-    return last
-
-
-def _find_section_insert_at(lines: list[str], section: str) -> int | None:
-    """勘误块应插入的绝对行索引（插入该行之后）；None = 锚未定位。
-
-    扫描规则：跳过首部 frontmatter 块（YAML 里 ``#`` 注释非 heading）；
-    同名 heading 多个 → 首个 wins（确定性）；节边界 = 下一个同级或更高级
-    heading（exclusive——子节属本节）；注入点 = 节内最后非空行之后（补丁
-    贴着内容）。None = section 空（文档级勘误）或 heading 找不到（改名/
-    删除）→ 调用方降档文末（§6.2 机械降档，非淘汰——非 R4 所禁存活校验）。"""
-    want = norm_heading_text(section)
-    if not want:
-        return None
-    n = len(lines)
-    start = 0
-    if lines and lines[0].strip() == "---":
-        for j in range(1, n):
-            if lines[j].strip() == "---":
-                start = j + 1
-                break
-        # 无闭合行 = frontmatter 畸形：从头扫（退化形态，不猜）
-    target_idx = -1
-    target_level = 0
-    for i in range(start, n):
-        m = HEADING_RE.match(lines[i].rstrip("\r\n"))
-        if not m:
-            continue
-        if target_idx < 0:
-            if norm_heading_text(lines[i]) == want:
-                target_idx = i
-                target_level = len(m.group(1))
-        elif len(m.group(1)) <= target_level:
-            return _section_last_line(lines, target_idx, i)
-    if target_idx < 0:
-        return None
-    return _section_last_line(lines, target_idx, n)
 
 
 class ReadDocArgs(BaseModel):
@@ -86,7 +36,6 @@ class ReadDocTool(DocTool):
                 "Pass include_invalidated=true to read it explicitly.")
 
     def _execute(self, args, ctx: ToolContext) -> str:
-        from ...vault.db.errata_sql import errata_for_target
         from ...vault.db.file_index import get_invalidated_flags
         from ...vault.orchestration.supersession import (
             echo_line,
@@ -147,67 +96,6 @@ class ReadDocTool(DocTool):
         shown_lines = numbered[:cut]
         end_line = offset + len(shown_lines) - 1
 
-        # 勘误内联注入（spec §6.2，读面第一个消费者）：errata_for_target →
-        # 每卡块注入目标节之后（补丁贴着被修内容）。与取代横幅（头部通知、
-        # <content> 之前）同文件两机制——不混同：横幅是 notice，勘误块是
-        # body 内容（编号行之间、不带行号）。
-        #
-        # best-effort 粒度（用户已确认块级粒度——已知交互非 bug，preflight
-        # 2026-12-08）：全文读必覆盖注入点；行段读（offset/limit）仅在行段
-        # 覆盖注入点时得注入；字符预算截断先于注入点 → 补丁不达。
-        #
-        # 措辞声明效力序（§6.2，数据语义非提示词约束——红线 4 边界评审已
-        # 确认）：「以下为已确权勘误，效力先于正文」。锚失效（节改名/删除）
-        # → 文末机械降档 +「锚点未定位」标注（非 R4 所禁存活校验子系统）；
-        # 卡正文保留引文摘录供人工核对锚漂移。文档级勘误（section 空）落
-        # 文末但无锚标注（本无锚可声明）。conn 未接线 → fail-open 无注入
-        # （取代回显同形态）。
-        #
-        # grounded 证据集扩展（spec 2026-12-04 §6.2 连带必修）：实际注入的
-        # 勘误卡路径——meta["paths"] 随目标文档一并上报，运行体既有机制
-        # （meta.paths → agent.evidence_paths）收录，agent 引勘误现行值时
-        # citation grounded（修「无事实依据」误报放大）。只计实际注入的块：
-        # best-effort（行段读/截断）未达注入点 → 卡内容未进上下文 → 不 lift
-        # （证据集 = 实际呈现，非投影行全集；egress touched 同口径——表有行
-        # ⇔ 内容真进了模型上下文）。
-        injected_cards: list[str] = []
-        if conn is not None:
-            injections: list[tuple[int, list[str], str]] = []
-            # 表不承诺次序——(section, card_path) 升序确定输出（消费方不得
-            # 依赖行序，errata_for_target 契约）。
-            for row in sorted(errata_for_target(conn, args.path),
-                              key=lambda r: (r["section"], r["card_path"])):
-                verdict = errata_verdict_lines(ctx.vault_dir, row["card_path"])
-                if verdict is None:
-                    continue   # 卡不在盘/不可读：投影行可能陈旧，跳过（fail-open）
-                section = row["section"] or ""
-                at = _find_section_insert_at(lines, section)
-                head = ["[以下为已确权勘误，效力先于正文]"]
-                if at is None:
-                    # 锚降档（§6.2）：文末。声明了节却找不到 → 「锚点未定位」
-                    # 标注点名声明节；文档级（section 空）无标注。
-                    if section.strip():
-                        head.append(f'[锚点未定位——节 "{section}" '
-                                    "已改名或删除，注入文末]")
-                    at = total - 1
-                block_lines = head + verdict + [
-                    f"[勘误卡 {row['card_path']}（矛盾摘录与证据附录见卡）]"]
-                # 每行自带换行：shown_lines 元素各保行尾（_numbered），
-                # "".join 不补分隔——无换行则块与相邻行熔合（评审
-                # Important #1，fix round 1）。
-                block = [ln + "\n" for ln in block_lines]
-                injections.append((at, block, row["card_path"]))
-            injections.sort(key=lambda ib: ib[0])
-            shift = 0
-            for at, block, card_path in injections:
-                pos = at - (offset - 1)   # 绝对行 → numbered 列表位
-                if pos < 0 or pos >= len(numbered) or pos >= cut:
-                    continue   # 注入点在行段之外/被截断切走：best-effort 不注入
-                at_idx = pos + 1 + shift
-                shown_lines[at_idx:at_idx] = block
-                shift += len(block)
-                injected_cards.append(card_path)
-
         text = "".join(shown_lines)
 
         # UI side-channel: structured read facts for the chat summary (→ SSE meta).
@@ -221,11 +109,7 @@ class ReadDocTool(DocTool):
             "full": full,
             # The retrieved document path (citation grounding, spec 2026-11-13
             # §5.2 D9): the runtime lifts it into the session evidence set.
-            # Injected errata card paths join (spec 2026-12-04 §6.2): the
-            # card's verdict content entered the context with the block, so
-            # citing the erratum's current value via the card is grounded too
-            # (dedup: a self-targeting card must not double-stamp).
-            "paths": list(dict.fromkeys([args.path, *injected_cards])),
+            "paths": [args.path],
         }
         # 取代回显（裁决④：降档不剔除——唯一细节仍可达）：通知行插在 File
         # 头行之后、<content> 之前（full/截断两分支同插）；措辞逐字来自 helper
