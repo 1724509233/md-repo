@@ -13,7 +13,6 @@ import pytest
 from server.agent.tools.read_doc import ReadDocTool
 from server.agent.tools.search_docs import SearchDocsTool
 from server.agent.tools.tool import ToolContext
-from server.vault.db.errata_sql import upsert_errata
 from server.vault.db.file_index import upsert_file
 from server.vault.db.recall import v3_exposure_ledger
 from server.vault.db.supersession_sql import insert_edge, set_invalidated
@@ -61,13 +60,13 @@ def test_chain_linear_marks_current(db_conn, vault_dir):
 
 
 def test_chain_display_carries_no_errata_count(db_conn, vault_dir):
-    # T13 退役钉（链回显 = 路径 + 取代标记的契约面）：旧节点勘误行在 →
-    # display 仍纯路径，无「（携带 N 条已确权勘误）」计数标记（计数随勘误卡
-    # 退役，spec 2026-12-09 直改退役批 §3.4-8；三通道回显同源同形态）。
+    # T13 退役钉（链回显 = 路径 + 取代标记的契约面）：display 纯路径，无
+    # 「（携带 N 条已确权勘误）」计数标记（计数随勘误卡退役，spec 2026-12-09
+    # 直改退役批 §3.4-8；三通道回显同源同形态）。T11 更新：errata_index 表
+    # 已 drop——勘误投影行不可能存在，计数标记无复活载体。
     _w(vault_dir, "old.md", "# Old\n")
     _w(vault_dir, "new.md", "# New\n")
     _edge(db_conn, "old.md", "new.md", "2026-12-01")
-    upsert_errata(db_conn, "old.md", "## A", "index/errata/c1.md", "2026-12-08")
     r = resolve_chain(db_conn, vault_dir, "old.md")
     assert r["status"] == "ok"
     assert r["display"] == "old.md → new.md（现行）"

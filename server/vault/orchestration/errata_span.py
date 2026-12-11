@@ -18,8 +18,9 @@
 - **heading 匹配** = ``norm_heading_text`` 同串 + heading 前缀形态级别严格
   （``## A`` 不命中 ``### A``——标题级别漂移 = miss = conflict，有意行为，
   §3.3「标题行是节标识的一部分」；裸文本/面包屑无级别 → 任意级别命中）。
-  ``HEADING_RE``/``norm_heading_text`` 自 errata.py import（单一源，退役批
-  后批迁本模块——勿另写）。
+  ``HEADING_RE``/``norm_heading_text`` 本模块本地定义（T11 自 errata.py
+  迁入——errata.py 已随卡模型退役删除；单一源，勿另写）。消费方除本模块
+  外还有 routes/console.py 修订历史端点（同 import 本模块）。
 - **多命中 → Ambiguous**（宁可不换不可错换，§3.3）：``find_section_spans``
   返回全部命中（歧义检测用，非首命中即止）；``extract_unique_section`` 收敛
   为 唯一 SectionSpan / Ambiguous / None 三态。
@@ -33,12 +34,31 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from ...core.text import normalize_text
 from ..fs.vault_ops import safe_rel_path
-from .errata import HEADING_RE, norm_heading_text
+
+# ATX heading（与 segmenter.segment_markdown 同款 `^(#{1,6})\s+(.+)$`）——
+# 节 span 定位的 heading 扫描与 ``norm_heading_text`` 共用。T11 自 errata.py
+# 迁入（errata.py 随卡模型退役删除）——单一源，勿另写。
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$")
+
+
+def norm_heading_text(raw: str) -> str:
+    """heading 行 / section 值 → 归一 heading 文本（机械精确比对，不模糊）。
+
+    section 字段自由形态（ErrataPayload 只约束 str）：heading 行形态 ``"## A"``、
+    裸文本 ``"A"``、面包屑 ``"A > B"``（segments heading_path 形态）→ 先剥
+    heading 前缀、再取最深段。两侧经同一函数归一，形态收敛同串（heading 名
+    自带 " > " 时两侧同取最深段，亦收敛）。"""
+    text = raw.strip()
+    m = HEADING_RE.match(text)
+    if m:
+        text = m.group(2).strip()
+    return text.rsplit(" > ", 1)[-1].strip()
 
 
 @dataclass(frozen=True)

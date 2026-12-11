@@ -379,7 +379,7 @@ def register(app, ctx) -> None:
             get_change_log_rows_by_batches,
             get_errata_revision_rows,
         )
-        from ..vault.orchestration.errata import norm_heading_text
+        from ..vault.orchestration.errata_span import norm_heading_text
 
         if path is None:
             raise HTTPException(status_code=400, detail="path required")

@@ -311,12 +311,11 @@ def test_get_revisions_machine_zone_target_not_special(client, vault_dir,
 
 
 def test_get_revisions_independent_of_errata_index(client, vault_dir,
-                                                   ledger_conn, db_conn):
-    # 权威源钉（T14 核心）：errata_index 表 drop 后端点照常工作——数据源 =
-    # proposals + change_log，旧投影表零依赖（T11 drop 的前置证明；表在而
-    # 不读同钉：空表 + 有提案 → 条目照出）。
-    db_conn.execute("DROP TABLE errata_index")
-    db_conn.commit()
+                                                    ledger_conn):
+    # 权威源钉（T14 核心，T11 已落地）：errata_index 表已随卡模型退役——
+    # init_db 不再建表（退役负向钉见 test_errata_wiring.py::
+    # test_errata_index_table_retired）；端点数据源 = proposals + change_log
+    # 权威双域，零投影依赖（有提案 → 条目照出）。
     pid = _seed_proposal(ledger_conn, status="merged", title="无表修订")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     assert r.status_code == 200

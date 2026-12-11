@@ -1,415 +1,29 @@
 # tests/test_errata_wiring.py
-import sqlite3
+"""T11 退役形态接线钉：卡模型机器已退役，余下直改模型的接线面。
 
-import pytest
-
-from server.vault.db.errata_sql import (
-    count_errata_for_target,
-    delete_errata_for_cards,
-    errata_for_target,
-    init_errata,
-    upsert_errata,
-)
+T11（spec 2026-12-09-errata-direct-edit）：errata_index 投影表 + 抽取/重建
+机器（errata.py / errata_sql.py）随批退役；卡文件（``index/errata/*.md``）
+是历史只读区，保留。旧 Task 1（db 层）/ Task 2（抽取/重建/接线）钉随函数
+同批退役；本文件保留退役形态钉：executor 直改归因回环、读面退役形态、
+base grounding、义务文档钉。
+"""
 
 
-def _rows(conn, target):
-    """One target's rows as (card_path, errata_on, section) tuples."""
-    return [
-        (r["card_path"], r["errata_on"], r["section"])
-        for r in errata_for_target(conn, target)
-    ]
+# ── T11 退役钉：errata_index 表不再由 init_db 创建 ──────────────────────────
 
-
-# ── Task 1: errata_index db 层（index.db 投影，卡 frontmatter 是法源）──────
-
-def test_init_errata_creates_table_and_index(db_conn):
-    # init_db 挂接钉：db_conn 走 init_db → 表+索引必须已在
-    info = db_conn.execute("PRAGMA table_info(errata_index)").fetchall()
-    assert {r[1] for r in info} == {
-        "target_path", "section", "card_path", "errata_on"}
-    assert sorted(r[1] for r in info if r[5]) == ["section", "target_path"]  # PK 钉
-    idx = [r[1] for r in db_conn.execute("PRAGMA index_list(errata_index)")]
-    assert "idx_errata_target" in idx
-    # PK 唯一性钉：同 (target, section) 裸插入被拒（槽键同节唯一）
-    db_conn.execute(
-        "INSERT INTO errata_index VALUES ('t.md', '## A', 'c.md', NULL)")
-    with pytest.raises(sqlite3.IntegrityError):
-        db_conn.execute(
-            "INSERT INTO errata_index VALUES ('t.md', '## A', 'd.md', NULL)")
-
-
-def test_init_errata_idempotent_fresh_conn(tmp_path):
-    # init_errata 独立可调用：CREATE IF NOT EXISTS，重复调用不炸
-    conn = sqlite3.connect(str(tmp_path / "fresh.db"))
-    try:
-        init_errata(conn)
-        init_errata(conn)
-        assert conn.execute(
-            "SELECT count(*) FROM errata_index").fetchone()[0] == 0
-    finally:
-        conn.close()
-
-
-def test_upsert_then_read_back(db_conn):
-    upsert_errata(
-        db_conn, "notes/a.md", "## Bug 1", "index/errata/e1.md", "2026-12-08")
-    assert _rows(db_conn, "notes/a.md") == [
-        ("index/errata/e1.md", "2026-12-08", "## Bug 1")]
-    assert _rows(db_conn, "notes/other.md") == []   # 无行目标 → 空表
-
-
-def test_same_slot_or_replace_idempotent(db_conn):
-    # 同键 (target, section) OR REPLACE：幂等投影，不出重复行
-    upsert_errata(db_conn, "t.md", "## S", "card-a.md", "2026-12-01")
-    upsert_errata(db_conn, "t.md", "## S", "card-a.md", "2026-12-02")   # 同卡重抽
-    upsert_errata(db_conn, "t.md", "## S", "card-b.md", "2026-12-03")   # 异卡接槽
-    assert _rows(db_conn, "t.md") == [("card-b.md", "2026-12-03", "## S")]
-    assert count_errata_for_target(db_conn, "t.md") == 1
-
-
-def test_different_sections_coexist(db_conn):
-    # 不同节多卡并存（取代旧「每目标单槽」裁决）；表不承诺次序 → 排序比对
-    upsert_errata(db_conn, "t.md", "", "card-doc.md", None)   # 文档级勘误
-    upsert_errata(db_conn, "t.md", "## A", "card-a.md", "2026-12-08")
-    assert sorted(_rows(db_conn, "t.md")) == [
-        ("card-a.md", "2026-12-08", "## A"),
-        ("card-doc.md", None, ""),
-    ]
-    assert count_errata_for_target(db_conn, "t.md") == 2
-
-
-def test_delete_errata_for_cards(db_conn):
-    # 卡删除/改名重建的删除面：按 card_path 删行（跨目标全删）
-    upsert_errata(db_conn, "t.md", "## A", "card-a.md", None)
-    upsert_errata(db_conn, "t.md", "## B", "card-b.md", None)
-    upsert_errata(db_conn, "u.md", "## A", "card-a.md", None)   # 同卡异目标
-    delete_errata_for_cards(db_conn, {"card-a.md"})
-    assert _rows(db_conn, "t.md") == [("card-b.md", None, "## B")]
-    assert _rows(db_conn, "u.md") == []
-
-
-def test_delete_errata_for_cards_empty_set_noop(db_conn):
-    # 空集 → no-op（绝不构建空 IN），不炸不清表
-    upsert_errata(db_conn, "t.md", "## A", "card-a.md", None)
-    delete_errata_for_cards(db_conn, set())
-    assert _rows(db_conn, "t.md") == [("card-a.md", None, "## A")]
-
-
-def test_count_errata_for_target(db_conn):
-    # §6.4 消费侧：旧节点勘误计数（含死端点卡——卡是独立实体）
-    assert count_errata_for_target(db_conn, "t.md") == 0
-    upsert_errata(db_conn, "t.md", "## A", "card-a.md", None)
-    upsert_errata(db_conn, "t.md", "## B", "card-b.md", None)
-    upsert_errata(db_conn, "other.md", "## A", "card-x.md", None)
-    assert count_errata_for_target(db_conn, "t.md") == 2
-    assert count_errata_for_target(db_conn, "ghost.md") == 0   # 无行 → 0
-
-
-# ── Task 2: errata 抽取/扫描（errata_rebuild_all / errata_extract_file + 接线）──
-#
-# 卡 frontmatter（target/section/errata_on）是法源，errata_index 是投影
-# （spec 2026-12-04 §6.1）。卡区在 index/（EXCLUDED_INDEX_DIRS 排除面）——
-# 重建批直接扫 index/errata/*.md（_iter_vault_md 不遍历），file_ops 钩子
-# 在排除守卫**之外**（守卫内卡事件永不可达）。
-
-import logging
-
-from server.vault.orchestration.errata import (
-    errata_extract_file,
-    errata_rebuild_all,
-)
-
-CARD = ('---\ntarget: "{target}"\nsection: "{section}"\nerrata_on: {date}\n---\n'
-        "## 矛盾\n这里有一处矛盾。\n")
+def test_errata_index_table_retired(db_conn):
+    # R5 退役钉：init_db（db_conn fixture 走生产 schema-init）不再创建
+    # errata_index——卡模型退役（抽取/重建/投影机器同批删除），读面数据源 =
+    # proposals + change_log 权威双域。存量 index.db 的旧表随下次全量重建
+    # 消亡（index.db 是可重建缓存，clear-first；显式 DROP 非必需）。
+    tables = {r[0] for r in db_conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "errata_index" not in tables
 
 
 def _w(vault, rel, text):
     (vault / rel).parent.mkdir(parents=True, exist_ok=True)
     (vault / rel).write_bytes(text.encode("utf-8"))   # 二进制写入（Windows 换行红线）
-
-
-def _card(vault, rel, target, section="## A", date="2026-12-08"):
-    _w(vault, rel, CARD.format(target=target, section=section, date=date))
-
-
-def _errata_count(conn):
-    return conn.execute("SELECT count(*) FROM errata_index").fetchone()[0]
-
-
-def test_rebuild_all_scans_errata_cards(db_conn, vault_dir):
-    # 全量扫描钉：index/errata/*.md → 行；卡区外文件不入表；返回行数；幂等。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    _card(vault_dir, "index/errata/c2.md", "notes/test.md", section="## B")
-    _w(vault_dir, "index/entities.md", "# 实体\n")        # 机器区非卡 → 不扫
-    _w(vault_dir, "notes/plain.md", "# 无 frontmatter\n")  # 非卡区 → 不扫
-    assert errata_rebuild_all(db_conn, vault_dir) == 2
-    expect = [("index/errata/c1.md", "2026-12-08", "## A"),
-              ("index/errata/c2.md", "2026-12-08", "## B")]
-    assert sorted(_rows(db_conn, "notes/test.md")) == expect
-    # 幂等钉：再跑结果不变
-    assert errata_rebuild_all(db_conn, vault_dir) == 2
-    assert sorted(_rows(db_conn, "notes/test.md")) == expect
-
-
-def test_rebuild_all_clears_rows_of_offline_cards(db_conn, vault_dir):
-    # clear-first 钉（graph_rebuild_all 先例）：离线删除的卡行同批清掉——
-    # 投影 = 在盘卡可推导集；删除事件是增量面，本批是全量兜底。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    _card(vault_dir, "index/errata/c2.md", "notes/test.md", section="## B")
-    errata_rebuild_all(db_conn, vault_dir)
-    (vault_dir / "index/errata/c1.md").unlink()   # 卡离线消亡（删除事件未达）
-    assert errata_rebuild_all(db_conn, vault_dir) == 1
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c2.md", "2026-12-08", "## B")]
-
-
-def test_extract_file_create_upserts(db_conn, vault_dir):
-    # 单卡刷新（create/modify → upsert）：target 归一 + section 原样 + 日期规范串。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_extract_file_modify_retarget_removes_old_row(db_conn, vault_dir):
-    # delete-first 钉：target 改写后旧行不残留（投影恒随法源可再推导）。
-    _w(vault_dir, "notes/other.md", "# 另一篇\n")
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    _card(vault_dir, "index/errata/c1.md", "notes/other.md")   # 人改 target
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == []
-    assert _rows(db_conn, "notes/other.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_extract_file_delete_removes_rows(db_conn, vault_dir):
-    # 卡死 = 行死（与 supersession D18 死端点留表相异——卡是法源实体）。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    (vault_dir / "index/errata/c1.md").unlink()
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == []
-
-
-def test_extract_file_missing_frontmatter_skips_warns(db_conn, vault_dir, caplog):
-    # 缺 frontmatter → skip + warn（可见性纪律，logger.warning）。
-    _w(vault_dir, "index/errata/no-fm.md", "# 无 frontmatter\n正文。\n")
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/no-fm.md")
-    assert _errata_count(db_conn) == 0
-    assert any("index/errata/no-fm.md" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_extract_file_missing_target_skips_warns(db_conn, vault_dir, caplog):
-    # §9-4 补齐面：无 target 卡 = 未关联卡——skip + warn，不静默。
-    _w(vault_dir, "index/errata/no-target.md",
-       '---\nsection: "## A"\nerrata_on: 2026-12-08\n---\n# 正文\n')
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/no-target.md")
-    assert _errata_count(db_conn) == 0
-    assert any("index/errata/no-target.md" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_extract_file_bad_yaml_skips_warns(db_conn, vault_dir, caplog):
-    # frontmatter YAML 解析炸 → warn + 视为无 frontmatter（不成日志风暴）。
-    _w(vault_dir, "index/errata/bad.md", "---\ntarget: [oops\n---\n# 正文\n")
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/bad.md")
-    assert _errata_count(db_conn) == 0
-    assert any("index/errata/bad.md" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_target_full_path_preferred(db_conn, vault_dir):
-    # v3 先例 §3 钉①（与 supersession target 同解析规则）：全路径优先。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_target_shortname_unique_fallback(db_conn, vault_dir):
-    # v3 先例 §3 钉②：短名唯一 → 兜底解析（.md 补齐含）。
-    # 测试直接写盘（不经 apply_change → 无 invalidate 事件）→ 清缓存防
-    # 跨测试陈旧条目（test_db.py:967 / test_supersession_readside 同款）。
-    from server.vault.fs.link_parser import _clear_wikilink_cache
-    _clear_wikilink_cache()
-    _card(vault_dir, "index/errata/c1.md", "test")
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_target_unresolvable_skips_warns(db_conn, vault_dir, caplog):
-    # v3 先例 §3 钉③：解析不到 → warn + skip（边不静默蒸发——同纪律）。
-    from server.vault.fs.link_parser import _clear_wikilink_cache
-    _clear_wikilink_cache()
-    _card(vault_dir, "index/errata/c1.md", "ghost.md")
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _errata_count(db_conn) == 0
-    assert any("ghost.md" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_target_ambiguous_shortname_skips_warns(db_conn, vault_dir, caplog):
-    # v3 先例 §3 钉④：短名歧义 → 不猜（None）+ warn + skip。
-    from server.vault.fs.link_parser import _clear_wikilink_cache
-    _w(vault_dir, "notes/a/test.md", "# A\n")
-    _w(vault_dir, "notes/b/test.md", "# B\n")
-    _clear_wikilink_cache()   # 直接写盘不经 apply_change → 手动失效陈旧条目
-    _card(vault_dir, "index/errata/c1.md", "test.md")
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _errata_count(db_conn) == 0
-    assert any("test.md" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_errata_on_bare_yaml_date_becomes_iso(db_conn, vault_dir):
-    # YAML 裸日期（date 对象）与 ISO 串（fromisoformat 校验）同归一为规范串。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md", date="2026-12-08")
-    errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    _card(vault_dir, "index/errata/c2.md", "notes/test.md",
-          section="## B", date='"2026-12-09"')
-    errata_extract_file(db_conn, vault_dir, "index/errata/c2.md")
-    assert sorted(_rows(db_conn, "notes/test.md")) == [
-        ("index/errata/c1.md", "2026-12-08", "## A"),
-        ("index/errata/c2.md", "2026-12-09", "## B"),
-    ]
-
-
-def test_errata_on_missing_is_null_with_warn(db_conn, vault_dir, caplog):
-    # 绝不造日期：缺 errata_on → NULL + warn（行照常投影——只降日期级）。
-    _w(vault_dir, "index/errata/c1.md",
-       '---\ntarget: "notes/test.md"\nsection: "## A"\n---\n# 正文\n')
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", None, "## A")]
-    assert any("errata_on" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_errata_on_invalid_is_null_with_warn(db_conn, vault_dir, caplog):
-    # 形似合法日期（2026-02-30）→ fromisoformat 挡下 → NULL + warn。
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md", date='"2026-02-30"')
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", None, "## A")]
-    assert any("errata_on" in r.getMessage()
-               for r in caplog.records if r.levelno == logging.WARNING)
-
-
-def test_section_missing_defaults_empty(db_conn, vault_dir):
-    # 文档级勘误：section 缺省 → ""（db 层 DEFAULT ''，与 Task 1 钉同形态）。
-    _w(vault_dir, "index/errata/doc-level.md",
-       '---\ntarget: "notes/test.md"\nerrata_on: 2026-12-08\n---\n# 正文\n')
-    errata_extract_file(db_conn, vault_dir, "index/errata/doc-level.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/doc-level.md", "2026-12-08", "")]
-
-
-def test_extract_file_non_card_path_noop(db_conn, vault_dir, caplog):
-    # 门控钉：非卡路径（普通笔记 / 机器区非卡 / 深层同名目录）→ 立即返回，
-    # 零行零 warn（卡区门 = 顶层 index/errata/ 下 .md）。
-    _card(vault_dir, "notes/sub/errata/x.md", "notes/test.md")   # 深层同名 = 用户内容
-    with caplog.at_level(logging.WARNING):
-        errata_extract_file(db_conn, vault_dir, "notes/test.md")
-        errata_extract_file(db_conn, vault_dir, "index/entities.md")
-        errata_extract_file(db_conn, vault_dir, "index/errata-notes/x.md")
-        errata_extract_file(db_conn, vault_dir, "notes/sub/errata/x.md")
-    assert _errata_count(db_conn) == 0
-    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
-
-
-# ── Task 2 接线钉：ensure_indexed 两分支 + 恢复演练 + file_ops 卡事件 ──────
-
-def test_ensure_indexed_first_run_populates_errata(db_conn, vault_dir):
-    # ensure_indexed 接线钉：首跑重建批含 errata_rebuild_all（supersession 同站位）。
-    from server.vault.orchestration.indexer import ensure_indexed
-
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    ensure_indexed(db_conn, vault_dir)   # segments 空 → 首跑全量重建批
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_ensure_indexed_tokenizer_branch_rebuilds_errata(tmp_path, db_conn):
-    # tokenizer-version 重建分支接线钉：版本失配走全量重建批时 errata 同批重抽。
-    from server.vault.db.segments_sql import set_search_meta
-    from server.vault.orchestration.indexer import ensure_indexed, index_segments
-
-    _w(tmp_path, "old.md", "# Old document\n")
-    _card(tmp_path, "index/errata/c1.md", "old.md")
-    index_segments(db_conn, tmp_path, "old.md")        # segments 非空 → 绕开首跑分支
-    set_search_meta(db_conn, "tokenizer_version", "1")  # 假装旧代 → 触发版本重建
-    db_conn.commit()
-    ensure_indexed(db_conn, tmp_path)
-    assert _rows(db_conn, "old.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_drill_restores_errata_after_cold_loss(vault_dir):
-    # 恢复演练接线钉（Task 1 评审 ⚠️① carry）：drill 冷损重建——errata_index
-    # 必须同批复原（_rebuild_files_table 后 mirror 站位），否则冷恢复后卡账
-    # 静默丢失（⚠️①：rebuild 钩子未落地前 drill 会把表重建成空）。
-    from server.services.recovery import run_recovery_drill
-
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    report = run_recovery_drill(vault_dir)
-    assert report["ok"] is True
-
-    conn = sqlite3.connect(vault_dir / ".sync" / "index.db")
-    try:
-        rows = [(r[0], r[1], r[2]) for r in conn.execute(
-            "SELECT card_path, errata_on, section FROM errata_index")]
-    finally:
-        conn.close()
-    assert rows == [("index/errata/c1.md", "2026-12-08", "## A")]
-
-
-def test_apply_change_card_events_refresh_errata(db_conn, vault_dir):
-    # file_ops 接线钉：卡区在 index/（EXCLUDED_INDEX_DIRS 排除面）——errata
-    # 钩子在守卫之外；created/modified → upsert（含改 target 清旧行），
-    # deleted → 行删。
-    from server.vault.orchestration.file_ops import apply_change
-
-    _w(vault_dir, "notes/other.md", "# 另一篇\n")
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    apply_change(db_conn, vault_dir, "index/errata/c1.md", "created")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-    _card(vault_dir, "index/errata/c1.md", "notes/other.md")   # 改 target
-    apply_change(db_conn, vault_dir, "index/errata/c1.md", "modified")
-    assert _rows(db_conn, "notes/test.md") == []
-    assert _rows(db_conn, "notes/other.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-    (vault_dir / "index/errata/c1.md").unlink()
-    apply_change(db_conn, vault_dir, "index/errata/c1.md", "deleted")
-    assert _rows(db_conn, "notes/other.md") == []
-
-
-def test_apply_change_card_moved_upserts_new_path(db_conn, vault_dir):
-    # file_ops moved 分支 sibling 钉（file_ops.py:194 站位）：卡改名 → 新路径
-    # 重抽，同槽键 (target, section) OR REPLACE 承接——旧 card_path 不残留。
-    # （Task 6 的 move 保鲜钩子是另一站位，不在本任务。）
-    from server.vault.orchestration.file_ops import apply_change
-
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    apply_change(db_conn, vault_dir, "index/errata/c1.md", "created")
-    (vault_dir / "index/errata/c1.md").rename(
-        vault_dir / "index/errata" / "c2.md")
-    apply_change(db_conn, vault_dir, "index/errata/c2.md", "moved",
-                 from_path="index/errata/c1.md")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c2.md", "2026-12-08", "## A")]
 
 
 # ── Task 4 生产线接线钉：_apply_errata 直改 → change_log 归因回环 ──────────
@@ -453,9 +67,11 @@ def test_production_errata_direct_edit_books_proposal_batch(vault_dir, db_conn,
 #
 # 勘误直改退役批（spec 2026-12-09）：文档自身即真相——propose → 人审 adopt →
 # executor _apply_errata 直改目标节；read_doc 不再内联注入勘误 verdict。本节钉
-# = 读面退役形态：errata_index 有行时 read_doc 照旧返回文档自身（无注入块、无
-# 锚降档标注、卡内容不进读面）；取代回显（横幅）不受扰；base grounding
-# （meta["paths"] = [目标文档]）保留，勘误卡 lift 退役（Task 5 节）。
+# = 读面退役形态：卡文件（历史只读区）在盘也不进读面，read_doc 照旧返回文档
+# 自身（无注入块、无锚降档标注、卡内容不进读面）；取代回显（横幅）不受扰；
+# base grounding（meta["paths"] = [目标文档]）保留，勘误卡 lift 退役（Task 5
+# 节）。T11 更新：errata_index 投影表已 drop——旧钉「勘误行在」前提消失，
+# 种行调用同批移除（盘上卡文件保留：历史区只读且惰性）。
 
 from server.agent.tools.read_doc import ReadDocTool
 from server.agent.tools.tool import ToolContext
@@ -485,13 +101,11 @@ DOC_TWO_SECTIONS = "# Doc\n\n## A\n\nold wrong value\n\n## B\n\nother content\n"
 
 
 def test_read_doc_returns_document_without_errata_injection(vault_dir, db_conn):
-    # T10 退役钉：勘误行在（卡在盘 + 投影行）→ read_doc 返回文档自身照旧——
-    # 无注入块（无「已确权勘误」声明行）、无锚降档标注、卡现行值不进读面；
-    # <content> 紧跟 File 头行（无取代声明 → 无横幅）。文档自身即真相。
+    # T10 退役钉：卡文件在盘（历史区）→ read_doc 返回文档自身照旧——无注入
+    # 块（无「已确权勘误」声明行）、无锚降档标注、卡内容不进读面；<content>
+    # 紧跟 File 头行（无取代声明 → 无横幅）。文档自身即真相。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
     out = _read(vault_dir, db_conn, "notes/doc.md")
     lines = out.splitlines()
     assert lines[1] == "<content>"                    # 无横幅、无注入块
@@ -504,39 +118,26 @@ def test_read_doc_returns_document_without_errata_injection(vault_dir, db_conn):
 def test_read_doc_supersession_banner_survives_retirement(vault_dir, db_conn):
     # 取代回显（横幅）不受勘误退役影响：File 头行 → 横幅 → <content>（形态
     # 不变）；横幅内勘误计数标记已退役（T13——display = 路径 + 取代标记）；
-    # 链上文档的勘误行不再触发任何内联注入（T10——正文即文档自身）。
+    # 链上文档的勘误不再触发任何内联注入（T10——正文即文档自身）。
     _w(vault_dir, "notes/new.md", "# New\n")
     _w(vault_dir, "notes/old.md",
        '---\nsuperseded_by: ["[[new.md]]"]\nsupersession_on: 2026-12-01\n---\n'
        "# Old\n\n## A\n\nlegacy content\n")
     insert_edge(db_conn, "notes/old.md", "notes/new.md", "2026-12-01")
     _card_file(vault_dir, "index/errata/c1.md", "notes/old.md", "## A")
-    upsert_errata(db_conn, "notes/old.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
     out = _read(vault_dir, db_conn, "notes/old.md")
     lines = out.splitlines()
     assert lines[0].startswith("File: notes/old.md (")
     # 横幅逐字来自 helper（echo_line + resolve_chain display），位置与形态不动；
-    # 计数标记已退役（T13）：链 display = 路径 + 取代端点标记，勘误行不进横幅。
+    # 计数标记已退役（T13）：链 display = 路径 + 取代端点标记，勘误不进横幅。
     assert lines[1] == ("[已被 notes/new.md 取代（2026-12-01）] "
                         "链：notes/old.md → notes/new.md（现行）")
-    assert "携带" not in lines[1]            # 计数标记退役（勘误行在也不贴）
+    assert "携带" not in lines[1]            # 计数标记退役（卡文件在盘也不贴）
     assert lines[2] == "<content>"
     # 退役形态：正文无注入块（声明行/卡内容不进 body）
     assert "已确权勘误，效力先于正文" not in out
     assert "现行：现行值 Y" not in out
     assert "legacy content" in out          # 文档自身照旧返回
-
-
-def test_read_doc_stale_errata_row_returns_document(vault_dir, db_conn):
-    # 退役形态：读面不再消费 errata_index——投影行陈旧（卡离线消亡、行未清）
-    # 时 read_doc 照旧返回文档自身，不炸（清行是重建批的职责，与读面无干）。
-    _w(vault_dir, "notes/doc.md", "# Doc\n\n## A\n\nbody\n")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/gone.md", None)
-    out = _read(vault_dir, db_conn, "notes/doc.md")
-    assert "已确权勘误" not in out
-    assert "body" in out
 
 
 def test_read_doc_unwired_conn_reads_document(vault_dir):
@@ -559,12 +160,10 @@ def test_read_doc_unwired_conn_reads_document(vault_dir):
 
 
 def test_read_doc_meta_paths_no_card_lift(vault_dir, db_conn):
-    # T10 退役钉：勘误行在 → meta.paths 仍 = [目标文档]——勘误卡 lift 已退
-    # （卡内容未进上下文 → 证据集不收）；base grounding（D9）保留。
+    # T10 退役钉：卡文件在盘（历史区）→ meta.paths 仍 = [目标文档]——勘误卡
+    # lift 已退（卡内容未进上下文 → 证据集不收）；base grounding（D9）保留。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
     tool = ReadDocTool()
     ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
     tool.call({"path": "notes/doc.md"}, ctx)
@@ -572,7 +171,7 @@ def test_read_doc_meta_paths_no_card_lift(vault_dir, db_conn):
 
 
 def test_read_doc_no_errata_meta_paths_unchanged(vault_dir, db_conn):
-    # 无勘误（conn 已接线但无行）→ meta.paths 保持原形态 [目标文档]——
+    # 无勘误（conn 已接线但无卡）→ meta.paths 保持原形态 [目标文档]——
     # 既有钉（test_recall_feedback::test_read_doc_meta_paths 等）不得回归。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     tool = ReadDocTool()
@@ -587,8 +186,6 @@ def test_read_doc_partial_read_meta_paths_base_only(vault_dir, db_conn):
     _w(vault_dir, "notes/doc.md",
        "# Doc\n\n## A\n\nold value\n\n## B\n\nother\n")
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
     tool = ReadDocTool()
     ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn)
     out = tool.call({"path": "notes/doc.md", "offset": 7, "limit": 2}, ctx)
@@ -646,14 +243,12 @@ def _install_fake_client(monkeypatch, streams):
 def test_read_doc_base_grounding_preserved_card_not_lifted(vault_dir, db_conn, monkeypatch):
     # 端到端钉（T10 退役形态）：read_doc 把目标文档路径 lift 进
     # agent.evidence_paths（D9 base grounding，既有机制不动）→ 文档引用
-    # grounded == in_evidence。勘误卡 lift 已退役：勘误行在，卡路径不进证据
-    # 集，引卡 ungrounded（卡内容未进上下文——诚实 grounding）。对照钉：未读
-    # 文档仍 ungrounded（grounding 有判别力，非全过 vacuous）。
+    # grounded == in_evidence。勘误卡 lift 已退役：卡文件在盘（历史区），卡
+    # 路径不进证据集，引卡 ungrounded（卡内容未进上下文——诚实 grounding）。
+    # 对照钉：未读文档仍 ungrounded（grounding 有判别力，非全过 vacuous）。
     _w(vault_dir, "notes/doc.md", DOC_TWO_SECTIONS)
     _w(vault_dir, "notes/other.md", "# Other\n\nunread content\n")
     _card_file(vault_dir, "index/errata/c1.md", "notes/doc.md", "## A")
-    upsert_errata(db_conn, "notes/doc.md", "## A",
-                  "index/errata/c1.md", "2026-12-08")
     streams = [
         _astream([_chunk(tool_calls=[
             _tc(0, id="c1", name="read_doc",
@@ -699,7 +294,8 @@ def test_read_doc_base_grounding_preserved_card_not_lifted(vault_dir, db_conn, m
 # 同批退役。Task 6 七钉（核心改写/正文保全/register 归因/递归安全/降格①②/
 # docstring 钉）随钩子退役。哨兵 §6.3 保鲜巡检兜底行与其钉留置 T16
 # （sentinel.md 退役）。注意区分：apply_change moved 分支「卡改名 → 新路径
-# 重抽」（errata_extract_file）是抽取触发器，T11 随批退役——非本钩子站位。
+# 重抽」（errata_extract_file）是抽取触发器，T11 已随批退役（函数随 errata.py
+# 删除）——非本钩子站位。
 
 from tests.conftest import simulate_consumer
 
@@ -709,66 +305,13 @@ from tests.conftest import simulate_consumer
 # 消费侧：取代链回显（resolve_chain display——三通道唯一 import 源）曾聚合旧
 # 节点勘误数（「携带 N 条已确权勘误」标记）——已随勘误卡退役（spec 2026-12-09
 # 直改退役批 §3.4-8）：display = 节点路径 + 取代端点标记，链回显只显路径。
-# 计数函数 count_errata_for_target 与其单测留置到 T11（errata_index drop）随
-# 函数同批退役。生产侧 = 闸②吸收核对义务文档化（义务存活、手段退役——
-# sentinel.md:47 同批改述「新文档处理」）。
+# 计数函数 count_errata_for_target 与其单测已随函数在 T11（errata_index drop）
+# 同批退役；链回显形态钉留 test_supersession_readside.py。生产侧 = 闸②吸收
+# 核对义务文档化（义务存活、手段退役——sentinel.md:47 同批改述「新文档处理」）。
 
 from pathlib import Path
 
-from server.vault.orchestration.supersession import resolve_chain
-
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_chain_echo_carries_no_errata_count(db_conn, vault_dir):
-    # T13 退役钉：旧节点勘误行在 → 链回显**不**再携计数标记（「携带 N 条已确
-    # 权勘误」随勘误卡退役，spec 2026-12-09 §3.4-8）——display = 路径 + 取代
-    # 端点标记；current 口径不动（原始路径）。勘误展示走修订历史面板（T14）。
-    _w(vault_dir, "old.md", "# Old\n")
-    _w(vault_dir, "new.md", "# New\n")
-    insert_edge(db_conn, "old.md", "new.md", "2026-12-01")
-    upsert_errata(db_conn, "old.md", "## A", "index/errata/c1.md", "2026-12-08")
-    upsert_errata(db_conn, "old.md", "## B", "index/errata/c2.md", "2026-12-08")
-    r = resolve_chain(db_conn, vault_dir, "old.md")
-    assert r["status"] == "ok"
-    assert r["display"] == "old.md → new.md（现行）"
-    assert "携带" not in r["display"]
-    assert r["current"] == ["new.md"]
-
-
-def test_chain_echo_dead_endpoint_card_not_counted(db_conn, vault_dir):
-    # 死端点卡纪律随计数退役（原评审 focus #5「死端点卡照计」不再适用）：
-    # 旧文档删、卡挂旧路径、勘误行在——边留表（D18），回显只显路径无计数。
-    _w(vault_dir, "new.md", "# New\n")
-    insert_edge(db_conn, "old.md", "new.md", "2026-12-01")   # old.md 不在盘
-    upsert_errata(db_conn, "old.md", "## A", "index/errata/c1.md", "2026-12-08")
-    r = resolve_chain(db_conn, vault_dir, "old.md")
-    assert r["display"] == "old.md → new.md（现行）"
-    assert "携带" not in r["display"]
-
-
-def test_chain_echo_no_errata_no_count(db_conn, vault_dir):
-    # 无勘误 → 不加计数行（现行为不变——Plan 1 读面钉同形态）。
-    _w(vault_dir, "old.md", "# Old\n")
-    _w(vault_dir, "new.md", "# New\n")
-    insert_edge(db_conn, "old.md", "new.md", "2026-12-01")
-    r = resolve_chain(db_conn, vault_dir, "old.md")
-    assert r["display"] == "old.md → new.md（现行）"
-
-
-def test_chain_echo_multi_hop_pure_path(db_conn, vault_dir):
-    # T13 退役钉：多跳链中间节点同为旧节点（边源）——勘误行在也不改 display，
-    # 链回显 = 纯路径 + 端点标记（计数标记已退役，原「聚合口径 = 链上全部被
-    # 取代节点」随 §6.4 消费面退役）。
-    _w(vault_dir, "a.md", "# A\n")
-    _w(vault_dir, "b.md", "# B\n")
-    _w(vault_dir, "c.md", "# C\n")
-    insert_edge(db_conn, "a.md", "b.md", "2026-12-01")
-    insert_edge(db_conn, "b.md", "c.md", "2026-12-02")
-    upsert_errata(db_conn, "b.md", "## A", "index/errata/c1.md", "2026-12-08")
-    r = resolve_chain(db_conn, vault_dir, "a.md")
-    assert r["display"] == "a.md → b.md → c.md（现行）"
-    assert "携带" not in r["display"]
 
 
 def test_absorption_obligation_documented():
