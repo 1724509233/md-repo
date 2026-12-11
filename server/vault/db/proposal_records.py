@@ -162,6 +162,28 @@ def get_proposal_rows_by_run(
     ).fetchall()
 
 
+def get_errata_revision_rows(conn: sqlite3.Connection):
+    """``proposals`` rows of type ``errata`` in the TERMINAL revision states
+    (``applied`` / ``repo_pending``), id order — the revision-history read
+    face (spec 2026-12-09 §5 开问 4, plan 2026-12-10 T14): the errata card
+    view is retired; the web revision-history panel reads the authoritative
+    ledger (proposals + change_log via ``get_change_log_rows_by_batches``),
+    never the retired ``errata_index`` projection.
+
+    Status gate rationale: a revision-history entry = a revision that
+    HAPPENED (applied; repo_pending = revision queued for the repository
+    mirror — zero vault writes but the audit row is real). Non-terminal
+    states (pending/awaiting_review/conflict/rejected/expired/malformed) are
+    queue states, not history — they belong to the proposals page. Target
+    matching (payload JSON) and the change_log join stay in the caller (the
+    route layer shapes the response); lock-free like the rest of the read
+    face."""
+    return conn.execute(
+        "SELECT * FROM proposals WHERE type = 'errata' "
+        "AND status IN ('applied', 'repo_pending') ORDER BY id"
+    ).fetchall()
+
+
 def get_transition_rows_for_ids(ledger_conn: sqlite3.Connection, ids):
     """Transitions for many proposal ids (ts order)."""
     marks = ",".join("?" * len(ids))

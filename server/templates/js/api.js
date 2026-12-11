@@ -30,12 +30,13 @@ export const api = {
     return res.json()
   },
 
-  /** GET /api/errata?path= — 文档定向勘误卡（spec 2026-12-04 §7：定向读面，
-   *  不暴露目录浏览）；{errata: [{section, errata_on, card_path, verdict}]}，
-   *  (section, card_path) 升序；卡离盘的行后端已跳过；无勘误 → 空数组；
-   *  path 非法 400。「每次要数据」型：ok-check 直取（非树缓存语义——无 ETag，
-   *  每次 openDoc 现取，载荷小）。 */
-  async getErrata(path) {
+  /** GET /api/errata?path= — 文档修订历史（spec 2026-12-09 §5 开问 4：卡视图
+   *  退役，端点留壳改造为只读修订时间线；路径不变，函数名随语义）；定向读面，
+   *  不暴露目录浏览。{revisions: [{id, date, ts, section, summary, status}]}，
+   *  倒序（端点定序）；status ∈ applied/repo_pending；无修订 → 空数组（前端
+   *  零面板）；path 非法 400。「每次要数据」型：ok-check 直取（非树缓存语义——
+   *  无 ETag，每次 openDoc 现取，载荷小）。 */
+  async getRevisions(path) {
     const res = await fetch('/api/errata?path=' + encodeURIComponent(path))
     if (!res.ok) throw new Error(`GET /api/errata → ${res.status}`)
     return res.json()

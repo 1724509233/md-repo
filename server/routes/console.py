@@ -342,54 +342,104 @@ def register(app, ctx) -> None:
 
     @app.get("/api/errata")
     async def get_errata(path: str | None = None) -> dict:
-        """Errata for ONE target document (spec 2026-12-04 §7, web 消费面).
+        """Revision history for ONE target document (spec 2026-12-09 §5 开问 4
+        留壳改造, plan 2026-12-10 T14 — the errata card view is retired; the
+        route + panel shell stay as the read-only revision-history face).
 
-        定向读面硬约束（§7）：``path`` 必填（缺失 → 400）——无列表/浏览模式，
-        不接受任何「返回全部卡」形态（不提前替机器区三件套第 3 条做决定）。
-        读面刻意全库（红线 5）：机器区文档作为 target 不特判——路径守卫只拦
-        ``.trash``/``.sync`` 首段与穿越形态（safe_rel_path，照 get_doc）。
+        定向读面硬约束（沿 2026-12-04 §7）：``path`` 必填（缺失 → 400）——
+        无列表/浏览模式。读面刻意全库（红线 5）：机器区文档作为 target 不
+        特判——路径守卫只拦 ``.trash``/``.sync`` 首段与穿越形态
+        （safe_rel_path，照 get_doc）。
 
-        响应契约 v2（前端线按此编码）::
+        数据源 = 权威双域（**不读 errata_index**——该表随卡模型退役）：
+        proposals（ledger_conn，type=errata，终态 {applied, repo_pending}）
+        + change_log（db_conn，batch_id=``proposal:<id>``——T4 register 归因，
+        裁决 4：run_id 已在提案行上）。
 
-            {"errata": [{"section": str, "errata_on": str | null,
-                         "card_path": str, "verdict": [str, ...],
-                         "body": str}]}
+        响应契约 v3（前端线按此编码）::
 
-        verdict = 共享底座 ``errata_verdict_lines``（卡「## 裁决」节非空行，
-        Plan 3 §7 折叠面板措辞底座）；body = 卡全文（剥首个 frontmatter 块，
-        正文 ``---`` hr 不动——面板直接展示卡内容：裁决 + 矛盾摘录/证据附录，
-        spec §6.2「卡正文保留引文摘录供人工核对锚漂移」）。两值经
-        ``errata_card_view`` 同卡同读；卡不在盘/不可读 → 整行跳过（fail-open
-        ——投影行可能陈旧，循 read_doc 注入同语义；verdict/body 同缺，无半行）。
-        ``errata_on`` NULL → null（绝不造日期）。表不承诺次序 →
-        (section, card_path) 升序确定输出（循 read_doc 注入排序契约）。
-        无勘误 → ``{"errata": []}``。
+            {"revisions": [{"id": int, "date": str, "ts": float,
+                            "section": str, "summary": str, "status": str}]}
+
+        倒序时间线：(ts, id) 降序（表不承诺次序 → 端点定序）。``date`` =
+        YYYY-MM-DD（服务端本地时区，Q5）；``ts`` = epoch 秒——applied 取
+        change_log 落行 ts（同 batch 多行取最晚）；repo_pending（零写，无行）
+        与行缺失回退取 proposals.updated_at（账龄可见的数据基础，绝不造日期）。
+        ``section`` = payload 节标识经 ``norm_heading_text`` 归一（「## A」/
+        面包屑 → heading 文本）；``summary`` = ``display_title`` 链（title →
+        justification 首行 → type）。payload 不可解析 / target 不符 → 整行
+        跳过（fail-open——循旧卡行跳过语义）。目标文档一概不读（账本面）。
+        无修订 → ``{"revisions": []}``（前端零面板）。
         """
-        from ..vault.db.errata_sql import errata_for_target
-        from ..vault.orchestration.errata import errata_card_view
+        from datetime import datetime
+
+        from ..services.proposals import display_title
+        from ..vault.db.proposal_records import (
+            get_change_log_rows_by_batches,
+            get_errata_revision_rows,
+        )
+        from ..vault.orchestration.errata import norm_heading_text
 
         if path is None:
             raise HTTPException(status_code=400, detail="path required")
         rel = _safe_rel_path(path)
         if rel is None:
             raise HTTPException(status_code=400, detail="invalid path")
-        rows = sorted(
-            errata_for_target(ctx.db_conn, rel.as_posix()),
-            key=lambda r: (r["section"], r["card_path"]),
-        )
-        errata: list[dict] = []
-        for row in rows:
-            view = errata_card_view(ctx.vault_dir, row["card_path"])
-            if view is None:
-                continue   # 卡不在盘/不可读：投影行可能陈旧，整行跳过（fail-open）
-            errata.append({
-                "section": row["section"],
-                "errata_on": row["errata_on"],
-                "card_path": row["card_path"],
-                "verdict": view["verdict"],
-                "body": view["body"],
+        target = rel.as_posix()
+
+        # 终态勘误提案 → target 匹配（payload 自由形态经 safe_rel_path 归一后
+        # 字节比对——循旧 errata_index target_path 口径）；坏 payload 整行跳过。
+        candidates: list[tuple] = []
+        by_batch: dict[str, int] = {}
+        for row in get_errata_revision_rows(ctx.ledger_conn):
+            raw_payload = row["payload"]
+            if not raw_payload:
+                continue
+            try:
+                payload = json.loads(raw_payload)
+            except (json.JSONDecodeError, TypeError):
+                continue                      # 不可解析：整行跳过（fail-open）
+            if not isinstance(payload, dict):
+                continue
+            tgt = payload.get("target")
+            if not isinstance(tgt, str):
+                continue
+            rel_target = _safe_rel_path(tgt)
+            if rel_target is None or rel_target.as_posix() != target:
+                continue                      # 他文档的修订，不入本时间线
+            candidates.append((row, payload))
+            by_batch[f"proposal:{row['id']}"] = row["id"]
+
+        # change_log 落行归因（batch_id=proposal:<id>）：同 batch 多行取最晚 ts。
+        change_ts: dict[int, float] = {}
+        if by_batch:
+            for crow in get_change_log_rows_by_batches(
+                    ctx.db_conn, list(by_batch)):
+                pid = by_batch.get(crow["batch_id"])
+                if pid is None:
+                    continue
+                cur = change_ts.get(pid)
+                if cur is None or crow["ts"] > cur:
+                    change_ts[pid] = crow["ts"]
+
+        revisions: list[dict] = []
+        for row, payload in candidates:
+            ts = change_ts.get(row["id"], row["updated_at"])
+            section = payload.get("section")
+            revisions.append({
+                "id": row["id"],
+                "date": datetime.fromtimestamp(ts).strftime("%Y-%m-%d"),
+                "ts": ts,
+                "section": norm_heading_text(section) if isinstance(section, str) else "",
+                "summary": display_title({
+                    "title": row["title"],
+                    "justification": row["justification"],
+                    "type": row["type"],
+                }),
+                "status": row["status"],
             })
-        return {"errata": errata}
+        revisions.sort(key=lambda it: (it["ts"], it["id"]), reverse=True)
+        return {"revisions": revisions}
 
     @app.get("/api/docs/{path:path}")
     async def get_doc(path: str) -> PlainTextResponse:

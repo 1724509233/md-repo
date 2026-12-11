@@ -1,185 +1,88 @@
-/* errataPanel.js — 勘误折叠面板：web 定向读面注入（spec 2026-12-04 §6.2/§7）。
+/* errataPanel.js — 修订历史面板（web 消费面，spec 2026-12-09 §5 开问 4 留壳改造）。
  *
- * web 消费面 = 文档视图在对应标题后渲染折叠面板（read_doc 内联注入是读面；本模块
- * 是其 web chrome 化，语义对齐 read_doc.py 的 _norm_heading_text / 注入块措辞 /
- * 锚失效降档——搬语义不搬函数名：JS 原生串操作，禁 Python 串 API）。
+ * 卡视图退役（plan 2026-12-10 T14）：面板壳保留（<details class="errata-panel">，
+ * 黄铜左沿 + summary 折叠头，默认折叠），内容改造为**只读修订时间线**——数据源 =
+ * 端点 GET /api/errata（proposals + change_log 权威源，非 errata_index）。
+ * 旧卡模型的按节散布注入 / 锚匹配 / 卡 body 渲染 / 卡侧回程 chip 全数随卡退役。
+ *
+ * 注入位 = **文首**（裁决 C）：首个标题（h1–h6 文档序）后、正文内容前；无标题 →
+ * 文首（afterbegin）。单面板/文档（旧模型 = 按节多面板）。
  *
  * 注入时机：预览 DOM 后处理（renderMarkdown+DOMPurify 之后、writeSrcLineMapping
  * 之后——面板在顶层 token 计数之外，选区→源码映射 / TOC / 块选中零扰；面板自身
  * 无 data-src-line → 不参与 ✎ 落位）。
  *
- * v2（二轮修订，用户反馈）：面板 = 自含内容——body（卡 frontmatter 之后的 raw
- * markdown，契约 v2 新字段）经调用方 renderBody 渲染注入 details 体；body 空 →
- * 回退 verdict 行（v1 形态，兼容后端未落 body 字段期）。链接语境 = 卡目录：
- * baseDir = dirOf(card_path)（卡居 index/errata/，相对链接按卡语境解析；wikilink
- * 依 vaultLinks 口径恒根相对，与当前文档无关）。
- * 「勘误卡」跳转指针已撤（跳卡回不来的死路，二轮反馈）——回程由卡侧 doc-head
- * chip 承接（app.js errataCard + 本模块 isErrataCardPath / parseErrataCardMeta /
- * normHeadingText）。
+ * XSS 纪律：面板 = 纯 chrome + 机械字段（date/section/summary/status 皆端点
+ * 投影值，summary 溯源提案 title/justification = 用户可控源）——动态值一律
+ * escapeHtml，本模块零裸插值零 innerHTML。唯一链接 = #id → #prop/<id>（提案页
+ * 深链，原生 hash 导航零 JS 依赖——app.js hashchange 已承接 #prop/ 族）；href
+ * 只认整数 id（Number.isInteger 门，恶意 id 串零链接产出）。
  *
- * XSS：body 来自 vault 卡文件（用户可控源）→ 只经 renderBody 安全链（EditorPane
- * 接线 = renderMarkdown，marked+DOMPurify 与正文同链），本模块零裸插值零 innerHTML；
- * chrome 与兜底面（section/errata_on/verdict）一律 escapeHtml。面板体标题的
- * id/data-line 注入后剥除（renderMarkdown sec-N 编号每篇重置——不剥则与正文编号
- * 相撞，TOC/锚点 querySelector 按文档序误命中；.errata-panel 标题另经 TOC 构建
- * 与文本兜底扫描排除，见 toc.js）。
- *
- * 卡侧检测（chip 消费面，display-only）：isErrataCardPath（路径门）+
- * parseErrataCardMeta（frontmatter target/section/errata_on 机械解析——卡 =
- * 框架机器写入、身份字段机器保鲜，形态稳定；解析失败/无 target → null = 无 chip）。
+ *  display-only：零 fetch、零 api import（数据经调用方注入参数到达）。
  */
 
 import { escapeHtml } from './markdown.js'
-import { dirOf } from './vaultLinks.js'
 
-// ATX heading 前缀（read_doc._HEADING_RE `^(#{1,6})\s+(.+)$` 同款形态；`.` 不跨行
-// → [^\n]）。section 值自由形态：heading 行形 "## A"、裸文本 "A"、面包屑
-// "A > B"（segments heading_path 形态，spec §6.1）→ 剥前缀、取最深段。
-const RE_HEADING_PREFIX = /^(#{1,6})\s+([^\n]+)$/
-
-// 卡 frontmatter 身份键（target/section = chip 落点对；errata_on 进 title 提示）。
-// 行首键（缩进行不算 frontmatter 顶层键——markdown.js FM_KEY_RE 同口径）；
-// 值 = 同行余部（带/不带引号皆收，成对引号剥除——parseFrontmatter 标量同规则）。
-const RE_CARD_KEY = /^(target|section|errata_on):[ \t]*(.*)$/
-
-/**
- * heading / section 值 → 归一 heading 文本（机械精确比对，不模糊）——语义对齐
- * read_doc._norm_heading_text（Python 侧）：去首尾空白 → 剥 ATX 前缀 → 取面包屑
- * 最深段（" > " 分割末段）。两侧（section 声明 / 渲染标题 textContent）经同一
- * 函数归一，形态收敛同串（heading 名自带 " > " 时两侧同取最深段，亦收敛）。
- * @param {unknown} raw
- * @returns {string}
- */
-export function normHeadingText(raw) {
-  let text = String(raw == null ? '' : raw).trim()
-  const m = text.match(RE_HEADING_PREFIX)
-  if (m) text = m[2].trim()
-  const i = text.lastIndexOf(' > ')
-  return (i < 0 ? text : text.slice(i + 3)).trim()
+// 全时间戳（tooltip，Q5：date 显 YYYY-MM-DD、title 挂全时刻）：本地时区
+// YYYY-MM-DD HH:MM:SS（LAN 单机口径，服务端/浏览器同时区）。ts 非有限正数 →
+// ''（调用方降格无 title——绝不造时间）。
+function fmtFullTs(ts) {
+  if (typeof ts !== 'number' || !isFinite(ts) || ts <= 0) return ''
+  const d = new Date(ts * 1000)
+  if (isNaN(d.getTime())) return ''
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+    `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
 /**
- * 勘误卡路径门：首段 index（大小写不敏感）+ 次段 errata（字面、大小写敏感）+
- * ≥3 段——与后端 errata._is_errata_card 路径形态同构（彼处另有 .md 门；本侧
- * 内容门交给 parseErrataCardMeta 的 frontmatter 解析）。深层同名目录是用户内容
- * （房规：仅首段命中）；反斜杠归一（machineZone.js 家族口径）。
- * @param {unknown} path
- * @returns {boolean}
- */
-export function isErrataCardPath(path) {
-  const segs = String(path || '').replace(/\\/g, '/').split('/')
-  return segs.length > 2 && segs[0].toLowerCase() === 'index' && segs[1] === 'errata'
-}
-
-/**
- * 卡 frontmatter → {target, section, on}（机械精确，零 YAML 语义）：首个 `---`
- * 行开头 → 闭合 `---` 行，块内行首身份键；成对引号值剥引号（单/双）。
- * 无块 / 未闭合 / 无 target（或空值）→ null（未关联卡/解析失败 → chip 侧
- * 优雅降级无 chip，零报错）。键重复 → 后值 wins（机械，不裁决）。
- * @param {unknown} raw - 卡全文（raw 含 --- 块；get_doc 原样返回）
- * @returns {{target: string, section: string, on: string}|null}
- */
-export function parseErrataCardMeta(raw) {
-  if (typeof raw !== 'string') return null
-  const lines = raw.split(/\r\n|\r|\n/)
-  if (lines[0].trim() !== '---') return null
-  let close = -1
-  for (let i = 1; i < lines.length; i++) {
-    if (lines[i].trim() === '---') { close = i; break }
-  }
-  if (close < 0) return null
-  let target = '', section = '', on = ''
-  for (let i = 1; i < close; i++) {
-    const m = lines[i].match(RE_CARD_KEY)
-    if (!m) continue
-    let v = m[2].trim()
-    if (v.length >= 2 && ((v[0] === '"' && v.endsWith('"')) || (v[0] === "'" && v.endsWith("'")))) {
-      v = v.slice(1, -1).trim()
-    }
-    if (m[1] === 'target') target = v
-    else if (m[1] === 'section') section = v
-    else on = v
-  }
-  if (!target) return null   // 无 target = 未关联卡 → 无 chip（spec §6.1 warn+skip 同语义）
-  return { target, section, on }
-}
-
-/**
- * 渲染后预览 DOM 中找 section 的锚标题：文档序扫 h1–h6，两侧归一后机械比对，
- * 同名首个 wins（确定性，对齐读侧）。面板体内标题不做锚（卡内容 ≠ 文档节——
- * 同锚多卡叠放时先注入面板的标题不得劫持后卡的锚匹配）。空 section（文档级
- * 勘误）→ null（本无锚可声明，调用方落文末且无标注）；找不到 → null（锚未
- * 定位，节改名/删除）。
- * @param {HTMLElement} container - 预览 v-html 内层元素
- * @param {string} section - errata 行的 section 声明
- * @returns {HTMLElement|null}
- */
-export function findSectionHeading(container, section) {
-  const want = normHeadingText(section)
-  if (!want) return null
-  const heads = container.querySelectorAll('h1, h2, h3, h4, h5, h6')
-  for (const h of heads) {
-    // 面板体标题排除（closest 缺失的 stub 容器直通——node 探针无 DOM closest）
-    if (h.closest && h.closest('.errata-panel')) continue
-    if (normHeadingText(h.textContent) === want) return h
-  }
-  return null
-}
-
-/**
- * 构建单面板 HTML。动态值安全纪律：chrome 面（section/errata_on/verdict 兜底）
- * 全 escapeHtml（vault 卡文件用户可控源）；body 面 = 调用方 renderBody 输出
- * （安全链渲染产物，本模块不裸插值）。
- * 形态：原生 details/summary = 默认折叠（无 open 属性）+ 零 JS + 可访问。
- * 头 = 「⚠️ 已确权勘误（效力先于正文）」+ 节名/锚降档标注 + 日期（null →
- * 「日期未知」，spec §5/§7 降格文案，绝不造日期）；体 = 卡全文（body 渲染
- * 落点，v2 自含）或 verdict 行兜底（v1 形态）；尾 = 无（v2 撤卡跳转指针）。
- * @param {{section?: string, errata_on?: string|null, card_path?: string, verdict?: string[], body?: string}} entry
- * @param {boolean} anchored - 锚命中标题；false + 非空 section = 锚未定位（落文末
- *   + 标注），false + 空 section = 文档级勘误（落文末、无标注）
- * @param {{files?: Array<{path:string}>|null, renderBody?: function}} [env] -
- *   渲染环境：renderBody(bodyText, ctx) → 安全 HTML，ctx = {baseDir: 卡目录,
- *   files}（链接语境按卡——baseDir = dirOf(card_path)）；缺 env / body 空 /
- *   renderBody 空输出 → verdict 行兜底
+ * 单条目 HTML（时间线行）：左圆点 + 右内容（meta 行 + 一行摘要）。
+ * meta 行 = date · 节「X」· #id（+ repo_pending 弱徽标「待仓库修订」，Q4）；
+ * 降格三态（绝不造值）：date 缺 → 「日期未知」；section 缺 → 无节 chip；
+ * id 非整数 → 无链接。tooltip = 全时间戳（fmtFullTs，Q5）。
+ * @param {unknown} rev - 端点 revisions 条目
  * @returns {string} 安全 HTML
  */
-export function buildErrataPanelHtml(entry, anchored, env) {
-  const e = (entry && typeof entry === 'object') ? entry : {}
-  const section = typeof e.section === 'string' ? e.section.trim() : ''
-  const on = typeof e.errata_on === 'string' ? e.errata_on.trim() : ''
-  const verdict = Array.isArray(e.verdict) ? e.verdict : []
-  const card = typeof e.card_path === 'string' ? e.card_path.trim() : ''
-  const chips = []
-  if (section && !anchored) {
-    // 锚降档标注（read_doc 措辞的 web chrome 化：「注入文末」降为面板落位本身）
-    chips.push(`<span class="errata-miss">锚点未定位——节 "${escapeHtml(section)}" 已改名或删除</span>`)
-  } else if (section) {
-    chips.push(`<span class="errata-sec">节「${escapeHtml(section)}」</span>`)
-  }
-  chips.push(`<span class="errata-date">${on ? escapeHtml(on) : '日期未知'}</span>`)
-  // 体路由（v2）：body 非空 → renderBody 安全链渲染（卡语境 ctx）；空/缺 →
-  // verdict 行兜底（保行结构，卡裁决节文本照读不加工；兼容后端未落 body 字段期）。
-  const envObj = (env && typeof env === 'object') ? env : {}
-  const bodyText = typeof e.body === 'string' ? e.body : ''
-  let rendered = ''
-  if (bodyText.trim() && typeof envObj.renderBody === 'function') {
-    const out = envObj.renderBody(bodyText, {
-      baseDir: dirOf(card),
-      files: Array.isArray(envObj.files) ? envObj.files : null,
-    })
-    if (typeof out === 'string' && out.trim()) rendered = out
-  }
-  const body = rendered
-    ? '<div class="errata-md">' + rendered + '</div>'
-    : (verdict.length
-      ? '<div class="errata-body">' +
-        verdict.map(v => `<p class="errata-vline">${escapeHtml(v)}</p>`).join('') +
-        '</div>'
-      : '')
+function revItemHtml(rev) {
+  const r = (rev && typeof rev === 'object') ? rev : {}
+  const date = typeof r.date === 'string' ? r.date.trim() : ''
+  const section = typeof r.section === 'string' ? r.section.trim() : ''
+  const summary = typeof r.summary === 'string' ? r.summary.trim() : ''
+  const id = Number.isInteger(r.id) ? r.id : null
+  const meta = [`<span class="rev-date">${date ? escapeHtml(date) : '日期未知'}</span>`]
+  if (section) meta.push(`<span class="rev-sec">节「${escapeHtml(section)}」</span>`)
+  if (id !== null) meta.push(`<a class="rev-id" href="#prop/${id}">#${id}</a>`)
+  const badge = r.status === 'repo_pending'
+    ? '<span class="rev-badge">待仓库修订</span>'
+    : ''
+  const full = fmtFullTs(r.ts)
+  const titleAttr = full ? ` title="${escapeHtml(full)}"` : ''
+  return '<div class="rev-item">' +
+    '<span class="rev-dot" aria-hidden="true"></span>' +
+    '<div class="rev-main">' +
+    `<div class="rev-meta"${titleAttr}>${meta.join(' · ')}${badge ? ' ' + badge : ''}</div>` +
+    (summary ? `<div class="rev-sum">${escapeHtml(summary)}</div>` : '') +
+    '</div></div>'
+}
+
+/**
+ * 构建修订历史面板 HTML（单面板合并时间线，裁决 C/Q2）。
+ * 形态：原生 details/summary = 默认折叠（无 open 属性）+ 零 JS + 可访问。
+ * 头 = chev ▸ + 「修订历史」+ 「· N 条」；体 = 倒序时间线（端点定序，消费方
+ * 不重排）。空列表/非数组 → 空串（零面板——「无修订 → 不注入」语义的构造面）。
+ * @param {unknown} revisions - 端点 {revisions:[...]} 的数组（倒序）
+ * @returns {string} 安全 HTML（空 = 不注入）
+ */
+export function buildRevisionPanelHtml(revisions) {
+  const list = Array.isArray(revisions) ? revisions : []
+  if (!list.length) return ''
+  const items = list.map(revItemHtml).join('')
   return '<details class="errata-panel">' +
     '<summary class="errata-head"><span class="errata-chev" aria-hidden="true">▸</span>' +
-    '<span class="errata-decl">⚠️ 已确权勘误（效力先于正文）</span>' +
-    chips.join('') + '</summary>' + body + '</details>'
+    '<span class="rev-title">修订历史</span>' +
+    `<span class="rev-count">· ${list.length} 条</span></summary>` +
+    '<div class="rev-list">' + items + '</div>' +
+    '</details>'
 }
 
 /**
@@ -194,47 +97,22 @@ export function clearErrataPanels(container) {
 }
 
 /**
- * 剥面板体标题的 sec-N id / data-line（DOM 精确摘除，非串正则——body 代码段
- * 可含字面 `id="sec-N"` 文本，正则会误伤正文）。renderMarkdown 编号每篇重置：
- * 不剥则与正文标题编号相撞（TOC/锚点 querySelector('#sec-N') 按文档序命中，
- * 面板标题可能劫持正文锚）；data-line 指向卡文件行号，对正文编辑态无意义。
- * @param {Element|null} panel - 刚注入的 details 元素
- */
-function stripPanelHeadingIds(panel) {
-  if (!panel || typeof panel.querySelectorAll !== 'function') return
-  panel.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach(h => {
-    if (typeof h.removeAttribute === 'function') {
-      h.removeAttribute('id')
-      h.removeAttribute('data-line')
-    }
-  })
-}
-
-/**
- * 注入面板：锚命中 → 对应标题后（同锚多卡按 errata 序叠放）；未命中/文档级 →
- * 文末（容器尾，errata 序）。数组序 = 后端 (section, card_path) 升序，消费方
- * 不重排（契约：表不承诺次序，端点已定序）。注入即剥面板体标题 id/data-line
- * （stripPanelHeadingIds，见彼注）。
+ * 注入修订历史面板（裁决 C 文首）：首个标题（h1–h6 文档序）后 afterend；
+ * 无标题 → 文首 afterbegin。空列表/非数组 → 零注入零 DOM 触碰（早退在
+ * querySelector 前——「无修订 → 不注入面板」的干净语义）。单面板：旧卡模型
+ * 的按节多面板注入随卡退役。
  * @param {HTMLElement} container - 预览 v-html 内层元素
- * @param {Array<{section?: string, errata_on?: string|null, card_path?: string, verdict?: string[], body?: string}>} errata
- * @param {{files?: Array<{path:string}>|null, renderBody?: function}} [env] - 渲染环境（透传 buildErrataPanelHtml）
+ * @param {Array<{id?: number, date?: string, ts?: number, section?: string,
+ *               summary?: string, status?: string}>} revisions - 倒序时间线
  */
-export function injectErrataPanels(container, errata, env) {
-  if (!container || !Array.isArray(errata) || !errata.length) return
-  const tails = new Map()   // 锚标题 → 最后注入的面板（同锚叠放保序）
-  for (const e of errata) {
-    const section = (e && typeof e.section === 'string') ? e.section : ''
-    const anchor = findSectionHeading(container, section)
-    const html = buildErrataPanelHtml(e, !!anchor, env)
-    if (anchor) {
-      const prev = tails.get(anchor) || anchor
-      prev.insertAdjacentHTML('afterend', html)
-      const panel = prev.nextElementSibling || null
-      stripPanelHeadingIds(panel)
-      tails.set(anchor, panel || prev)
-    } else {
-      container.insertAdjacentHTML('beforeend', html)
-      stripPanelHeadingIds(container.lastElementChild)
-    }
+export function injectRevisionPanel(container, revisions) {
+  if (!container || !Array.isArray(revisions) || !revisions.length) return
+  const html = buildRevisionPanelHtml(revisions)
+  if (!html) return
+  const first = container.querySelector('h1, h2, h3, h4, h5, h6')
+  if (first) {
+    first.insertAdjacentHTML('afterend', html)
+  } else {
+    container.insertAdjacentHTML('afterbegin', html)
   }
 }
