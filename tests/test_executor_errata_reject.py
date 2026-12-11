@@ -7,8 +7,9 @@ template / illegal-stem park) retire with the card model (controller ruling
 10 — ``_merge_errata`` → ``_apply_errata``; direct edit replaces card
 materialization). What remains at the executor level:
 
-- native·hit·stable → ``applied``: the revision lands in the target document
-  itself; ``index/errata/`` zero materialization.
+- native·hit·stable → ``merged``: the revision lands in the target document
+  itself; ``index/errata/`` zero materialization. (applied merged into
+  merged — spec 2026-12-11 §3.6 shared landed terminal.)
 - native·drift → ``conflict`` (zero writes, human re-review queue).
 - mirror (pin subtree) → ``repo_pending`` (zero writes, repo-side queue).
 - structural defects (old-form payload / missing payload) → ``failed`` park
@@ -16,7 +17,7 @@ materialization). What remains at the executor level:
 - non-str ``section_revised`` → ``conflict`` (ruling 6 — the schema's
   _nonblank gate is type-lax; the executor type-checks, never blind-applies).
 - summary counting: ``merged`` books every record processed to a non-error
-  outcome (applied/repo_pending/conflict included — the outcome status lives
+  outcome (merged/repo_pending/conflict included — the outcome status lives
   on the record; ``errors`` stays the anomaly channel).
 """
 from __future__ import annotations
@@ -70,13 +71,13 @@ def _n_snapshots(ledger_conn) -> int:
         "SELECT COUNT(*) FROM snapshots").fetchone()[0]
 
 
-# ── native: applied lands in the document itself ──────────────────────────
+# ── native: merged lands in the document itself ──────────────────────────
 
-def test_errata_native_applied_via_run_executor(vault_dir, ledger_conn):
-    """Native·hit·stable → the executor advances adopted→applied and the
+def test_errata_native_merged_via_run_executor(vault_dir, ledger_conn):
+    """Native·hit·stable → the executor advances adopted→merged and the
     revision lands in the target document (direct edit — the read faces see
-    truth on landing). The card layer is retired: index/errata/ zero
-    materialization."""
+    truth on landing; applied merged into merged, spec 2026-12-11 §3.6).
+    The card layer is retired: index/errata/ zero materialization."""
     (vault_dir / "notes" / "test.md").write_bytes(
         b"# Test note\n\n## A\n\nX is A.\n")
     rec = _adopted_errata(vault_dir, ledger_conn, _valid_payload())
@@ -89,7 +90,7 @@ def test_errata_native_applied_via_run_executor(vault_dir, ledger_conn):
     assert "X is A." not in text
     assert not (vault_dir / "index" / "errata").exists()
     p = proposals.record(ledger_conn, rec["id"])
-    assert p["status"] == "applied"
+    assert p["status"] == "merged"
 
 
 # ── native: drift → conflict, zero writes ─────────────────────────────────

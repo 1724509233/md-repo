@@ -439,7 +439,7 @@ def test_production_errata_direct_edit_books_proposal_batch(vault_dir, db_conn,
         "source_refs": ["notes/test.md"], "actor": "proofreader",
         "run_id": "batch-test",
     })
-    assert out == "applied"
+    assert out == "merged"
     # 逐字节：revised 自带尾换行 → 其空行元素插在周围空行之前（裁决 7）。
     assert (vault_dir / "notes/test.md").read_bytes() == (
         "# Test\n\n## A\n\nnew body\n\n".encode("utf-8"))

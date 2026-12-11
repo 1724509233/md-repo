@@ -18,7 +18,10 @@ One cycle (:func:`run_executor`):
    never silently sinks (spec 2026-12-09 §3.2-2b/§3.6, Review Focus #5).
 5. Return ``{"merged": n, "expired": n, "errors": [str, ...],
    "repo_pending_applied": n, "repo_pending_candidates": n,
-   "repo_pending_aged": n}``.
+   "repo_pending_aged": n}``. The ``repo_pending_applied`` key counts
+   repo_pending→merged backflow closes — the key NAME is kept for the
+   metrics consumers (applied merged into merged, spec 2026-12-11 §3.6;
+   no rename).
 
 Handler coverage (v2 verb table, spec §四):
 
@@ -32,14 +35,15 @@ Handler coverage (v2 verb table, spec §四):
   existence, advisory title frame, never merged into user notes).
 - ``errata`` — direct edit of the target document's section (spec
   2026-12-09-errata-direct-edit §3.2): the handler RETURNS the outcome
-  status — ``applied`` (native hit + stable: section replaced whole,
-  snapshot + register-before-write + finalize) / ``repo_pending`` (mirror
-  zone — pin subtree ∪ frontmatter fallback: zero vault writes, repo-side
-  revision queue) / ``conflict`` (miss / ambiguity / drifted section_current
-  / TOCTOU / non-str section_revised: zero writes, human re-review).
-  run_executor advances adopted → that status (two-stage mapping, §3.6).
-  The card machinery (index/errata/ materialization, slot probe,
-  frontmatter 法源) is retired with the model.
+  status — ``merged`` (native hit + stable: section replaced whole,
+  snapshot + register-before-write + finalize; applied merged into
+  merged, spec 2026-12-11 §3.6 shared landed terminal) / ``repo_pending``
+  (mirror zone — pin subtree ∪ frontmatter fallback: zero vault writes,
+  repo-side revision queue) / ``conflict`` (miss / ambiguity / drifted
+  section_current / TOCTOU / non-str section_revised: zero writes, human
+  re-review). run_executor advances adopted → that status (two-stage
+  mapping, §3.6). The card machinery (index/errata/ materialization, slot
+  probe, frontmatter 法源) is retired with the model.
 - ``reminder`` — no-op merge (D5, spec 2026-11-26 §3.5: adopt 即 merged).
   The console notification card IS the delivery — zero file landing; the
   handler exists only so the cycle advances the record to ``merged``.
@@ -66,9 +70,10 @@ D25): no file write, no file ledger row — the advance() state-ledger row
 Failure taxonomy:
 
 - Handler return contract: a handler returning a NON-EMPTY STRING advances
-  the record to THAT status (the errata direct-edit outcome — ``applied`` /
-  ``repo_pending`` / ``conflict``, spec 2026-12-09 §3.2/§3.6); every other
-  handler returns ``None`` → ``merged``. The ``merged`` summary count books
+  the record to THAT status (the errata direct-edit outcome — ``merged`` /
+  ``repo_pending`` / ``conflict``, spec 2026-12-09 §3.2/§3.6; applied
+  merged into merged, spec 2026-12-11 §3.6); every other handler returns
+  ``None`` → ``merged``. The ``merged`` summary count books
   every record processed to a non-error outcome (the outcome status lives
   on the record; ``errors`` stays the anomaly channel).
 - ``_MergeFailed`` (typed business failure) → the proposal is advanced to
@@ -440,13 +445,15 @@ def _apply_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> str:
     Returns the outcome status the executor framework advances ``adopted``
     to (two-stage mapping, §3.6):
 
-    - ``applied`` — native hit: section_current still uniquely matches the
+    - ``merged`` — native hit: section_current still uniquely matches the
       document, the file is stable (TOCTOU clean), the section replaced
-      whole [标题行, 最后命中行] (surrounding blanks preserved, §3.3). Write
-      sequence = snapshot pre-image (op="update" — direct edit modifies an
-      EXISTING doc) → register-before-write (batch_id=``proposal:<id>`` —
-      the revision-history surface joins change_log on that key; run_id
-      already rides the proposal row) → atomic_write → finalize.
+      whole [标题行, 最后命中行] (surrounding blanks preserved, §3.3).
+      (applied merged into merged — spec 2026-12-11 §3.6 shared landed
+      terminal.) Write sequence = snapshot pre-image (op="update" —
+      direct edit modifies an EXISTING doc) → register-before-write
+      (batch_id=``proposal:<id>`` — the revision-history surface joins
+      change_log on that key; run_id already rides the proposal row) →
+      atomic_write → finalize.
     - ``repo_pending`` — mirror zone (pin subtree ∪ frontmatter fallback):
       ZERO vault writes; the revision queues repo-side (best-effort hint:
       repo name + vault dst, logged). NO adopt-time hit-check (§2-3 — the
@@ -633,7 +640,7 @@ def _apply_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> str:
     atomic_write_bytes(fp, new_bytes)
     if snap is not None:
         finalize(conn, snap, hash_bytes(new_bytes))
-    return "applied"
+    return "merged"
 
 
 # ── repo_pending 混合关单巡检（spec 2026-12-09 §3.2-2b/§3.6） ─────────────
@@ -643,8 +650,8 @@ def _apply_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> str:
 #
 # ① 回流命中：镜像现文唯一命中 section 且节文 == section_revised（归一后，
 #    周围空行剥除参与匹配——§3.3 span 纪律）→ 仓库侧修订已落地回流 → 自动
-#    关单 applied（repo_pending→applied，actor executor；零 vault 写——关单
-#    只动状态）。
+#    关单 merged（repo_pending→merged，actor executor；零 vault 写——关单
+#    只动状态。applied 已并入 merged，spec 2026-12-11 §3.6）。
 # ② 落地信号（sha 变 + miss）：归档戳自洽（content_sha(剥离体) == frontmatter
 #    archive_sha——applier tamper 不变量的同款判定：自洽 = 上次写入经归档
 #    applier，无 vault 侧手改）且提案期 section_current 不再命中 = 文档在建
@@ -672,7 +679,7 @@ def _patrol_repo_pending(conn: sqlite3.Connection, vault: Path,
 
     返回 ``{"closed": [id...], "candidates": [{id, repo, target}...],
     "aged": [{id, repo, target, age_days}...]}``——closed = 回流命中自动关单
-    （已 advance applied）；candidates/aged = 浮出面（WARNING 日志 + 计数入
+    （已 advance merged）；candidates/aged = 浮出面（WARNING 日志 + 计数入
     summary，态留 repo_pending 待人）。``now_ts`` 可注入（账龄测试）。
 
     零 vault 写：巡检只读文档 + 动状态（与 repo_pending 路的零写纪律同侧）。
@@ -728,7 +735,7 @@ def _patrol_repo_pending(conn: sqlite3.Connection, vault: Path,
                         and section_text(normalized, hit)
                         == normalize_doc(section_revised).strip("\n")):
                     try:
-                        advance(conn, vault, rec_id, "applied",
+                        advance(conn, vault, rec_id, "merged",
                                 actor="executor")
                     except ValueError as e:
                         # 并发裁决（invariant 11）：记录已被人工移走——人
@@ -741,7 +748,7 @@ def _patrol_repo_pending(conn: sqlite3.Connection, vault: Path,
                     closed.append(rec_id)
                     landing_closed = True
                     logger.info(
-                        "[executor] repo_pending #%s → applied: "
+                        "[executor] repo_pending #%s → merged: "
                         "backflow hit — repo-side revision landed verbatim "
                         "(auto-close, spec §3.2-2b; mirror '%s', repo '%s')",
                         rec_id, target, repo or "unknown")
@@ -831,11 +838,13 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
                  privacy_dirs: tuple[str, ...] = ()) -> dict:
     """One executor cycle. Returns {"merged": n, "expired": n, "errors": [...],
     "repo_pending_applied": n, "repo_pending_candidates": n,
-    "repo_pending_aged": n}.
+    "repo_pending_aged": n}. The ``repo_pending_applied`` key counts
+    repo_pending→merged backflow closes — key NAME kept for the metrics
+    consumers (applied merged into merged, spec 2026-12-11 §3.6).
 
     See the module docstring for the failure taxonomy. Handler return
     contract: a handler returning a NON-EMPTY STRING advances the record to
-    THAT status (the errata direct-edit outcome — ``applied`` /
+    THAT status (the errata direct-edit outcome — ``merged`` /
     ``repo_pending`` / ``conflict``, spec 2026-12-09 §3.2/§3.6); every other
     handler returns ``None`` → ``merged``. The ``merged`` count books every
     record processed to a non-error outcome (the outcome status lives on the
@@ -890,7 +899,7 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
                 handler = functools.partial(handler, privacy_dirs=privacy_dirs)
             # Handler return contract (spec 2026-12-09 §3.2/§3.6): a
             # non-empty string return = the record's outcome status (the
-            # errata direct-edit branch — applied / repo_pending /
+            # errata direct-edit branch — merged / repo_pending /
             # conflict); None = the legacy single outcome (merged).
             result = handler(conn, vault, p)
             new_status = result if isinstance(result, str) and result else "merged"
@@ -942,6 +951,8 @@ def run_executor(vault_dir, conn: sqlite3.Connection,
     except Exception:
         logger.warning("[executor] egress prune failed", exc_info=True)
 
+    # repo_pending_applied = repo_pending→merged 回流关单计数——键名沿用
+    # （metrics 消费者不动；applied 已并入 merged，spec 2026-12-11 §3.6）。
     return {"merged": merged, "expired": expired, "errors": errors,
             "repo_pending_applied": len(patrol["closed"]),
             "repo_pending_candidates": len(patrol["candidates"]),

@@ -3,7 +3,8 @@
 
 Spec 2026-12-09-errata-direct-edit §5（修订历史面，开问 4 已裁）：勘误卡视图
 退役，路由留壳改造为「文档修订历史」只读面——**数据源 = 权威双域**：
-proposals（ledger_conn，type=errata，终态 {applied, repo_pending}）+
+proposals（ledger_conn，type=errata，终态 {merged, repo_pending}——applied
+已并入 merged，spec 2026-12-11 §3.6）+
 change_log（db_conn，batch_id=``proposal:<id>``——T4 register 归因，裁决 4）。
 **不依赖 errata_index**（该表随卡模型退役，T11 drop）。
 
@@ -17,7 +18,7 @@ change_log（db_conn，batch_id=``proposal:<id>``——T4 register 归因，裁�
                     "section": str, "summary": str, "status": str}]}
 
 倒序时间线（(ts, id) 降序确定输出）。date = YYYY-MM-DD（服务端本地时区，
-Q5 钉）；ts = epoch 秒（applied = change_log 落行 ts；repo_pending / 行缺失
+Q5 钉）；ts = epoch 秒（merged = change_log 落行 ts；repo_pending / 行缺失
 回退 = proposals.updated_at——绝不造日期）。section = payload 节标识经
 ``norm_heading_text`` 归一（「## A」/面包屑 → heading 文本）。summary =
 ``display_title`` 链（title → justification 首行 → type）。payload 不可解析 /
@@ -32,7 +33,7 @@ import pytest
 from server.vault.db import proposal_records
 
 
-def _seed_proposal(ledger_conn, *, status="applied", type_="errata",
+def _seed_proposal(ledger_conn, *, status="merged", type_="errata",
                    target="notes/doc.md", section="## 背景",
                    title="修正安装说明中的端口号", justification="",
                    created_at=1000.0, updated_at=2000.0,
@@ -80,12 +81,12 @@ def _local_noon(day):
 
 # ── 端点形钉：proposals + change_log 权威源 ─────────────────────────────────
 
-def test_get_revisions_applied_from_proposals_and_change_log(
+def test_get_revisions_merged_from_proposals_and_change_log(
         client, vault_dir, ledger_conn, db_conn):
-    # 端点形：applied 勘误提案 + change_log 落行 → 时间线条目全字段。
+    # 端点形：merged 勘误提案 + change_log 落行 → 时间线条目全字段。
     # date = change_log ts 的 YYYY-MM-DD（Q5）；ts = 落行时刻（非 updated_at）；
     # section 归一（「## 背景」→「背景」）；summary = title（display_title 首层）。
-    pid = _seed_proposal(ledger_conn, status="applied",
+    pid = _seed_proposal(ledger_conn, status="merged",
                          updated_at=_local_noon((2026, 12, 11)))
     ts = _local_noon((2026, 12, 10))
     _seed_change(db_conn, "notes/doc.md", f"proposal:{pid}", ts)
@@ -97,7 +98,7 @@ def test_get_revisions_applied_from_proposals_and_change_log(
         "ts": ts,
         "section": "背景",
         "summary": "修正安装说明中的端口号",
-        "status": "applied",
+        "status": "merged",
     }]}
 
 
@@ -116,12 +117,12 @@ def test_get_revisions_repo_pending_uses_updated_at(client, vault_dir,
     assert items[0]["ts"] == pytest.approx(_local_noon((2026, 12, 9)))
 
 
-def test_get_revisions_applied_missing_change_row_falls_back(client, vault_dir,
+def test_get_revisions_merged_missing_change_row_falls_back(client, vault_dir,
                                                               ledger_conn,
                                                               db_conn):
-    # fail-open：applied 但 change_log 行缺失（watcher 迟到/异常形态）→
+    # fail-open：merged 但 change_log 行缺失（watcher 迟到/异常形态）→
     # ts 回退 updated_at——条目仍在（修订发生过），绝不造日期也绝不整行消失。
-    pid = _seed_proposal(ledger_conn, status="applied",
+    pid = _seed_proposal(ledger_conn, status="merged",
                          updated_at=_local_noon((2026, 12, 8)))
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     items = r.json()["revisions"]
@@ -135,16 +136,16 @@ def test_get_revisions_reverse_chronological(client, vault_dir, ledger_conn,
                                              db_conn):
     # 倒序时间线：(ts, id) 降序。新修订在前；同 ts 平票 id 大者在前
     # （确定性——表不承诺次序，端点定序）。
-    p_old = _seed_proposal(ledger_conn, status="applied", section="## 旧节",
+    p_old = _seed_proposal(ledger_conn, status="merged", section="## 旧节",
                            title="旧修订", updated_at=_local_noon((2026, 12, 1)))
-    p_new = _seed_proposal(ledger_conn, status="applied", section="## 新节",
+    p_new = _seed_proposal(ledger_conn, status="merged", section="## 新节",
                            title="新修订", updated_at=_local_noon((2026, 12, 1)))
     ts_old = _local_noon((2026, 12, 8))
     ts_new = _local_noon((2026, 12, 10))
     _seed_change(db_conn, "notes/doc.md", f"proposal:{p_old}", ts_old)
     _seed_change(db_conn, "notes/doc.md", f"proposal:{p_new}", ts_new)
     # 同 ts 平票对（第三条）：与 p_new 同 ts、id 更大 → 平票时排最前。
-    p_tie = _seed_proposal(ledger_conn, status="applied", section="## 平票",
+    p_tie = _seed_proposal(ledger_conn, status="merged", section="## 平票",
                            title="平票修订", updated_at=_local_noon((2026, 12, 1)))
     _seed_change(db_conn, "notes/doc.md", f"proposal:{p_tie}", ts_new)
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
@@ -154,7 +155,7 @@ def test_get_revisions_reverse_chronological(client, vault_dir, ledger_conn,
 
 def test_get_revisions_only_terminal_errata(client, vault_dir, ledger_conn,
                                              db_conn):
-    # 状态门：仅终态 {applied, repo_pending} 入时间线——pending /
+    # 状态门：仅终态 {merged, repo_pending} 入时间线——pending /
     # awaiting_review / conflict / rejected / expired / malformed 全不呈现
     # （修订历史 = 已发生修订的审计面，非提案队列）。类型门：非 errata 提案
     # 即便终态也不入（type 过滤）。
@@ -164,7 +165,7 @@ def test_get_revisions_only_terminal_errata(client, vault_dir, ledger_conn,
     _seed_proposal(ledger_conn, status="rejected", title="驳回")
     _seed_proposal(ledger_conn, status="expired", title="过期")
     _seed_proposal(ledger_conn, status="malformed", title="畸形")
-    _seed_proposal(ledger_conn, type_="summary", status="applied",
+    _seed_proposal(ledger_conn, type_="summary", status="merged",
                    title="非勘误终态")
     pid = _seed_proposal(ledger_conn, status="repo_pending", title="在案")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
@@ -178,10 +179,10 @@ def test_get_revisions_target_match_and_normalization(client, vault_dir,
     # target 匹配：他文档提案不呈现；反斜杠形态经 safe_rel_path 归一后匹配
     # （提案期 target 自由形态——读面以归一 posix 串比对，循旧 errata_index
     # target_path 字节比对口径）。
-    pid = _seed_proposal(ledger_conn, status="applied", title="正斜杠")
-    pid_bs = _seed_proposal(ledger_conn, status="applied",
+    pid = _seed_proposal(ledger_conn, status="merged", title="正斜杠")
+    pid_bs = _seed_proposal(ledger_conn, status="merged",
                             target="notes\\doc.md", title="反斜杠形态")
-    _seed_proposal(ledger_conn, status="applied", target="notes/other.md",
+    _seed_proposal(ledger_conn, status="merged", target="notes/other.md",
                    title="他文档修订")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     titles = sorted(it["summary"] for it in r.json()["revisions"])
@@ -195,11 +196,11 @@ def test_get_revisions_bad_payload_skips_row(client, vault_dir, ledger_conn,
                                              db_conn):
     # fail-open：payload 不可解析（坏 JSON / 非 dict / target 非串）→ 整行跳过，
     # 同目标其余条目照常呈现；不炸不 500（循旧「卡不在盘整行跳过」语义）。
-    _seed_proposal(ledger_conn, status="applied", payload_raw="not-json{")
-    _seed_proposal(ledger_conn, status="applied", payload_raw='["arr"]')
-    _seed_proposal(ledger_conn, status="applied",
+    _seed_proposal(ledger_conn, status="merged", payload_raw="not-json{")
+    _seed_proposal(ledger_conn, status="merged", payload_raw='["arr"]')
+    _seed_proposal(ledger_conn, status="merged",
                    payload_raw=json.dumps({"target": 42, "section": "## A"}))
-    pid = _seed_proposal(ledger_conn, status="applied", title="完好条目")
+    pid = _seed_proposal(ledger_conn, status="merged", title="完好条目")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     items = r.json()["revisions"]
     assert [it["id"] for it in items] == [pid]
@@ -212,7 +213,7 @@ def test_get_revisions_legacy_payload_with_candidate_survives(
     target 匹配，绝不对存储 payload 重验 ErrataPayload）→ 时间线条目照常
     呈现，不炸不 500（candidate 是 extra 键，读面无感知）。"""
     pid = _seed_proposal(
-        ledger_conn, status="applied", title="旧载荷修订",
+        ledger_conn, status="merged", title="旧载荷修订",
         payload_raw=json.dumps({
             "target": "notes/doc.md", "section": "## 背景",
             "section_current": "## 背景\n\n旧文。\n",
@@ -234,9 +235,9 @@ def test_get_revisions_summary_display_title_chain(client, vault_dir,
                                                    ledger_conn, db_conn):
     # summary = display_title 链：title 缺省（legacy/异常行）→ justification
     # 首非空行（strip）；再缺 → type。新行恒 title（propose 必填保证）。
-    pid1 = _seed_proposal(ledger_conn, status="applied", title="",
+    pid1 = _seed_proposal(ledger_conn, status="merged", title="",
                           justification="  首行理由\n第二行\n")
-    pid2 = _seed_proposal(ledger_conn, status="applied", title="",
+    pid2 = _seed_proposal(ledger_conn, status="merged", title="",
                           justification="")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     by_id = {it["id"]: it["summary"] for it in r.json()["revisions"]}
@@ -248,11 +249,11 @@ def test_get_revisions_section_normalized(client, vault_dir, ledger_conn,
                                           db_conn):
     # section 归一（norm_heading_text 单实现）：「## A」/ 裸文本 / 面包屑
     # 三形态收敛 heading 文本——时间线 meta 行呈现归一形态（Q2 设计：节「X」）。
-    _seed_proposal(ledger_conn, status="applied", section="## 安装",
+    _seed_proposal(ledger_conn, status="merged", section="## 安装",
                    title="a")
-    _seed_proposal(ledger_conn, status="applied", section="裸文本节",
+    _seed_proposal(ledger_conn, status="merged", section="裸文本节",
                    title="b")
-    _seed_proposal(ledger_conn, status="applied", section="指南 > 深度",
+    _seed_proposal(ledger_conn, status="merged", section="指南 > 深度",
                    title="c")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     sections = {it["summary"]: it["section"] for it in r.json()["revisions"]}
@@ -301,7 +302,7 @@ def test_get_revisions_machine_zone_target_not_special(client, vault_dir,
                                                         ledger_conn, db_conn):
     # 读面刻意全库（AGENTS.md 红线 5 / 本端点是读面）：机器区文档作为 target
     # 不特判——路径守卫只拦 .trash/.sync/穿越，index/ 目标照常呈现。
-    pid = _seed_proposal(ledger_conn, status="applied", target="index/entities.md",
+    pid = _seed_proposal(ledger_conn, status="merged", target="index/entities.md",
                          title="机器区修订")
     r = client.get("/api/errata", params={"path": "index/entities.md"})
     assert r.status_code == 200
@@ -316,7 +317,7 @@ def test_get_revisions_independent_of_errata_index(client, vault_dir,
     # 不读同钉：空表 + 有提案 → 条目照出）。
     db_conn.execute("DROP TABLE errata_index")
     db_conn.commit()
-    pid = _seed_proposal(ledger_conn, status="applied", title="无表修订")
+    pid = _seed_proposal(ledger_conn, status="merged", title="无表修订")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     assert r.status_code == 200
     assert [it["id"] for it in r.json()["revisions"]] == [pid]
@@ -326,7 +327,7 @@ def test_get_revisions_change_row_attribution(client, vault_dir, ledger_conn,
                                                db_conn):
     # 归因钉：change_log 行按 batch_id=proposal:<id> join（T4 register 归因，
     # 裁决 4）——他提案行/他 batch 行不参与；同 path 的无关更新行不混入。
-    pid = _seed_proposal(ledger_conn, status="applied", title="甲")
+    pid = _seed_proposal(ledger_conn, status="merged", title="甲")
     _seed_change(db_conn, "notes/doc.md", f"proposal:{pid}",
                  _local_noon((2026, 12, 10)))
     _seed_change(db_conn, "notes/doc.md", "proposal:999",
@@ -345,19 +346,19 @@ def test_get_revisions_ledger_face_not_document_face(client, vault_dir,
     # 整行跳过」是卡文件读面语义；修订历史 = 账本面，文档在否与时间线无关）。
     # 本测试的目标文档 notes/doc.md 根本不在盘（fixture 只有 notes/test.md）
     # → 条目照常呈现即钉死零读盘。
-    pid = _seed_proposal(ledger_conn, status="applied", title="文档不在盘")
+    pid = _seed_proposal(ledger_conn, status="merged", title="文档不在盘")
     r = client.get("/api/errata", params={"path": "notes/doc.md"})
     assert r.status_code == 200
     assert [it["id"] for it in r.json()["revisions"]] == [pid]
 
 
 def test_errata_revision_rows_sql_face(ledger_conn):
-    # SQL 底座钉（proposal_records 读面）：type=errata × 终态 {applied,
+    # SQL 底座钉（proposal_records 读面）：type=errata × 终态 {merged,
     # repo_pending} 过滤 + id 序——端点数据源的锁外读面单测。
-    a = _seed_proposal(ledger_conn, status="applied", title="a")
+    a = _seed_proposal(ledger_conn, status="merged", title="a")
     b = _seed_proposal(ledger_conn, status="repo_pending", title="b")
     _seed_proposal(ledger_conn, status="conflict", title="c")
-    _seed_proposal(ledger_conn, type_="summary", status="applied", title="d")
+    _seed_proposal(ledger_conn, type_="summary", status="merged", title="d")
     rows = proposal_records.get_errata_revision_rows(ledger_conn)
     assert [r["id"] for r in rows] == [a, b]
     assert all(r["type"] == "errata" for r in rows)

@@ -20,8 +20,9 @@ Task 3（提案期）：
 
 Task 4（adopt 期直改，``_apply_errata``）五路（控制器裁决 11）：
 
-- ① 原生·唯一命中·稳定 → ``applied`` + 文档逐字节 = replace_section 结果
-  （§3.3 拼接边界：[标题行, 最后命中行] 整换，周围空行原样保留）。
+- ① 原生·唯一命中·稳定 → ``merged`` + 文档逐字节 = replace_section 结果
+  （§3.3 拼接边界：[标题行, 最后命中行] 整换，周围空行原样保留；applied
+  已并入 merged——spec 2026-12-11 §3.6 共享落地终态）。
 - ② 原生·miss（含文档漂移 / 节现行文漂移 / 标题级别漂移）→ 零写 +
   ``conflict``。
 - ③ 原生·多命中（歧义）→ 零写 + ``conflict``。
@@ -39,7 +40,7 @@ Task 4（adopt 期直改，``_apply_errata``）五路（控制器裁决 11）：
 Task 6（repo_pending 混合关单 + 哨兵账龄 + 人工关单，§3.2-2b/§3.6）：
 
 - ① 回流文命中 section_revised（仓库侧修订落地 + 回流进镜像）→ 自动关单
-  ``applied``（repo_pending→applied，actor executor；巡检零写——关单只动
+  ``merged``（repo_pending→merged，actor executor；巡检零写——关单只动
   状态）。
 - ② 镜像 archive_sha 变更（回流——戳自洽 = applier 写入，classify() tamper
   同纪律）而 section_revised miss（人改写措辞/改标题）→ 哨兵候选：不自动
@@ -55,13 +56,13 @@ Task 6（repo_pending 混合关单 + 哨兵账龄 + 人工关单，§3.2-2b/§3.
 
 Task 7（conflict 动作集，§3.6 开问 5 裁决——reject / re-adopt / rebase 全留）：
 
-- re-adopt = 重跑直改（非裸 advance——须产副作用）：命中 → conflict→applied
+- re-adopt = 重跑直改（非裸 advance——须产副作用）：命中 → conflict→merged
   + 文档逐字节改 + snapshot pre-image（副作用证明）；仍 miss → 留 conflict，
   零写（记录全 dict 不变）；repo_pending（conflict 期间目标变镜像——pin
   在途植入）→ **映射回 conflict**（conflict→repo_pending 非合法边，Task 4
   Minor ③ 陷阱），绝不 raise。
 - reject（web 路由接线，Task 6 ⚠️ #1 缺口）：conflict / repo_pending 源态
-  可达 rejected + 理由非 None 落账；理由恒必填；终态（applied 等）→ 400。
+  可达 rejected + 理由非 None 落账；理由恒必填；终态（merged 等）→ 400。
 - rebase = 人另起新提案（真 propose 面产新 id）；旧 conflict 记录不可变
   （status/payload/updated_at 全不动，Q5 不可变原则）。
 """
@@ -352,23 +353,24 @@ def _n_snapshots(ledger_conn) -> int:
         "SELECT COUNT(*) FROM snapshots").fetchone()[0]
 
 
-# ── ① 原生·唯一命中·稳定 → applied（逐字节 + 写纪律） ─────────────────────
+# ── ① 原生·唯一命中·稳定 → merged（逐字节 + 写纪律） ─────────────────────
 
 
-def test_apply_errata_native_unique_hit_applied_byte_exact(
+def test_apply_errata_native_unique_hit_merged_byte_exact(
         vault_dir, ledger_conn):
-    # ① 命中且稳定 → applied：文档新文 = 原文以 section_revised 替换
-    # [标题行, 最后命中行]，其余字节不变（§3.3 逐字节钉）。
+    # ① 命中且稳定 → merged（applied 已并入——spec 2026-12-11 §3.6）：
+    # 文档新文 = 原文以 section_revised 替换 [标题行, 最后命中行]，
+    # 其余字节不变（§3.3 逐字节钉）。
     _write_target(vault_dir)
     out = _apply_errata(ledger_conn, vault_dir, _apply_p())
-    assert out == "applied"
+    assert out == "merged"
     assert (vault_dir / TARGET_REL).read_bytes() == \
         APPLY_EXPECTED_DOC.encode("utf-8")
     # 卡机器退役（裁决 10）：零物化 index/errata/。
     assert not (vault_dir / "index" / "errata").exists()
 
 
-def test_apply_errata_native_applied_write_discipline(vault_dir, db_conn,
+def test_apply_errata_native_merged_write_discipline(vault_dir, db_conn,
                                                       ledger_conn):
     # 写纪律钉（裁决 11）：snapshot op="update"（直改 = 改既有文档，裁决 5）
     # pre-image = 旧全文（可回滚）+ finalize post_hash = 新全文 hash +
@@ -377,7 +379,7 @@ def test_apply_errata_native_applied_write_discipline(vault_dir, db_conn,
     _write_target(vault_dir)
     before = (vault_dir / TARGET_REL).read_bytes()
     out = _apply_errata(ledger_conn, vault_dir, _apply_p(prop_id=7))
-    assert out == "applied"
+    assert out == "merged"
     live = live_preimage(ledger_conn, TARGET_REL)
     assert live is not None
     assert live["op"] == "update"
@@ -412,7 +414,7 @@ def test_apply_errata_registers_before_write(vault_dir, ledger_conn,
 
     monkeypatch.setattr(_ex, "atomic_write_bytes", spy)
     out = _ex._apply_errata(ledger_conn, vault_dir, _apply_p(prop_id=9))
-    assert out == "applied"
+    assert out == "merged"
     assert seen == [("executor", "proposal:9", False)]
 
 
@@ -598,7 +600,7 @@ def test_apply_errata_native_doc_without_frontmatter_is_native(
     # （① 的文档即此形态；此钉显式钉「无 stamp → 直改」分支。）
     _write_target(vault_dir)
     out = _apply_errata(ledger_conn, vault_dir, _apply_p())
-    assert out == "applied"
+    assert out == "merged"
 
 
 # ── 结构缺陷（ValueError/_MergeFailed → 框架 park failed） ────────────────
@@ -686,17 +688,17 @@ def test_stored_payload_with_candidate_reads_and_applies_without_blowup(
     parsed, err = parse_payload("errata", stored)
     assert err is None, err
     # ③ executor 面：candidate 不再required——adopt 按命中路由（原生唯一
-    #    命中 → applied），绝不因 candidate 缺失/在场而 failed。
+    #    命中 → merged），绝不因 candidate 缺失/在场而 failed。
     out = _apply_errata(ledger_conn, vault_dir,
                         proposals.record(ledger_conn, rec["id"]))
-    assert out == "applied"
+    assert out == "merged"
     assert (vault_dir / TARGET_REL).read_bytes() == \
         APPLY_EXPECTED_DOC.encode("utf-8")
 
 
 # ── Task 6: repo_pending 混合关单 + 哨兵账龄 + 人工关单 ───────────────────
 #
-# 法源 spec 2026-12-09 §3.2-2b/§3.6（混合关单：回流命中 → 自动 applied；
+# 法源 spec 2026-12-09 §3.2-2b/§3.6（混合关单：回流命中 → 自动 merged；
 # sha 变 + miss → 哨兵候选；长龄无动静 → 账龄提醒；人工关单 → rejected
 # 附理由）+ Review Focus #5（repo_pending 不得静默沉没）。控制器裁决：
 # 1（混合关单逻辑）/ 2（archive_sha 落地信号）/ 3（reject_reason 必填）/
@@ -748,11 +750,12 @@ _CUR_OLD = "## A\n\nvault 侧旧文。"
 _REV = "## A\n\n仓库修订文。\n"
 
 
-def test_patrol_repo_pending_backflow_hit_auto_applied(vault_dir,
-                                                       ledger_conn):
+def test_patrol_repo_pending_backflow_hit_auto_merged(vault_dir,
+                                                      ledger_conn):
     # ① 回流文命中 section_revised（仓库侧修订落地 + 回流进镜像，戳自洽）
-    # → 自动关单 applied（§3.2-2b 首条；repo_pending→applied，actor
-    # executor）。巡检零写：关单只动状态，vault 字节不变。
+    # → 自动关单 merged（§3.2-2b 首条；repo_pending→merged，actor
+    # executor——applied 已并入 merged，spec 2026-12-11 §3.6）。巡检零写：
+    # 关单只动状态，vault 字节不变。
     rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
                             section_current=_CUR_OLD, section_revised=_REV)
     _write_mirror(vault_dir, _MIRROR_REL,
@@ -762,7 +765,7 @@ def test_patrol_repo_pending_backflow_hit_auto_applied(vault_dir,
     assert out["closed"] == [rec["id"]]
     assert out["candidates"] == [] and out["aged"] == []
     p = proposals.record(ledger_conn, rec["id"])
-    assert p["status"] == "applied"
+    assert p["status"] == "merged"
     assert (vault_dir / _MIRROR_REL).read_bytes() == before  # 零写
 
 
@@ -860,10 +863,10 @@ def test_repo_pending_patrol_runs_within_executor_cycle(vault_dir,
     _write_mirror(vault_dir, _MIRROR_REL,
                   "# Mirror\n\n## A\n\n仓库修订文。\n")
     summary = run_executor(vault_dir, ledger_conn)
-    assert summary["repo_pending_applied"] == 1
+    assert summary["repo_pending_applied"] == 1  # 计数键名沿用（metrics 消费者）
     assert summary["repo_pending_candidates"] == 0
     assert summary["repo_pending_aged"] == 0
-    assert proposals.record(ledger_conn, rec["id"])["status"] == "applied"
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "merged"
 
 
 def test_sentinel_prompt_carries_repo_pending_aging_section():
@@ -880,8 +883,8 @@ def test_sentinel_prompt_carries_repo_pending_aging_section():
 # ── Task 7: conflict 动作集（re-adopt / reject / rebase，§3.6 开问 5 裁决） ─
 #
 # 法源 spec 2026-12-09 §3.6（conflict 三动作全留）+ 控制器裁决 1-5：
-# re-adopt = 重跑 _apply_errata（非裸 advance——须产副作用），applied →
-# conflict→applied；conflict → 留 conflict 零写；repo_pending → 映射回
+# re-adopt = 重跑 _apply_errata（非裸 advance——须产副作用），merged →
+# conflict→merged；conflict → 留 conflict 零写；repo_pending → 映射回
 # conflict（conflict→repo_pending 非合法边——Task 4 Minor ③ 陷阱）。
 # reject web 路由接线 conflict/repo_pending 源态（Task 6 ⚠️ #1 缺口）。
 # rebase = 人另起新提案（无新代码——旧记录不可变，Q5）。
@@ -927,13 +930,13 @@ def _n_transitions(ledger_conn, proposal_id: int) -> int:
         (proposal_id,)).fetchone()[0]
 
 
-# ── re-adopt：重跑直改（命中 → applied；仍 miss → 留 conflict 零写；
+# ── re-adopt：重跑直改（命中 → merged；仍 miss → 留 conflict 零写；
 #    repo_pending → 映射 conflict） ─────────────────────────────────────────
 
 
-def test_re_adopt_hit_applied_and_edits_doc_byte_exact(
+def test_re_adopt_hit_merged_and_edits_doc_byte_exact(
         client, vault_dir, ledger_conn):
-    # re-adopt 命中钉（裁决 1）：文档漂回后重跑直改 → conflict→applied +
+    # re-adopt 命中钉（裁决 1）：文档漂回后重跑直改 → conflict→merged +
     # 文档逐字节 = replace_section 结果 + snapshot pre-image 落账（副作用
     # 证明——裸 advance 只动状态不动文档，此钉杀之）。
     (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
@@ -943,22 +946,22 @@ def test_re_adopt_hit_applied_and_edits_doc_byte_exact(
     _write_target(vault_dir)
     resp = client.post(f"/api/memory/proposals/{rec['id']}/re-adopt")
     assert resp.status_code == 200
-    assert resp.json() == {"id": rec["id"], "status": "applied"}
+    assert resp.json() == {"id": rec["id"], "status": "merged"}
     p = proposals.record(ledger_conn, rec["id"])
-    assert p["status"] == "applied"
+    assert p["status"] == "merged"
     # 副作用钉：文档逐字节改（§3.3 拼接边界独立推导值，非调 replace_section）。
     assert (vault_dir / TARGET_REL).read_bytes() == \
         APPLY_EXPECTED_DOC.encode("utf-8")
     # 直改写纪律随行：snapshot pre-image 一份（op=update）。
     assert _n_snapshots(ledger_conn) == 1
-    # 状态账：conflict→applied 落 proposal_transitions，actor=human（console
+    # 状态账：conflict→merged 落 proposal_transitions，actor=human（console
     # 是人的面）。
     rows = ledger_conn.execute(
         "SELECT actor, to_status FROM proposal_transitions "
-        "WHERE proposal_id = ? AND to_status = 'applied'",
+        "WHERE proposal_id = ? AND to_status = 'merged'",
         (rec["id"],)).fetchall()
     assert [(r["actor"], r["to_status"]) for r in rows] == \
-        [("human", "applied")]
+        [("human", "merged")]
 
 
 def test_re_adopt_still_miss_stays_conflict_zero_writes(
@@ -985,7 +988,7 @@ def test_re_adopt_repo_pending_maps_to_conflict_no_raise(
         client, vault_dir, db_conn, ledger_conn):
     # Task 4 Minor ③ 陷阱钉（裁决 1）：conflict 期间目标变镜像（pin 在途
     # 植入）→ _apply_errata 返 repo_pending——conflict→repo_pending 非合法
-    # 边（TRANSITIONS conflict: {applied, conflict, rejected}），advance 必
+    # 边（TRANSITIONS conflict: {merged, conflict, rejected}），advance 必
     # raise。路由必须把 repo_pending 映射回 conflict：留 conflict，绝不炸。
     (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
     rec = _drive_to_conflict(vault_dir, ledger_conn)
@@ -1081,16 +1084,16 @@ def test_console_reject_conflict_requires_reason(
 
 
 def test_console_reject_terminal_state_400(client, vault_dir, ledger_conn):
-    # 终态不可关：applied（终态）→ 400（源态集之外）。
+    # 终态不可关：merged（终态——applied 已并入）→ 400（源态集之外）。
     rec = proposals.create(
         ledger_conn, vault_dir, "summary", actor="consolidator",
         run_id="r-t7", source_refs=["notes/test.md"], justification="j")
-    for to in ("processing", "awaiting_review", "adopted", "applied"):
+    for to in ("processing", "awaiting_review", "adopted", "merged"):
         proposals.advance(ledger_conn, vault_dir, rec["id"], to, actor="t")
     resp = client.post(
         f"/api/memory/proposals/{rec['id']}/reject", json={"reason": "x"})
     assert resp.status_code == 400
-    assert "applied" in resp.json()["detail"]
+    assert "merged" in resp.json()["detail"]
 
 
 # ── rebase：人另起新提案（无新代码——旧 conflict 记录不可变，Q5） ──────────

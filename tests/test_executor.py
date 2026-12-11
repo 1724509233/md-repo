@@ -287,7 +287,8 @@ def test_errata_direct_edit_lands_in_target_document(vault_dir, ledger_conn):
     revision lands in the target document itself (every read face sees truth
     on landing; zero injection/projection layers). The card layer
     (index/errata/ materialization) is retired with the model — zero
-    card landing, record advances adopted→applied."""
+    card landing, record advances adopted→merged (applied merged into
+    merged, spec 2026-12-11 §3.6)."""
     (vault_dir / "notes" / "test.md").write_bytes(
         b"# Test note\n\n## A\n\nX is A.\n")
     (vault_dir / "notes" / "other.md").write_bytes(b"# Other\n\nconflicting line\n")
@@ -319,7 +320,7 @@ def test_errata_direct_edit_lands_in_target_document(vault_dir, ledger_conn):
     assert (vault_dir / "notes" / "other.md").read_bytes() == \
         b"# Other\n\nconflicting line\n"
     assert not (vault_dir / "index" / "errata").exists()
-    assert proposals.record(ledger_conn, rec["id"])["status"] == "applied"
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "merged"
 
 
 def test_errata_single_excerpt_failed(vault_dir, ledger_conn):

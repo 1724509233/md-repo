@@ -418,7 +418,7 @@ def test_status_shape_and_counts(client, vault_dir, db_conn, ledger_conn):
     assert by_status["malformed"] == 0
     assert by_status["merged"] == 0
     assert by_status["adopted"] == 0
-    assert len(by_status) == 12  # 十二态零填充（9 + 三新态，spec 2026-12-09 §3.6）
+    assert len(by_status) == 11  # 十一态零填充（applied 并入 merged，spec 2026-12-11 §3.6）
     # The review queue carries no relpath (id addressing, spec 2026-12-07)
     # — type/actor identify the row.
     queue = data["proposals"]["awaiting_review"]
@@ -468,7 +468,7 @@ def test_status_frozen_surface_keyset_snapshot(client, db_conn):
     assert set(data) == {"proposals", "agents", "executor", "recall",
                          "snapshot"}
     assert set(data["proposals"]) == {"by_status", "awaiting_review"}
-    assert len(data["proposals"]["by_status"]) == 12  # 十二态零填充，poller 稳定形
+    assert len(data["proposals"]["by_status"]) == 11  # 十一态零填充，poller 稳定形
     assert set(data["agents"][0]) == {
         "alias", "armed", "armed_target", "last_run", "runs_today",
         "runs_cap", "last_status", "last_status_ts", "last_summary",
@@ -882,10 +882,10 @@ def test_list_trails_parallel(vault_dir, db_conn, ledger_conn):
 
 
 def test_status_summary_shape(vault_dir, ledger_conn):
-    """proposals.status_summary: by_status carries all 12 statuses (stable
-    shape; the three errata direct-edit states joined, spec 2026-12-09
-    §3.6); awaiting_review elements have the documented key set; the
-    queue is sorted age_days descending."""
+    """proposals.status_summary: by_status carries all 11 statuses (stable
+    shape; applied merged into merged, spec 2026-12-11 §3.6); awaiting_review
+    elements have the documented key set; the queue is sorted age_days
+    descending."""
     # Two awaiting_review records (distinct ages: 3d old vs now) + one pending.
     # Distinct source_refs keep the order assertion honest — the queue
     # items carry no relpath (id addressing, spec 2026-12-07); ``title``
@@ -900,10 +900,10 @@ def test_status_summary_shape(vault_dir, ledger_conn):
     _create(vault_dir, ledger_conn, type="entity_index")  # pending
 
     out = proposals.status_summary(ledger_conn)
-    # by_status: all 12 keys present.
+    # by_status: all 11 keys present (applied gone — merged into merged).
     assert set(out["by_status"]) == {
         "pending", "processing", "awaiting_review", "adopted",
-        "applied", "repo_pending", "conflict", "rejected", "expired",
+        "repo_pending", "conflict", "rejected", "expired",
         "merged", "failed", "malformed"}
     assert out["by_status"]["awaiting_review"] == 2
     assert out["by_status"]["pending"] == 1

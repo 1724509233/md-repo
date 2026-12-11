@@ -295,7 +295,9 @@ def test_advance_publishes_only_adopted(ledger_conn, vault_dir):
 
         pairs = [(s, d) for s, ds in proposals.TRANSITIONS.items()
                  for d in ds]
-        assert len(pairs) == 18  # 10 + 三新态出边 8（adopted×3 + repo_pending×2 + conflict×3）
+        assert len(pairs) == 17  # pending 1 + processing 3 + adopted 4 + awaiting_review 3
+        # + repo_pending 2 + conflict 3 + expired 1（applied 并入 merged 后
+        # adopted 出边 5→4——spec 2026-12-11 §3.6 状态合并）
         for src, dst in pairs:
             rec.clear()
             crec = rec_at(src)  # setup may emit (e.g. adopted passes through)

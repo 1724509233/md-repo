@@ -311,14 +311,15 @@ def test_advance_missing_record_raises(vault_dir, ledger_conn):
         proposals.advance(ledger_conn, vault_dir, 99999, "processing", actor="t")
 
 
-# ── 三新态（spec 2026-12-09 §3.6 errata 直改；两段式映射）────────────────
+# ── 勘误直改态（spec 2026-12-09 §3.6 + 2026-12-11 §3.6 状态合并）──────────
 #
 # 人 adopt 跳不变（awaiting_review → adopted）；executor 直改结果落
-# adopted → applied | repo_pending | conflict（取代 errata 的
-# adopted → merged）。spec §3.6 转移图是逻辑视图，实施两段式。
-# TRANSITIONS/advance 类型无关——merged/failed 保留给他类
-# （summary/reminder/auto 通道）；「errata 产出新态而非 merged」是
-# executor 行为（Task 4），不在本表面。
+# adopted → merged | repo_pending | conflict。merged = 共享落地终态
+# ——applied 已并入（spec 2026-12-11 §3.6：勘误直改与 summary/
+# reminder/auto 共用同一终态；审计区分靠 type + change_log，表无感）。
+# spec §3.6 转移图是逻辑视图，实施两段式。TRANSITIONS/advance 类型
+# 无关——「errata 原生命中落 merged」是 executor 行为（Task 4），
+# 不在本表面。
 
 def _drive_executor_state(vault_dir, ledger_conn, rec_id, target):
     """pending → processing → adopted → target（target ∈ 三新态）。"""
@@ -329,33 +330,47 @@ def _drive_executor_state(vault_dir, ledger_conn, rec_id, target):
 
 
 def test_new_state_transitions_table():
-    """两段式映射钉在表上：三条新边挂 adopted（非 awaiting_review）；
-    repo_pending/conflict 为新活态，applied 终态无出边；merged/failed
-    保留给他类；人 adopt 跳（awaiting_review 出边）不变。"""
-    assert {"applied", "repo_pending", "conflict"} <= set(
+    """状态合并钉（spec 2026-12-11 §3.6）：executor 结果边挂 adopted；
+    merged = 共享落地终态（applied 已删——表上无此态）；repo_pending/
+    conflict 为活态；merged 终态无出边；人 adopt 跳不变。"""
+    assert {"merged", "repo_pending", "conflict"} <= set(
         proposals.TRANSITIONS["adopted"])
     assert {"merged", "failed"} <= set(proposals.TRANSITIONS["adopted"])
-    assert proposals.TRANSITIONS["repo_pending"] == frozenset({"applied", "rejected"})
+    assert "applied" not in proposals.TRANSITIONS
+    assert "applied" not in proposals.TRANSITIONS["adopted"]
+    assert proposals.TRANSITIONS["repo_pending"] == frozenset({"merged", "rejected"})
     assert proposals.TRANSITIONS["conflict"] == frozenset(
-        {"applied", "conflict", "rejected"})  # conflict→conflict = re-adopt 重试仍 miss
-    assert proposals.TRANSITIONS["applied"] == frozenset()
+        {"merged", "conflict", "rejected"})  # conflict→conflict = re-adopt 重试仍 miss
+    assert proposals.TRANSITIONS["merged"] == frozenset()
     assert proposals.TRANSITIONS["awaiting_review"] == frozenset(
         {"adopted", "rejected", "expired"})
 
 
-@pytest.mark.parametrize("target", ["applied", "repo_pending", "conflict"])
+@pytest.mark.parametrize("target", ["merged", "repo_pending", "conflict"])
 def test_adopted_to_new_states_legal(vault_dir, ledger_conn, target):
-    """adopted → applied/repo_pending/conflict 合法（executor 三结果态）。"""
-    rec = _create(vault_dir, ledger_conn, type="entity_index")
+    """adopted → merged/repo_pending/conflict 合法（executor 三结果态——
+    merged = 原生命中落地，applied 已并入）。"""
+    rec = _create(vault_dir, ledger_conn, type="errata")
     _drive(vault_dir, ledger_conn, rec["id"], "adopted")
     out = proposals.advance(ledger_conn, vault_dir, rec["id"], target,
                             actor="executor")
     assert out["status"] == target
 
 
+def test_adopted_to_applied_illegal(vault_dir, ledger_conn):
+    """applied 态已删（spec 2026-12-11 §3.6 并入 merged）：adopted →
+    applied 非法——落地终态唯一出口 = merged。"""
+    rec = _create(vault_dir, ledger_conn, type="errata")
+    _drive(vault_dir, ledger_conn, rec["id"], "adopted")
+    with pytest.raises(ValueError):
+        proposals.advance(ledger_conn, vault_dir, rec["id"], "applied",
+                          actor="executor")
+
+
 def test_adopted_to_merged_still_legal(vault_dir, ledger_conn):
     """类型无关状态机：adopted → merged 仍合法（summary/reminder 等仍用
-    merged——errata 不再走此边是 executor 行为，不在此表）。"""
+    merged；errata 原生命中现亦落 merged——spec 2026-12-11 §3.6 共享
+    终态）。"""
     rec = _create(vault_dir, ledger_conn, type="summary")
     _drive(vault_dir, ledger_conn, rec["id"], "adopted")
     out = proposals.advance(ledger_conn, vault_dir, rec["id"], "merged",
@@ -364,9 +379,9 @@ def test_adopted_to_merged_still_legal(vault_dir, ledger_conn):
 
 
 def test_repo_pending_outcomes(vault_dir, ledger_conn):
-    """repo_pending → applied（回流命中自动关单）/ → rejected（人工关单，
+    """repo_pending → merged（回流命中自动关单）/ → rejected（人工关单，
     理由必填——Task 6 守卫）合法。"""
-    for target, actor, reason in (("applied", "sentinel", ""),
+    for target, actor, reason in (("merged", "sentinel", ""),
                                   ("rejected", "human", "仓库侧不修")):
         rec = _create(vault_dir, ledger_conn, type="errata")
         _drive_executor_state(vault_dir, ledger_conn, rec["id"], "repo_pending")
@@ -376,9 +391,9 @@ def test_repo_pending_outcomes(vault_dir, ledger_conn):
 
 
 def test_conflict_outcomes(vault_dir, ledger_conn):
-    """conflict → applied（re-adopt 命中）/ → conflict（re-adopt 仍 miss，
+    """conflict → merged（re-adopt 命中）/ → conflict（re-adopt 仍 miss，
     自环）/ → rejected（人工 reject）全合法。"""
-    for target in ("applied", "conflict", "rejected"):
+    for target in ("merged", "conflict", "rejected"):
         rec = _create(vault_dir, ledger_conn, type="errata")
         _drive_executor_state(vault_dir, ledger_conn, rec["id"], "conflict")
         out = proposals.advance(ledger_conn, vault_dir, rec["id"], target,
@@ -386,53 +401,55 @@ def test_conflict_outcomes(vault_dir, ledger_conn):
         assert out["status"] == target
 
 
-def test_applied_is_terminal(vault_dir, ledger_conn):
-    """applied = 终态：无出边（merged/failed 同形）。"""
+def test_merged_is_terminal(vault_dir, ledger_conn):
+    """merged = 共享落地终态（applied 并入后勘误直改亦落于此）：无出边
+    （failed/rejected 同形）。"""
     rec = _create(vault_dir, ledger_conn, type="errata")
-    _drive_executor_state(vault_dir, ledger_conn, rec["id"], "applied")
+    _drive_executor_state(vault_dir, ledger_conn, rec["id"], "merged")
     with pytest.raises(ValueError):
         proposals.advance(ledger_conn, vault_dir, rec["id"], "pending", actor="t")
 
 
 def test_no_shortcut_edges_to_new_states(vault_dir, ledger_conn):
-    """两段式映射负面钉：awaiting_review → applied/repo_pending/conflict
-    全非法（必经 adopted 跳）；repo_pending → merged 非法（新态只收敛
-    applied/rejected/conflict）。"""
+    """两段式映射负面钉：awaiting_review → repo_pending/conflict 全非法
+    （必经 adopted 跳；applied 态已删——同样非法）；repo_pending →
+    applied 非法（终态收敛 merged/rejected）。"""
     rec = _create(vault_dir, ledger_conn, type="errata")
     _drive(vault_dir, ledger_conn, rec["id"], "awaiting_review")
-    for target in ("applied", "repo_pending", "conflict"):
+    for target in ("repo_pending", "conflict", "applied"):
         with pytest.raises(ValueError):
             proposals.advance(ledger_conn, vault_dir, rec["id"], target,
                               actor="executor")
     rec2 = _create(vault_dir, ledger_conn, type="errata")
     _drive_executor_state(vault_dir, ledger_conn, rec2["id"], "repo_pending")
     with pytest.raises(ValueError):
-        proposals.advance(ledger_conn, vault_dir, rec2["id"], "merged", actor="t")
+        proposals.advance(ledger_conn, vault_dir, rec2["id"], "applied", actor="t")
 
 
 def test_status_order_covers_new_states():
-    """STATUS_ORDER 登记三新态：repo_pending/conflict 归「待人」高优先
-    （awaiting_review 邻位、pending 之前）；applied 归终态（merged 邻位）。"""
-    for s in ("applied", "repo_pending", "conflict"):
+    """STATUS_ORDER 登记直改态：repo_pending/conflict 归「待人」高优先
+    （awaiting_review 邻位、pending 之前）；merged = 共享落地终态
+    （applied 已删——不再登记）。"""
+    for s in ("repo_pending", "conflict"):
         assert s in proposals.STATUS_ORDER
+    assert "applied" not in proposals.STATUS_ORDER
     assert proposals.STATUS_ORDER["awaiting_review"] < proposals.STATUS_ORDER["conflict"]
     assert proposals.STATUS_ORDER["conflict"] < proposals.STATUS_ORDER["pending"]
     assert proposals.STATUS_ORDER["awaiting_review"] < proposals.STATUS_ORDER["repo_pending"]
     assert proposals.STATUS_ORDER["repo_pending"] < proposals.STATUS_ORDER["pending"]
-    assert proposals.STATUS_ORDER["expired"] < proposals.STATUS_ORDER["applied"]
-    assert proposals.STATUS_ORDER["applied"] < proposals.STATUS_ORDER["merged"]
+    assert proposals.STATUS_ORDER["expired"] < proposals.STATUS_ORDER["merged"]
     assert proposals.STATUS_ORDER["merged"] < proposals.STATUS_ORDER["malformed"]
 
 
-def test_status_summary_zero_fills_twelve(vault_dir, ledger_conn):
-    """by_status 零填充 9→12：三新态入册（API 形态变更，Task 15 前端消费）；
-    无记录时十二态全 0。"""
+def test_status_summary_zero_fills_eleven(vault_dir, ledger_conn):
+    """by_status 零填充 11 态（spec 2026-12-11 §3.6 状态合并：applied
+    删出——12→11）；无记录时十一态全 0。"""
     out = proposals.status_summary(ledger_conn)
     assert set(out["by_status"]) == {
         "pending", "processing", "awaiting_review", "adopted",
-        "applied", "repo_pending", "conflict", "rejected", "expired",
+        "repo_pending", "conflict", "rejected", "expired",
         "merged", "failed", "malformed"}
-    assert len(out["by_status"]) == 12
+    assert len(out["by_status"]) == 11
     assert all(v == 0 for v in out["by_status"].values())
 
 

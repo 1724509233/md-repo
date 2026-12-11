@@ -15,31 +15,36 @@ are ledger-only, end to end).
 State machine (illegal transitions raise ``ValueError``):
 
     pending → processing → adopted | awaiting_review | failed
-    adopted → merged | failed | applied | repo_pending | conflict
+    adopted → merged | failed | repo_pending | conflict
                                   (merge failure → failed: read-only archive;
                                    remedy = the agent re-proposes a new
                                    record, v2.2 Q6)
     awaiting_review → adopted | rejected | expired
-    repo_pending → applied | rejected    (mirror path: backflow-hit
+    repo_pending → merged | rejected    (mirror path: backflow-hit
                                           auto-close / human close —
                                           the human close's reason is
                                           MANDATORY, advance() guards it)
-    conflict → applied | conflict | rejected   (re-adopt re-runs the hit
-                                          check — applied or still conflict;
+    conflict → merged | conflict | rejected   (re-adopt re-runs the hit
+                                          check — merged or still conflict;
                                           reject closes; rebase = a NEW
                                           proposal, the old stays conflict)
-    applied → ∅    (terminal — direct-edit landed / mirror revision backflow)
+    merged → ∅    (terminal — the SHARED landed terminal: errata
+                   direct-edit landed / mirror revision backflow / the
+                   other types' merges; applied merged into it, spec
+                   2026-12-11 §3.6)
     expired → awaiting_review    (revive — human-only, invariant 12)
 
-Two-stage mapping (spec 2026-12-09 §3.6): the human adopt hop is
-unchanged (``awaiting_review → adopted``); the executor's direct-edit
-outcome lands on ``adopted → applied | repo_pending | conflict`` (it
-replaces errata's old ``adopted → merged``). The spec's graph
-``awaiting_review →(adopt)→ applied|...`` is a logical view — the
+Two-stage mapping (spec 2026-12-09 §3.6; state merge 2026-12-11 §3.6):
+the human adopt hop is unchanged (``awaiting_review → adopted``); the
+executor's direct-edit outcome lands on
+``adopted → merged | repo_pending | conflict``. ``merged`` is the shared
+landed terminal — the former ``applied`` state is DELETED (errata
+direct-edit and summary/reminder/auto land on the same terminal; the
+audit distinction is inherent in type + change_log — the table is
+type-agnostic and needs no distinction). The spec's graph
+``awaiting_review →(adopt)→ merged|...`` is a logical view — the
 ``adopted`` hop is load-bearing, the table has no shortcut edges.
-``merged``/``failed`` stay for the other proposal types (the table is
-type-agnostic; "errata produces the new states instead of merged" is
-executor behavior, not a table rule).
+``failed`` stays a terminal of its own.
 
 Authorization tiers (spec §四 verb catalog — the full-table replacement of
 constitution v0.1 §5, "授权初分表"):
@@ -104,23 +109,24 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "processing": frozenset({"adopted", "awaiting_review", "failed"}),
     # Two-stage mapping (spec 2026-12-09 §3.6): the human adopt hop stays
     # awaiting_review → adopted; the executor's direct-edit outcome lands
-    # here — applied (native hit) | repo_pending (mirror path) | conflict
-    # (hit-check miss/ambiguity/TOCTOU). merged/failed stay for the other
-    # types (summary/reminder/auto); the table is type-agnostic.
-    "adopted": frozenset({"merged", "failed", "applied", "repo_pending",
-                          "conflict"}),
+    # here — merged (native hit; applied merged into it, spec 2026-12-11
+    # §3.6 shared landed terminal) | repo_pending (mirror path) | conflict
+    # (hit-check miss/ambiguity/TOCTOU). The table is type-agnostic.
+    "adopted": frozenset({"merged", "failed", "repo_pending", "conflict"}),
     "awaiting_review": frozenset({"adopted", "rejected", "expired"}),
     "failed": frozenset(),
+    # Terminal: the SHARED landed terminal — errata direct-edit landed /
+    # mirror revision backflow / the other types' merges (applied merged
+    # into merged, spec 2026-12-11 §3.6; audit distinction = type +
+    # change_log, inherent — no table rule needed).
     "merged": frozenset(),
     # Mirror-path proposals awaiting the repo-side revision: backflow hit
-    # auto-closes to applied; a human close books rejected (reason ledgered).
-    "repo_pending": frozenset({"applied", "rejected"}),
-    # Human re-review queue: re-adopt re-runs the hit check (applied, or
+    # auto-closes to merged; a human close books rejected (reason ledgered).
+    "repo_pending": frozenset({"merged", "rejected"}),
+    # Human re-review queue: re-adopt re-runs the hit check (merged, or
     # still conflict — the self-loop); reject closes. rebase = a NEW
     # proposal (the old record stays conflict — immutability principle).
-    "conflict": frozenset({"applied", "conflict", "rejected"}),
-    # Terminal: direct-edit landed / mirror revision backflow.
-    "applied": frozenset(),
+    "conflict": frozenset({"merged", "conflict", "rejected"}),
     "rejected": frozenset(),
     "expired": frozenset({"awaiting_review"}),
 }
@@ -414,8 +420,8 @@ def revive(conn, vault_dir, record_id: int) -> dict:
 # last. awaiting_review is the human's review queue, so it always comes first;
 # conflict/repo_pending are needs-human states too (spec 2026-12-09 §3.6 —
 # conflict first: a human decision is due now; repo_pending's exit is partly
-# automatic backflow), right after the review queue. applied joins the
-# terminal cluster (merged's neighbour).
+# automatic backflow), right after the review queue. merged is the shared
+# landed terminal (applied merged into it, spec 2026-12-11 §3.6).
 STATUS_ORDER = {
     "awaiting_review": 0,
     "conflict": 1,
@@ -426,9 +432,8 @@ STATUS_ORDER = {
     "failed": 6,
     "rejected": 7,
     "expired": 8,
-    "applied": 9,
-    "merged": 10,
-    "malformed": 11,
+    "merged": 9,
+    "malformed": 10,
 }
 
 
@@ -560,10 +565,9 @@ def trail(ledger_conn, index_conn, record_id: int) -> list[dict]:
 
 def status_summary(conn, now: float | None = None) -> dict:
     """The ``data["proposals"]`` segment of ``/api/memory/status``:
-    ``by_status`` (all 12 statuses, zero-filled — stable shape for the
-    poller; the three errata direct-edit states applied/repo_pending/
-    conflict joined, spec 2026-12-09 §3.6) + ``awaiting_review`` (the
-    review queue, age_days descending).
+    ``by_status`` (all 11 statuses, zero-filled — stable shape for the
+    poller; applied merged into merged, spec 2026-12-11 §3.6) +
+    ``awaiting_review`` (the review queue, age_days descending).
 
     ``now`` is injectable (tests); defaults to ``time.time()``.
     """
@@ -573,8 +577,8 @@ def status_summary(conn, now: float | None = None) -> dict:
     # poller); awaiting holds the review queue (oldest first).
     by_status = {
         s: 0 for s in ("pending", "processing", "awaiting_review", "adopted",
-                       "applied", "repo_pending", "conflict", "rejected",
-                       "expired", "merged", "failed", "malformed")}
+                       "repo_pending", "conflict", "rejected", "expired",
+                       "merged", "failed", "malformed")}
     awaiting = []
     for p in scan(conn):
         age_days = int((now - p["created_at"]) // 86400)

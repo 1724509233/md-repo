@@ -352,7 +352,8 @@ def register(app, ctx) -> None:
         （safe_rel_path，照 get_doc）。
 
         数据源 = 权威双域（**不读 errata_index**——该表随卡模型退役）：
-        proposals（ledger_conn，type=errata，终态 {applied, repo_pending}）
+        proposals（ledger_conn，type=errata，终态 {merged, repo_pending}
+        ——applied 已并入 merged，spec 2026-12-11 §3.6）
         + change_log（db_conn，batch_id=``proposal:<id>``——T4 register 归因，
         裁决 4：run_id 已在提案行上）。
 
@@ -362,7 +363,7 @@ def register(app, ctx) -> None:
                             "section": str, "summary": str, "status": str}]}
 
         倒序时间线：(ts, id) 降序（表不承诺次序 → 端点定序）。``date`` =
-        YYYY-MM-DD（服务端本地时区，Q5）；``ts`` = epoch 秒——applied 取
+        YYYY-MM-DD（服务端本地时区，Q5）；``ts`` = epoch 秒——merged 取
         change_log 落行 ts（同 batch 多行取最晚）；repo_pending（零写，无行）
         与行缺失回退取 proposals.updated_at（账龄可见的数据基础，绝不造日期）。
         ``section`` = payload 节标识经 ``norm_heading_text`` 归一（「## A」/

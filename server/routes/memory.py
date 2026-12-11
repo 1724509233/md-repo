@@ -203,7 +203,7 @@ def register(app, ctx) -> None:
         conflict reject closes the re-review queue entry; the repo_pending
         manual close is the sentinel's aging exit, reason mandatory via the
         advance() guard). The reason is required on every reject (route
-        check precedes the status check). Terminal states (applied etc.)
+        check precedes the status check). Terminal states (merged etc.)
         raise 400."""
         from ..services import proposals
 
@@ -244,11 +244,12 @@ def register(app, ctx) -> None:
         (byte-exact section edit + snapshot pre-image + change_log
         attribution) before the state moves:
 
-        - outcome ``applied`` → advance conflict→applied (the edit landed).
+        - outcome ``merged`` → advance conflict→merged (the edit landed;
+          applied merged into merged, spec 2026-12-11 §3.6).
         - outcome ``conflict`` → stays conflict, ZERO writes (the edit
           still doesn't fit — a no-op re-check, no state-ledger noise).
         - outcome ``repo_pending`` → MAPPED to conflict: conflict→
-          repo_pending is NOT a legal edge (TRANSITIONS: {applied,
+          repo_pending is NOT a legal edge (TRANSITIONS: {merged,
           conflict, rejected}); a target that became a mirror while in
           conflict (pin planted en route) stays conflict for the human.
 
@@ -271,16 +272,16 @@ def register(app, ctx) -> None:
             outcome = _apply_errata(ctx.ledger_conn, ctx.vault_dir, rec)
         except (_MergeFailed, ValueError) as e:
             raise HTTPException(status_code=400, detail=str(e))
-        if outcome == "applied":
+        if outcome == "merged":
             try:
                 proposals.advance(ctx.ledger_conn, ctx.vault_dir, id,
-                                  "applied", actor="human")
+                                  "merged", actor="human")
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=str(e))
             except FileNotFoundError:
                 raise HTTPException(status_code=404,
                                     detail="proposal not found")
-            return {"id": id, "status": "applied"}
+            return {"id": id, "status": "merged"}
         # conflict (still miss — zero writes) and repo_pending (mirror —
         # mapped to conflict: conflict→repo_pending is not a legal edge)
         # both keep the record in conflict.
