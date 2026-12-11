@@ -95,11 +95,11 @@ class McpExternalGate(WriteGate):
             return (
                 "Error: the main memory area is read-only for external agents — "
                 "this write was NOT performed. To propose a change, use the "
-                "propose tool (e.g. type 'errata' with payload {target, "
-                "contradiction, excerpts, candidate, rationale} to surface a contradiction, or "
-                "type 'relatedness' with payload {target} to suggest a relation); "
-                "proposal records live in the ledger only (no file; see "
-                "server/services/proposals.py)."
+                "propose tool (e.g. type 'errata' with payload {target, section, "
+                "section_revised, contradiction, rationale, excerpts: [{path, quote, "
+                "label}]} to surface a contradiction, or type 'relatedness' with "
+                "payload {target} to suggest a relation); proposal records live in "
+                "the ledger only (no file; see server/services/proposals.py)."
             )
         return None
 
