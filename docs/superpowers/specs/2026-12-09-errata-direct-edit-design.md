@@ -1,10 +1,11 @@
 # 勘误直改模型（Errata Direct Edit）设计
 
-- 状态：**已裁决（2026-12-10）**——9 问全裁，详见 §9 裁决注记；实施计划另起
+- 状态：**已裁决（2026-12-10）· 返工裁决（2026-12-11）**——9 问全裁，详见 §9 裁决注记；2026-12-11 返工裁决（payload 冗余清理 + applied 并入 merged）见修订记录与 §3.1/§3.6；实施计划另起
   - v1→v2：并入 oracle 独立评审全部意见（全文见 `notes/2026-12-09-errata-direct-edit-review.md`）——must-fix 6 条、should-fix 7 条、nice-to-have 4 条。结构变化：§3.3 归一对齐 archive applier、§3.4 退役清单 10 项扩至 17 项、§3.5 迁移按磁盘实扫钉 + 新增期 0 drain、**新增 §3.6 状态机节**、§9 开放问 6→9。
   - v2→裁决：并入 9 条裁决（2026-12-10）——§3.5 按立即退役重写、§3.4-1 errata_index drop、§3.4-4 面板留壳改修订历史（设计在 §5）、§3.6 TTL 不走窗 / conflict 三动作全留、§3.1 服务端抽取 + 文档级拒裁定。
+  - 裁决→返工（**2026-12-11 用户返工裁决**，引用户裁；返工计划 `plans/2026-12-11-errata-payload-state-rework.md` R1–R8）：§3.1 payload 冗余清理——删 `candidate`、`contradiction` 一句话阐述矛盾点（prompt 软约束，schema 不硬校验句数）、`excerpts[].label` 必填非空、`rationale` 留；§3.6 状态合并——`applied` 删除并入 `merged`（勘误直改结局落 merged，非 applied；merged 与 summary/reminder/auto 共用，审计靠 type+change_log 区分；by_status = 11 态）；§3.5 切换时删旧 merged 勘误账本行（vault 卡文件 `index/errata/*.md` 保留）。
   - 证据链更正：v1 首报所引 `ec702c6` 实未落盘（工具输出伪造，评审取证抓获），重做落 `d1130a2`（详见 §1.3）。
-- 日期：2026-12-09 spec / 2026-12-10 裁决
+- 日期：2026-12-09 spec / 2026-12-10 裁决 / 2026-12-11 返工裁决
 - 法源关系：**取代** `2026-12-04-doc-supersession-lifecycle-design.md` §6 勘误接线全部（6.1 载体与关联 / 6.2 注入与渲染 / 6.3 target 保鲜 / 6.4 勘误计数部分）；作废 errata 消费面三提交（`5a5795c` 注入接线 / `0a43bfd` grounded lift 窄面 / `49ba404` 链回显勘误计数）+ `27d16a9`（web 勘误面）+ 共享 verdict 底座。**不受影响**：同 spec §2–§5（取代边模型 / 生产三闸 / 链回显 / invalidated）——取代机制照旧运行。**连带改述**：supersession spec §4 闸②吸收核对义务与 sentinel.md:47 的勘误卡手段引用（义务存活、手段退役，见 §3.4-8）。
 - 动机一句话：卡模型七步链（提案 → 人审 → 物化卡 → 投影抽取 → 读时注入/面板 → 卡状态维护 → 重建面）每一步都是阻塞点，中间态期间读面读到错误信息；卡层重复提案账本已有的信息；维护操作（物化/关单/生命周期/命名治理）全部 ad hoc。直改模型把勘误收敛为「提案 → 人审 → 改文档」三步，落地即读面全通道见真。
 
@@ -33,8 +34,8 @@ D9 勘误处置 = 手工直改：仓库侧 spec §5.2 D9 定义修订（`d1130a2
 ## 2. 概念裁定
 
 1. **勘误 = 对原文的修订，不是对文档的侧挂注解。** 通过后把修订内容写进目标文档本身；全部读面（agent read_doc / web / 搜索 / MCP / FTS）落地即见真——零注入层、零投影层、零面板依赖。
-2. **提案账本即审计源。** proposals 表（contradiction / candidate / rationale / excerpts，不可变原则不动）+ change_log + snapshots（原生侧）+ 仓库 git 历史（镜像侧）。卡层是提案信息的物化副本——退役。
-3. **命中校验 = 节级整换**（非内文碎片 diff）：提案带节标识 + 修订后全文（现行文由**服务端提案期抽取**，§3.1）；通过时校验现行全文仍唯一命中文档 → 整节替换；**多命中（歧义）或未命中（文档已漂移）→ 零写、提案转 conflict 待人复审**（rebase 冲突语义）。**并发治理（限原生路，弱版本）**：同节两提案先后通过，第二提案的现行全文大概率因第一次落地而 miss → conflict；例外 = 第一次为 no-op 修订（section_revised == section_current，第二次仍命中 → applied，无害）。**repo_pending 路不做 adopt 期命中校验**——同镜像节两提案可双双 pending，收敛靠账龄哨兵 + 人工关单（§3.6）。无需槽位表，命中校验即原生路并发控制。
+2. **提案账本即审计源。** proposals 表（contradiction / rationale / excerpts 等证据字段，不可变原则不动；2026-12-11 返工裁决后勘误 payload 不含 candidate，§3.1）+ change_log + snapshots（原生侧）+ 仓库 git 历史（镜像侧）。卡层是提案信息的物化副本——退役。
+3. **命中校验 = 节级整换**（非内文碎片 diff）：提案带节标识 + 修订后全文（现行文由**服务端提案期抽取**，§3.1）；通过时校验现行全文仍唯一命中文档 → 整节替换；**多命中（歧义）或未命中（文档已漂移）→ 零写、提案转 conflict 待人复审**（rebase 冲突语义）。**并发治理（限原生路，弱版本）**：同节两提案先后通过，第二提案的现行全文大概率因第一次落地而 miss → conflict；例外 = 第一次为 no-op 修订（section_revised == section_current，第二次仍命中 → merged，无害）。**repo_pending 路不做 adopt 期命中校验**——同镜像节两提案可双双 pending，收敛靠账龄哨兵 + 人工关单（§3.6）。无需槽位表，命中校验即原生路并发控制。
 4. **镜像路由**：镜像区判定 = **pin 子树成员（archive_state.list_pins + dst_in_pin，机械且权威）∪ 归档 frontmatter 兜底**（有 archive_frozen/archive_repo 而未命中 pin → 按镜像处理，保守路由；pin 判定另覆盖「首归档前无 stamp」边缘形态）。**注意：server 侧无 manifest 反查**——archive.manifest.yaml 在仓库侧（scan_repo 属 client/CLI/offline host，archive.py:313），server 只有 pin + 归档 frontmatter 五字段（含 archive_repo 但无仓库侧路径）。镜像文档在 vault 侧**零写**——提案转 `repo_pending`（附 best-effort 提示：archive_repo 名 + vault dst；仓库相对路径 = 演进位，需 client 在 plan/apply 携带 src，是新工作非既有能力）。仓库修订落地 + 回流后混合关单（§3.2-2）。vault 原生文档由 executor 通过即改。
 5. **人审闸门权重升级**：写权限从「造卡（机器区，读时补丁）」升级为「改文档（用户内容）」——通过即授权直改。**审阅质量实质提升**：审阅对象从「候选描述 + 指针」（方向）升级为「逐字节替换文」（成品，section_revised 即落盘文）。防改坏靠四重门（人审 + 命中校验 + TOCTOU 复核 + 快照/audit），非单点（红线 8：快照是兜底不是第一道防线）。
 6. **镜像勘误 = 异步修订队列（模型性质，用户需有意识接受）**：7/8 存量目标是镜像、vault 主体是仓库镜像——直改模型下每一条镜像勘误都必然走 repo_pending，窗口期内读面是**彻底盲读**（卡模型补丁层哪怕健康时至少给出现行值；「修订中提示」明确不预埋）。窗口长短 = 仓库侧行动速度；哨兵供账龄使其可见。这是直改模型为 simplicity 付出的**结构性代价**，不是偶发窗口（§6 首条）。**裁决（2026-12-10）：立即退役 = 接受此窗口**（现行注入本是空头声明、无现行值，损失有限；真覆盖靠并批修订落地，§3.5）。
@@ -43,18 +44,20 @@ D9 勘误处置 = 手工直改：仓库侧 spec §5.2 D9 定义修订（`d1130a2
 
 ### 3.1 提案 schema（propose_errata 扩展；服务端抽取形态）
 
-提案输入：
+提案输入（**2026-12-11 返工裁决**：删 `candidate`——结果 payload 字段集 = `{target, section, section_revised, contradiction, rationale, excerpts:[{path, quote, label}]}`）：
 
 - `target`：目标文档路径
 - `section`：节标识（标题文本；**不是**现行全文转录）
 - `section_revised`：修订后全文（通过即应用文本）
-- 保留：`contradiction`、`candidate`、`rationale`、`excerpts`（≥2——「单摘录是断言不是矛盾」纪律不变）。证据与人审材料、审计源不变。
+- `contradiction`：一句话阐述矛盾点（**prompt 软约束——schema 不硬校验句数**）
+- `rationale`：留（人审材料/依据）
+- `excerpts`：≥2——「单摘录是断言不是矛盾」纪律不变；每项 `{path, quote, label}`，`label` **必填非空**。证据与人审材料、审计源不变。
 
 **section_current = 服务端提案期机械抽取**（开问 6 已裁——服务端抽取）：propose_errata 用**与命中校验同一套 span 逻辑**从目标文档抽取该节现行全文存入 payload；找不到/歧义 → **提案期结构拒**（schema 闸）。一举消灭「agent 转录漂移 → conflict 风暴」整类 miss（LLM 长文逐字转录是最不可靠操作，旧模型 excerpts 只用短摘录即此因），顺带解决 read_doc 截断致 agent 读不全节，且抽取与校验单实现。
 
 **文档级勘误（section 空）= 提案期拒**（开问 9 已裁——不支持）：旧 schema 允许空 section（文档级卡）；新模型显式不支持，转取代/重写通道——语义损失有意识接受。
 
-语义注记：`candidate` 从「读时补丁内容」降格为「agent 草案解法描述」（人审材料）；应用文本以 `section_revised` 为准。一提案 = 一节修订（多节勘误 = 多提案，粒度同卡槽键时代）。
+语义注记：一提案 = 一节修订（多节勘误 = 多提案，粒度同卡槽键时代）；应用文本以 `section_revised` 为准（`section_current` 服务端抽取，非 agent 提供）。`candidate` 已删（2026-12-11 返工裁决）——其「读时补丁内容 / agent 草案解法描述」语义随卡模型退役。
 
 payload 注记：整节双文（section_current + section_revised）→ list_proposals/回读注入膨胀——不可变审计源，接受；截断展示 = 演进位。
 
@@ -76,12 +79,12 @@ adopt(errata):
      d. 命中且稳定 → snapshot pre-image → atomic_write 整节替换
         （span = [标题行, 最后命中行]，周围空行原样保留，§3.3）
         → ledger.register 前置归因（batch_id=`proposal:<id>`，run_id 已在提案行）
-        → watcher 记账 → status=applied
+        → watcher 记账 → status=merged
   2. repo_pending 路（镜像）：
      a. 零写 → status=repo_pending（附 best-effort 提示：repo 名 + vault dst）
         adopt 期零命中校验（§2-3 明示——镜像现文与路由无关）
      b. 落地信号（混合关单，§3.6）：镜像 archive_sha 变更（建单后 sha 变 = 仓库动过）
-        + 回流文命中 section_revised → 自动关单 applied；
+        + 回流文命中 section_revised → 自动关单 merged；
         sha 变而 miss（人改写措辞/改标题）→ 哨兵候选 + 人确认关单；
         长龄无动静 → 哨兵账龄提醒 + 人工关单出口（人 reject 附理由 → rejected 终态）
   3. 写全部走既有 snapshot + change_log + watcher 管道：FTS/segments 自动跟随，
@@ -112,8 +115,8 @@ adopt(errata):
 | 6 | 卡命名/槽位治理 | 无卡即无命名——#73/#74 撞名类消失；v2b unique-names 的勘误特定部分取消（提案架构通用部分保留） |
 | 7 | **move 保鲜钩子**（`_refresh_errata_targets_on_move`，file_ops.py:59-127，apply_change 调用点 297-303） | **同批退役**——卡退役后钩子读冻结表行、改写盘上历史卡 frontmatter，死代码变活雷（评审 Q4-1） |
 | 8 | **链回显勘误计数**（supersession.py:468-475 `count_errata_for_target` 消费，`49ba404`） | 消费退役 + **闸②义务改述**：吸收核对义务（生产侧，同提交文档化）在 supersession spec **§4** 不在 §6——§6 头注盖不住；「勘误卡或新文档处理」失去卡手段，须改述为「新文档处理」。sentinel.md:47 同引同步改述。**注**：v1 §7「supersession 钉续跑全绿」自相矛盾（计数钉必红），已更正 |
-| 9 | **九态契约面** | 三新态落点：TRANSITIONS/STATUS_ORDER（proposals.py:81-90/363-373）、status_summary 九态零填充（504-515）、MonitorPage 3×3 九态格、ProposalsPage STATUS_LABEL/FILTER_STATUSES、reminders._STATUS_ZH、rail 徽标（app.js:901-907）——产品面见 §3.6 |
-| 10 | **prompts 四件** | proofreader.md 整契约重写（「原文永不改」铁律反转 → 提案期只给节标识 + 修订文、现行文服务端抽取；candidate 语义降格）；sentinel.md（§6.3 勘误保鲜巡检整节作废 + 闸②改述）；executor.md:5（「五个 handler 落地到机器区」——errata handler 不再写机器区）；narrator.md:16（顺手） |
+| 9 | **九态契约面** | 状态面返工落点（2026-12-11 裁决：repo_pending/conflict 两新态 + merged 终态语义扩展，applied 删除）：TRANSITIONS/STATUS_ORDER（proposals.py）、status_summary 零填充（by_status = 11 态）、MonitorPage 3×3 九态格、ProposalsPage STATUS_LABEL/FILTER_STATUSES、reminders._STATUS_ZH、rail 徽标（app.js badgeParts）——产品面见 §3.6 |
+| 10 | **prompts 四件** | proofreader.md 整契约重写（「原文永不改」铁律反转 → 提案期只给节标识 + 修订文、现行文服务端抽取；candidate 删除、contradiction 一句话软约束、excerpts.label 必填——§3.1 返工后契约）；sentinel.md（§6.3 勘误保鲜巡检整节作废 + 闸②改述）；executor.md:5（「五个 handler 落地到机器区」——errata handler 不再写机器区）；narrator.md:16（顺手） |
 | 11 | **GLOSSARY 三条** | errata 词条（139-141 整条重写）；矛盾批注员/proofreader 词条（88/92，「原文永不改」反转）；取代边词条（162，吸收核对引勘误卡改述） |
 | 12 | **AGENTS.md** | 「写入与审计」新增 executor 直改纪律行（新写通道：executor 写用户内容、register 前置、快照、TOCTOU 复核）——经 context-docs 注入 agent 上下文，准确性承重（评审 Q4-7） |
 | 13 | **测试面全清单** | 46 个测试文件提及 errata/勘误——重点：test_errata_web（23 例）、test_errata_wiring、test_executor_errata_reject、test_executor、test_memory_api（by_status 形态）、test_proposals_validation_audit、test_invariants_v2、test_readback、test_machine_zone_ui、test_web_ui_audit、architecture_baseline.json（R3 重登记）、functional/seed.py。实施规划须全枚举（v1 只点名四类，工作量估算翻倍起步，评审 Q4-8） |
@@ -125,6 +128,8 @@ adopt(errata):
 ### 3.5 存量勘误处置（立即退役，开问 1 已裁）
 
 **退役批（一批，无长迁移期）**：新管道代码（§3.1–3.3 + §3.6 状态机面 + 哨兵账龄）与卡机器退役（§3.4 全量 17 项 + 2026-12-04 spec §6 头注「勘误部分已由本 spec 取代」+ §4 闸②改述 + GLOSSARY/AGENTS/prompts 同步 + 账本同步）同批落地——**不等 8 卡迁移完**（开问 1 已裁：立即退役）。批前**期 0 drain**：在途旧形态 errata 提案（awaiting_review/adopted）在新 handler 下必结构 ValueError → failed，切换前查在途量、逐条裁决（旧模型 adopt 或 reject 终态化）后再切。
+
+**切换清理（2026-12-11 返工裁决）**：switchover 时删除旧 merged 勘误账本行（proposals 表存量 errata 行，R7 数据操作、随部署执行）；vault 卡文件 `index/errata/*.md` **保留**（历史只读区，处置不变）。
 
 **校正覆盖断档（接受）**：退役后 7 镜像勘误 + D9（待回流）读面零注入覆盖。现行注入本是空头声明 + 指针（皆提案形态、无现行值），损失有限；真正校正覆盖来自仓库侧修订落地 + 回流（开问 3：并治理批）。用户裁立即退役（2026-12-10）接受此窗口（§2-6 模型性质）。
 
@@ -138,37 +143,39 @@ adopt(errata):
 
 **关单工具**：一次性脚本或小型关单工具（摘 frontmatter 块转惰性、正文逐字节不动、幂等）——§7 迁移钉。
 
-### 3.6 状态机（三新态 × 九态契约面）
+### 3.6 状态机（两新态 × 九态契约面；2026-12-11 返工裁决——applied 并入 merged）
+
+> **2026-12-11 返工裁决**：勘误直改结局落 `merged`（非 `applied`——`applied` 态删除并入 `merged`）；`merged` 与 summary/reminder/auto 共用，审计靠 type + change_log 区分；by_status = 11 态（原 12 键减 applied）。本节为**逻辑视图**（人审 adopt 跳与 executor 结局压缩为一跳）；代码 TRANSITIONS 为两段式映射（awaiting_review→adopted→结局），实施见返工计划 R3。
 
 **新态语义**：
 
 | 态 | 语义 | 出口 |
 |---|---|---|
-| `applied` | 直改落地（原生路）或镜像修订回流命中关单 | 终态 |
-| `repo_pending` | 待仓库侧修订（镜像路，零写） | 命中/archive_sha 落地 → applied（自动）；人工关单 → rejected |
-| `conflict` | 命中校验失败/歧义/TOCTOU，待人复审 | re-adopt → applied 或仍 conflict；reject → rejected；rebase → 新提案（旧留 conflict） |
+| `merged` | 共用已落地终态——勘误直改落地（原生命中 / 镜像修订回流命中关单）+ summary/reminder/auto 采纳落地 | 终态 |
+| `repo_pending` | 待仓库侧修订（镜像路，零写） | 命中/archive_sha 落地 → merged（自动）；人工关单 → rejected |
+| `conflict` | 命中校验失败/歧义/TOCTOU，待人复审 | re-adopt → merged 或仍 conflict；reject → rejected；rebase → 新提案（旧留 conflict） |
 
-**TRANSITIONS 增补**（proposals.py:81-90 同形态扩展）：
+**TRANSITIONS 增补**（proposals.py 同形态扩展；逻辑视图）：
 
 ```
-awaiting_review →(adopt·原生·命中且稳定)→ applied
+awaiting_review →(adopt·原生·命中且稳定)→ merged
 awaiting_review →(adopt·镜像)→ repo_pending
 awaiting_review →(adopt·原生·多命中/miss/TOCTOU)→ conflict
 awaiting_review →(reject)→ rejected                      [既有，不变]
-repo_pending    →(回流命中 section_revised)→ applied      [自动关单]
+repo_pending    →(回流命中 section_revised)→ merged      [自动关单]
 repo_pending    →(人工关单·附理由)→ rejected
-conflict        →(re-adopt)→ applied | conflict           [重跑命中校验]
+conflict        →(re-adopt)→ merged | conflict           [重跑命中校验]
 conflict        →(reject·附理由)→ rejected
 conflict        →(rebase)→ 旧提案留 conflict，人另起新提案  [不可变原则]
 ```
 
-**TTL 策略**（开问 7 已裁——不走窗）：`repo_pending`/`conflict` **不走** expire_overdue 的 14 天自动窗——真勘误不应静默消失；`applied` 终态无 TTL 需求。账龄可见性 = 哨兵提醒（repo_pending 长龄 + conflict 长积）+ 人工关单出口。
+**TTL 策略**（开问 7 已裁——不走窗）：`repo_pending`/`conflict` **不走** expire_overdue 的 14 天自动窗——真勘误不应静默消失；`merged` 终态无 TTL 需求。账龄可见性 = 哨兵提醒（repo_pending 长龄 + conflict 长积）+ 人工关单出口。
 
 **九态格/徽标产品面**：
-- 显示族映射（最小面改动）：`applied` 并入「已处理」显示族（与 adopted 同族形态）；`repo_pending` + `conflict` 并入「待人」显示族。MonitorPage 3×3 九态格不变（三新态不占独立格，归族格显示）。
-- **rail 徽标语义更新（必须）**：需人参与 = 待审 + failed + **conflict + repo_pending**（app.js:901-907）——conflict/repo_pending 都是需人态，不入徽标 = 静默沉没（评审 Q1 隐藏成本②）。
+- 显示族映射（最小面改动）：`merged` 并入「已处理」显示族（与 adopted 同族形态——原 applied 落位，2026-12-11 裁决由 merged 承接）；`repo_pending` + `conflict` 并入「待人」显示族。MonitorPage 3×3 九态格不变（新态不占独立格，归族格显示）。
+- **rail 徽标语义更新（必须）**：需人参与 = 待审 + failed + **conflict + repo_pending**（app.js badgeParts）——conflict/repo_pending 都是需人态，不入徽标 = 静默沉没（评审 Q1 隐藏成本②）。
 - 备选：新造「修订」列（3×3 → 扩格）——产品契约变更，需另裁（非目标，§8）。
-- STATUS_ORDER/by_status 零填充/ProposalsPage 标签/reminders._STATUS_ZH：三新态同批登记（实施时从 proposals.py 实列枚举，spec 不列九态清单防漂移）。
+- STATUS_ORDER/by_status 零填充/ProposalsPage 标签/reminders._STATUS_ZH：同批登记，by_status = 11 态（原 12 键减 applied；repo_pending/conflict 保留、merged 语义扩为共用终态）；实施时从 proposals.py 实列枚举，spec 不列状态清单防漂移。
 
 **conflict 动作集**（开问 5 已裁——三者全留）：人对 conflict可做三件事——reject（附理由终态化）/ re-adopt（重跑命中校验，文档可能已漂回或自愈）/ rebase（另起新提案，旧提案留 conflict——不可变原则下 rebase 只能是新提案）。
 
@@ -188,7 +195,7 @@ conflict        →(rebase)→ 旧提案留 conflict，人另起新提案  [不�
 - **agent/web/搜索/MCP**：读文档 = 读真相——零注入、零面板、零投影依赖。管家点 3「搜索命中裸奔」问题随模型消失：文档本身已修订，FTS 经 watcher 跟随，无需另做搜索面标记谓词。
 - **grounded/D9**：证据集 = 文档文本自身；写侧路径扩展（`d1130a2` spec 已裁决、实施待落）与卡层无关，照旧与 v3 引用身份匹配置换同批。
 - **修订审计**：proposals 表（不可变）+ change_log + snapshots + 仓库 git（镜像侧）——全通道可查，不新造面。
-- **修订历史面（改造保留，开问 4 已裁）**：`GET /api/errata` 路由 + 面板容器保留，改造为「文档修订历史」只读面——数据源 = proposals（type=errata，终态 applied / repo_pending→人工关单）+ change_log（直改行，归因 batch_id=`proposal:<id>`），**不依赖 errata_index（已 drop）**；payload = 修订时间线（时间 + 节 + 提案 id + 一行摘要）；渲染 = 只读列表（EditorPane 注入位保留）。用途：让读者看见「本文档有过这些勘误修订」（审计可见性），非侧挂补丁。回程 chip 随卡视图退役；修订历史面移动端回程 chip 实施时按需改造。
+- **修订历史面（改造保留，开问 4 已裁）**：`GET /api/errata` 路由 + 面板容器保留，改造为「文档修订历史」只读面——数据源 = proposals（type=errata，终态 merged / repo_pending→人工关单）+ change_log（直改行，归因 batch_id=`proposal:<id>`），**不依赖 errata_index（已 drop）**；payload = 修订时间线（时间 + 节 + 提案 id + 一行摘要）；渲染 = 只读列表（EditorPane 注入位保留）。用途：让读者看见「本文档有过这些勘误修订」（审计可见性），非侧挂补丁。回程 chip 随卡视图退役；修订历史面移动端回程 chip 实施时按需改造。
 
 ## 6. 边界备案与演进位（修订）
 
@@ -202,10 +209,10 @@ conflict        →(rebase)→ 旧提案留 conflict，人另起新提案  [不�
 
 ## 7. 测试面（钉清单，修订）
 
-- schema 钉：新字段校验；**服务端抽取钉**（抽取成功存入 payload / 找不到节拒 / 歧义拒）；**文档级拒钉**；旧形态 payload → schema 拒（兼容性断裂是刻意的，钉死拒形）。
+- schema 钉：新字段校验（excerpts.label 必填非空；contradiction 句数不硬校验——prompt 软约束；candidate 已删——旧形态带 candidate 的存储 payload 读取不炸，extra 容差）；**服务端抽取钉**（抽取成功存入 payload / 找不到节拒 / 歧义拒）；**文档级拒钉**；旧形态 payload → schema 拒（兼容性断裂是刻意的，钉死拒形）。
 - 命中校验钉：命中 → 整节替换（**逐字节钉**：文档新文 = 原文以 section_revised 替换 [标题行, 最后命中行]，周围空行不变）；**多命中 → conflict 钉**；miss → conflict；归一钉对齐 archive normalize_text（CRLF/NFC/逐行尾空白/首尾空行四形态）。
 - **TOCTOU 钉**：校验→写之间文档被并发修改（声明值不符）→ 零写 + conflict。
-- **状态机钉**：三新态转移合法性（awaiting_review→applied/repo_pending/conflict；repo_pending→applied 自动关；conflict→re-adopt/reject；人工关单→rejected 附理由）；九态零填充契约更新同步；徽标语义（需人参与含 conflict/repo_pending）。
+- **状态机钉**：转移合法性（awaiting_review→merged/repo_pending/conflict；repo_pending→merged 自动关；conflict→re-adopt→merged|conflict/reject；人工关单→rejected 附理由）；by_status = 11 态零填充契约更新同步（applied 删除）；徽标语义（需人参与含 conflict/repo_pending）。
 - **并发治理钉（弱版本）**：原生路——同节两提案先后通过 → 第二必 conflict（no-op 修订例外）；repo_pending 路——adopt 期零校验明示钉（可双双 pending，账龄哨兵可见）。
 - **写纪律钉**：ledger.register 前置（归因 batch_id=`proposal:<id>`）；watcher 恰记账一行；pre-image 可回滚；FTS 跟随。
 - 镜像路由钉：**pin 子树成员判定** + frontmatter 兜底均路由 repo_pending + 零写 + best-effort 提示正确；原生 → 当场改；归档 → 提案期拒；invalidated → 允许 + 审核提示。
