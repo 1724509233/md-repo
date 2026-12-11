@@ -1,5 +1,4 @@
 # tests/test_errata_wiring.py
-import re
 import sqlite3
 
 import pytest
@@ -693,196 +692,16 @@ def test_read_doc_base_grounding_preserved_card_not_lifted(vault_dir, db_conn, m
     assert cites["notes/other.md"]["grounded"] == "ungrounded"
 
 
-# ── Task 6: move 保鲜钩子（spec §6.3）───────────────────────────────────────
+# ── Task 12（T12 退役）：§6.3 move 保鲜钩子退役 ───────────────────────────────
 #
-# target 文档移动 → 指向旧路径的勘误卡跟随（改写卡 frontmatter target → 新
-# 路径 + 同步 errata_index 投影）。钩子挂 apply_change moved 分支（move 落账
-# 后，与 _update_references/supersession_extract_file 同站位；relatedness 改写
-# 是单点先例）。卡改写前 register（归因——precedents 皆 DB 写，此钩子做文件
-# 写；watcher 消费恰好记一行归因行，无重复记账）。register 是**注入**的
-# ledger.register（orchestration ⊄ services 架构硬边——R5 基线恒空；consume/
-# record 把注册器传下来），钩子不反向 import。卡改写 = "modified" 事件，不再
-# 进 moved 钩子（递归安全）。保鲜承诺如实降格：只「落账的 moved 行」保鲜
-# （watcher 配对失败 / 文件夹级移动不保鲜——哨兵巡检兜底，不超诺）。
+# 勘误直改退役批（spec 2026-12-09 §3.4-7）：卡退役后钩子读冻结表行、改写盘上
+# 历史卡 frontmatter = 死代码变活雷 → 钩子函数与 apply_change moved 分支调用点
+# 同批退役。Task 6 七钉（核心改写/正文保全/register 归因/递归安全/降格①②/
+# docstring 钉）随钩子退役。哨兵 §6.3 保鲜巡检兜底行与其钉留置 T16
+# （sentinel.md 退役）。注意区分：apply_change moved 分支「卡改名 → 新路径
+# 重抽」（errata_extract_file）是抽取触发器，T11 随批退役——非本钩子站位。
 
 from tests.conftest import simulate_consumer
-from server.services.ledger import register
-
-
-_FM_BLOCK_RE = re.compile(r"^---\s*\n.*?\n---", re.DOTALL)
-
-
-def _split_fm_body(text):
-    """frontmatter 块 / 正文切分（正文人所有——逐字节保持的断言基准）。"""
-    m = _FM_BLOCK_RE.match(text)
-    assert m is not None
-    return text[:m.end()], text[m.end():]
-
-
-def test_move_rewrites_card_target_and_syncs_projection(db_conn, vault_dir):
-    # §6.3 核心钉：target 文档移动 → 卡 frontmatter target → 新路径；
-    # errata_index 投影同批同步（旧 target 行清、新 target 行承接
-    # card_path/section/errata_on——投影恒随法源可再推导）。
-    from server.vault.orchestration.file_ops import apply_change
-    from server.vault.orchestration.supersession import _frontmatter
-
-    _card(vault_dir, "index/errata/c1.md", "notes/test.md")
-    apply_change(db_conn, vault_dir, "index/errata/c1.md", "created")
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]
-
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
-                 from_path="notes/test.md", register=register)
-
-    fm = _frontmatter(
-        (vault_dir / "index/errata/c1.md").read_bytes().decode("utf-8"))
-    assert fm["target"] == "notes/renamed.md"       # 法源随移动
-    assert _rows(db_conn, "notes/test.md") == []    # 旧 target 行清
-    assert _rows(db_conn, "notes/renamed.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]   # 投影同步承接
-
-
-def test_move_hook_preserves_card_body_and_identity_fields(db_conn, vault_dir):
-    # §6.1 carve-out 钉：只改 frontmatter target 字段——section/errata_on
-    # 值保留，正文人所有逐字节不动（byte-for-byte 比对）。
-    from server.vault.orchestration.file_ops import apply_change
-    from server.vault.orchestration.supersession import _frontmatter
-
-    card_rel = "index/errata/c1.md"
-    _card_file(vault_dir, card_rel, "notes/test.md", "## A")
-    apply_change(db_conn, vault_dir, card_rel, "created")
-    before = (vault_dir / card_rel).read_bytes().decode("utf-8")
-    _, body_before = _split_fm_body(before)
-
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
-                 from_path="notes/test.md", register=register)
-
-    after = (vault_dir / card_rel).read_bytes().decode("utf-8")
-    _, body_after = _split_fm_body(after)
-    assert body_after == body_before            # 正文逐字节不动
-    fm = _frontmatter(after)
-    assert fm["target"] == "notes/renamed.md"   # 只改 target
-    assert fm["section"] == "## A"              # 身份字段值保留
-    assert str(fm["errata_on"]) == "2026-12-08"
-
-
-def test_card_rewrite_registers_before_and_books_exactly_one_row(
-        db_conn, vault_dir):
-    # §6.3 实现约束钉：ledger.register 先于卡改写（归因——此钩子做文件写，
-    # precedents 皆 DB 写）；钩子自身零落行，watcher 消费恰好记一行归因行
-    # （无重复记账：register 先于 → consume 弹出 → 恰一行，非 watchdog 脏行）。
-    from server.vault.orchestration.file_ops import apply_change
-    from server.services import ledger
-
-    card_rel = "index/errata/c1.md"
-    _card(vault_dir, card_rel, "notes/test.md")
-    apply_change(db_conn, vault_dir, card_rel, "created")
-
-    def _card_rows():
-        return [tuple(r) for r in db_conn.execute(
-            "SELECT source, batch_id, op FROM change_log "
-            "WHERE path = ? ORDER BY seq", (card_rel,))]
-
-    base = _card_rows()
-    assert base == [("unknown", "", "create")]     # created 行（默认 source）
-
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
-                 from_path="notes/test.md", source="agent", batch_id="run-9",
-                 register=register)
-    # 钩子只 register 不落行（写前登记是 watcher 归因契约）
-    assert _card_rows() == base
-    attribution = simulate_consumer(db_conn, vault_dir, card_rel, "modified")
-    assert attribution == ("agent", "run-9", False)   # register 先于 → 归因行
-    assert _card_rows() == base + [("agent", "run-9", "update")]
-    assert card_rel not in ledger._registry        # 已消费（无残留 → 无二次记账）
-
-
-def test_card_rewrite_does_not_retrigger_move_hook(db_conn, vault_dir):
-    # 递归安全钉：卡改写 = "modified" 事件——consume 落行 op=update（非
-    # move），且不再进 moved 钩子：卡文件不再被动、target 保持新路径、无新
-    # 登记（无回流二次记账环）。
-    from server.services import ledger
-    from server.vault.orchestration.file_ops import apply_change
-    from server.vault.orchestration.supersession import _frontmatter
-
-    card_rel = "index/errata/c1.md"
-    _card(vault_dir, card_rel, "notes/test.md")
-    apply_change(db_conn, vault_dir, card_rel, "created")
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
-                 from_path="notes/test.md", register=register)
-
-    after_move = (vault_dir / card_rel).read_bytes()
-    simulate_consumer(db_conn, vault_dir, card_rel, "modified")
-    after_consume = (vault_dir / card_rel).read_bytes()
-    assert after_consume == after_move             # modified 事件不动卡文件
-    fm = _frontmatter(after_consume.decode("utf-8"))
-    assert fm["target"] == "notes/renamed.md"      # 无二次改写
-    assert card_rel not in ledger._registry        # modified 分支不写文件 → 无新登记
-    ops = [r[0] for r in db_conn.execute(
-        "SELECT op FROM change_log WHERE path = ?", (card_rel,))]
-    assert ops == ["create", "update"]             # 落账形态 = modified，非 move
-
-
-def test_unbooked_move_leaves_card_untouched(db_conn, vault_dir):
-    # 保鲜如实降格钉①：watcher 配对失败（呈现为 delete+create，无 moved 行）
-    # → 钩子不触发 → 卡 target 未改写、投影行仍指旧路径（陈旧可见——与引用
-    # 维护同盲区，哨兵巡检兜底，不超诺）。
-    from server.vault.orchestration.file_ops import apply_change
-
-    card_rel = "index/errata/c1.md"
-    _card(vault_dir, card_rel, "notes/test.md")
-    apply_change(db_conn, vault_dir, card_rel, "created")
-    before = (vault_dir / card_rel).read_bytes()
-
-    # 纯盘改名（无 moved 落账）→ 后续事件是 delete(旧)+create(新)——配对失败形态
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    apply_change(db_conn, vault_dir, "notes/test.md", "deleted")
-    apply_change(db_conn, vault_dir, "notes/renamed.md", "created")
-
-    assert (vault_dir / card_rel).read_bytes() == before   # 卡未动
-    assert _rows(db_conn, "notes/test.md") == [
-        ("index/errata/c1.md", "2026-12-08", "## A")]      # 行仍指旧路径
-
-
-def test_folder_move_does_not_rewrite_card(db_conn, vault_dir):
-    # 保鲜如实降格钉②：文件夹级移动（apply_folder_change——watcher 无 folder
-    # 回调，只有文件夹行、无逐文件 moved 行）→ 不保鲜，卡未动。
-    from server.vault.orchestration.file_ops import (
-        apply_change,
-        apply_folder_change,
-    )
-
-    _w(vault_dir, "notes/olddir/doc.md", "# Doc\n")
-    apply_change(db_conn, vault_dir, "notes/olddir/doc.md", "created")
-    _card(vault_dir, "index/errata/c1.md", "notes/olddir/doc.md")
-    apply_change(db_conn, vault_dir, "index/errata/c1.md", "created")
-    before = (vault_dir / "index/errata/c1.md").read_bytes()
-
-    (vault_dir / "notes" / "olddir").rename(vault_dir / "notes" / "newdir")
-    apply_folder_change(db_conn, vault_dir, "notes/newdir", "moved",
-                        from_path="notes/olddir")
-    assert (vault_dir / "index/errata/c1.md").read_bytes() == before
-
-
-def test_move_freshness_degradation_is_documented():
-    # 不超诺钉：钩子 docstring 如实写明保鲜降格（spec §6.3——只「落账的
-    # moved 行」保鲜；watcher 配对失败 / 文件夹级移动不保鲜，哨兵兜底）。
-    # GLOSSARY 词条修订是 Task 8。
-    from server.vault.orchestration import file_ops
-
-    doc = file_ops._refresh_errata_targets_on_move.__doc__ or ""
-    assert "不保鲜" in doc                        # 降格结论明示（不超诺）
-    assert "watcher" in doc                      # 盲区来源①点名
-    assert "文件夹" in doc                        # 盲区来源②点名
 
 
 # ── Task 7（T13 退役改述）：§6.4 勘误与取代链的交界（计数退役 + 义务文档）──
@@ -963,113 +782,13 @@ def test_absorption_obligation_documented():
     assert "吸收核对" in glossary
 
 
-# ── Final review fix round（merge 前三项 MUST-FIX）：register seam 钉 +
-# 非 UTF-8 卡跳过钉 + 哨兵 §6.3 兜底行钉 ────────────────────────────────────
+# ── T12 退役注记：register seam 钉 + 非 UTF-8 卡跳过钉随 move 钩子退役 ────────
 #
-# seam 钉（MUST-FIX #1）：record()/consume() 的 register=register 接线
-# （ledger.py:121/167）是卡改写归因到移动写者的唯一机制——既有 Task 6 钉
-# 全部直调 apply_change（绕过 seam）或驱动 "modified" 事件；删掉任一处的
-# 接线，套件全绿却静默复活 §6.3 禁止的 source="watchdog" 脏行。下面两钉
-# 分别驱动完整 record/consume seam，断言卡改写的 watcher 消费归因 = 移动
-# 写者身份而非 watchdog。
-
-
-def test_record_seam_pins_card_rewrite_attribution(db_conn, vault_dir,
-                                                   monkeypatch):
-    # record seam 钉：record() 同步落 moved 行 + 钩子改写卡前 register →
-    # simulate_consumer 弹卡 "modified" 事件归因 = ("agent", "run-9", False)
-    # （非 ("watchdog", "", False)）。排序钉折叠：register 时刻盘上卡仍是
-    # 旧 target（register 先于改写——「排序未钉」债同批闭合）。
-    from server.services import ledger as ledger_mod
-    from server.vault.orchestration.file_ops import apply_change
-
-    card_rel = "index/errata/c1.md"
-    _card(vault_dir, card_rel, "notes/test.md")
-    apply_change(db_conn, vault_dir, card_rel, "created")
-
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-
-    real_register = ledger_mod.register
-    captured = []
-
-    def _spy(rel_path, source, vdir, batch_id):
-        fp = vdir / rel_path
-        if fp.is_file():
-            captured.append(fp.read_bytes())
-        real_register(rel_path, source, vdir, batch_id)
-
-    monkeypatch.setattr(ledger_mod, "register", _spy)
-    ledger_mod.record(db_conn, vault_dir, "notes/renamed.md", "moved",
-                      "agent", from_path="notes/test.md", batch_id="run-9")
-
-    # 排序钉：register 时刻卡仍是旧 target（先于改写）
-    assert captured and b'target: "notes/test.md"' in captured[0]
-
-    attribution = simulate_consumer(db_conn, vault_dir, card_rel, "modified")
-    assert attribution == ("agent", "run-9", False)   # 非 watchdog 脏归因
-    rows = [tuple(r) for r in db_conn.execute(
-        "SELECT source, batch_id, op FROM change_log "
-        "WHERE path = ? ORDER BY seq", (card_rel,))]
-    assert rows[-1] == ("agent", "run-9", "update")   # 归因行，非 watchdog 脏行
-
-
-def test_consume_seam_pins_card_rewrite_attribution(db_conn, vault_dir):
-    # consume seam 钉：写者侧 register 前置（move 路径）→ simulate_consumer
-    # 驱动 watcher "moved" 事件 → consume 把 register 传给 apply_change →
-    # 钩子改写卡前 register → 卡 "modified" 事件归因 = 移动写者身份。删掉
-    # consume() 的 register=register 接线 → 第二段归因退化为 watchdog。
-    from server.vault.orchestration.file_ops import apply_change
-
-    card_rel = "index/errata/c1.md"
-    _card(vault_dir, card_rel, "notes/test.md")
-    apply_change(db_conn, vault_dir, card_rel, "created")
-
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    register("notes/renamed.md", "agent", vault_dir, "run-9")
-
-    move_attr = simulate_consumer(
-        db_conn, vault_dir, "notes/renamed.md", "moved",
-        from_path="notes/test.md")
-    assert move_attr == ("agent", "run-9", False)   # move 行归因正常弹出
-
-    card_attr = simulate_consumer(db_conn, vault_dir, card_rel, "modified")
-    assert card_attr == ("agent", "run-9", False)   # 卡改写归因移动写者
-
-
-def test_move_hook_leaves_non_utf8_card_untouched(db_conn, vault_dir):
-    # §6.1 正文保全钉（MUST-FIX #2）：非 UTF-8 卡正文（人存 GBK 形态）→
-    # 钩子 reader strict decode 失败闭合：跳过不改写（卡逐字节不动、无
-    # U+FFFD 写回毁正文——钩子不取 pre-image，物化后的人编辑快照亦不可
-    # 恢复），投影行仍指旧 target（重建批兜底）。errors="replace" 会解码
-    # 后把 U+FFFD 写回——不可逆销毁正文，本钉判死该形态。
-    from server.vault.orchestration.file_ops import apply_change
-
-    card_rel = "index/errata/c1.md"
-    fm = ('---\ntarget: "notes/test.md"\nsection: "## A"\n'
-          "errata_on: 2026-12-08\n---\n")
-    body_gbk = "矛盾描述：目标路径".encode("gbk")   # 非合法 UTF-8（开发时验证）
-    fp = vault_dir / card_rel
-    fp.parent.mkdir(parents=True, exist_ok=True)
-    fp.write_bytes(fm.encode("utf-8") + body_gbk)   # 二进制写入（Windows 换行红线）
-    with pytest.raises(UnicodeDecodeError):
-        fp.read_bytes().decode("utf-8")             # 前提钉：卡确实非 UTF-8
-    apply_change(db_conn, vault_dir, card_rel, "created")
-    assert _rows(db_conn, "notes/test.md") == [
-        (card_rel, "2026-12-08", "## A")]           # 投影照常（frontmatter 是合法 UTF-8）
-    before = fp.read_bytes()
-
-    (vault_dir / "notes" / "test.md").rename(
-        vault_dir / "notes" / "renamed.md")
-    apply_change(db_conn, vault_dir, "notes/renamed.md", "moved",
-                 from_path="notes/test.md", register=register)
-
-    assert fp.read_bytes() == before                # 卡逐字节不动
-    assert b"\xef\xbf\xbd" not in fp.read_bytes()   # 无 U+FFFD 写回
-    assert _rows(db_conn, "notes/test.md") == [
-        (card_rel, "2026-12-08", "## A")]           # 行仍指旧 target（跳过未改写）
-    assert _rows(db_conn, "notes/renamed.md") == []
+# record()/consume() 两枚 seam 归因钉与非 UTF-8 卡跳过钉原为 §6.3 move 保鲜
+# 钩子的卡改写归因路径而设——钩子随勘误直改退役批退役（spec 2026-12-09
+# §3.4-7），钉随退役。ledger.record/consume 的 register 接线保留（apply_change
+# 参数签名稳定保留，现未用）。哨兵 §6.3 保鲜巡检兜底行钉留置——sentinel.md
+# 退役是 T16 地盘（test_errata_direct_edit.py：「§6.3 节未被本任务触碰」）。
 
 
 def test_sentinel_errata_freshness_patrol_documented():
