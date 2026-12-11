@@ -105,11 +105,12 @@ class ProposeErrataArgs(_ProposeArgsBase):
             "within the document — required non-empty; document-level errata "
             "are no longer supported>, section_revised: <full revised text "
             "applied on approval>, contradiction, excerpts: [{path, quote, "
-            "label?}] (at least 2, one per contradicting passage), candidate, "
-            "rationale} — do NOT supply section_current: the server extracts "
-            "the current section text from the document at proposal time "
-            "(any supplied value is overridden); the section must exist "
-            "uniquely in the target or the proposal is rejected"
+            "label}] (at least 2, one per contradicting passage — every "
+            "excerpt carries its own non-empty label), rationale} — do NOT "
+            "supply section_current: the server extracts the current section "
+            "text from the document at proposal time (any supplied value is "
+            "overridden); the section must exist uniquely in the target or "
+            "the proposal is rejected"
         ),
     )
 

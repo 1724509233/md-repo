@@ -700,9 +700,9 @@ def test_propose_privileged_verb_rejected(vault_dir, ledger_conn):
     (ProposeErrataTool, "errata",
      {"target": "notes/test.md", "section": "Test note",
       "section_revised": "the revised section text",
-      "contradiction": "c", "candidate": "k", "rationale": "r",
-      "excerpts": [{"path": "notes/a.md", "quote": "q"},
-                   {"path": "notes/b.md", "quote": "q2"}]}),
+      "contradiction": "c", "rationale": "r",
+      "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                   {"path": "notes/b.md", "quote": "q2", "label": "乙"}]}),
     (ProposeReminderTool, "reminder", {"body": "at 07:00"}),
 ])
 def test_propose_verbs_gate_both_states(vault_dir, ledger_conn, tool_cls, type_, payload):

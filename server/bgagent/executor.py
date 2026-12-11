@@ -502,28 +502,32 @@ def _apply_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> str:
             "proposal without it must never blind-edit; re-propose)"
         )
     # 证据字段：写边界防御（schema 闸在提案期已验；触到用户内容前的最后一
-    # 道闸复算——提案通道自身的闸纪律同形）。
+    # 道闸复算——提案通道自身的闸纪律同形）。candidate 已退役（spec
+    # 2026-12-11 §3.1）——不再读取；旧载荷携带的 candidate 是 extra 键，
+    # 透传无感知。
     contradiction = str(payload.get("contradiction") or "").strip()
-    candidate = str(payload.get("candidate") or "").strip()
     rationale = str(payload.get("rationale") or "").strip()
-    if not contradiction or not candidate or not rationale:
+    if not contradiction or not rationale:
         raise ValueError(
             "errata payload requires non-empty "
-            "{contradiction, candidate, rationale}")
+            "{contradiction, rationale}")
     excerpts = payload.get("excerpts")
     if not isinstance(excerpts, list) or len(excerpts) < 2:
         raise ValueError(
             "errata payload requires at least 2 excerpts "
-            "[(path, quote, label?)] — a single excerpt is a claim, not a "
+            "[(path, quote, label)] — a single excerpt is a claim, not a "
             "contradiction"
         )
     for i, e in enumerate(excerpts):
         if not isinstance(e, dict):
             raise ValueError(
-                f"errata excerpt #{i} must be a dict {{path, quote, label?}}")
+                f"errata excerpt #{i} must be a dict {{path, quote, label}}")
         if not str(e.get("path") or "").strip() or not str(e.get("quote") or "").strip():
             raise ValueError(
                 f"errata excerpt #{i} requires non-empty 'path' and 'quote'")
+        if not str(e.get("label") or "").strip():
+            raise ValueError(
+                f"errata excerpt #{i} requires a non-empty 'label'")
 
     refs = p.get("source_refs") or []
     if not refs:

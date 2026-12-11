@@ -77,6 +77,7 @@ from server.agent.tools.propose_tools import ProposeErrataTool
 from server.agent.tools.tool import ToolContext
 from server.mcp_server import _mcp_propose
 from server.services import proposals
+from server.services.proposal_schema import parse_payload
 from server.vault.orchestration.errata_span import prepare_errata_payload
 
 # 目标文档：frontmatter + 两节（## 背景 / ## 其他）。节「背景」span =
@@ -107,15 +108,15 @@ def _write_target(vault_dir: Path) -> None:
 
 
 def _payload(target: str = TARGET_REL, section: str = "## 背景", **over):
-    """完整合法的 ErrataPayload 形态（Task 2 schema）。"""
+    """完整合法的 ErrataPayload 形态（R2 新字段集，spec 2026-12-11 §3.1：
+    candidate 已删出字段集；excerpts[].label 必填非空）。"""
     p = {
         "target": target,
         "section": section,
         "section_revised": "## 背景\n\n修订后文本。\n",
         "contradiction": "两注矛盾",
-        "excerpts": [{"path": "notes/doc.md", "quote": "q1"},
-                     {"path": "notes/other.md", "quote": "q2"}],
-        "candidate": "reading A",
+        "excerpts": [{"path": "notes/doc.md", "quote": "q1", "label": "甲"},
+                     {"path": "notes/other.md", "quote": "q2", "label": "乙"}],
         "rationale": "dates",
     }
     p.update(over)
@@ -328,18 +329,17 @@ APPLY_EXPECTED_DOC = (
 def _apply_p(target=TARGET_REL, section="## 背景",
              section_current=EXPECTED_CURRENT,
              section_revised=APPLY_REVISED, prop_id=7, **payload_over):
-    """完整合法 ErrataPayload 形态（新式：含服务端抽取的 section_current）
-    + 记录骨架（id → batch_id=proposal:<id>，裁决 4）。"""
+    """完整合法 ErrataPayload 形态（R2 新字段集 + 服务端抽取的
+    section_current）+ 记录骨架（id → batch_id=proposal:<id>，裁决 4）。"""
     payload = {
         "target": target,
         "section": section,
         "section_current": section_current,
         "section_revised": section_revised,
         "contradiction": "两注矛盾",
-        "candidate": "reading A",
         "rationale": "dates",
-        "excerpts": [{"path": "notes/doc.md", "quote": "q1"},
-                     {"path": "notes/other.md", "quote": "q2"}],
+        "excerpts": [{"path": "notes/doc.md", "quote": "q1", "label": "甲"},
+                     {"path": "notes/other.md", "quote": "q2", "label": "乙"}],
     }
     payload.update(payload_over)
     return {"id": prop_id, "payload": payload,
@@ -654,6 +654,46 @@ def test_apply_errata_unsafe_target_parks(vault_dir, ledger_conn):
     assert _n_snapshots(ledger_conn) == 0
 
 
+# ── R2 旧载荷兼容裁决（spec 2026-12-11 §3.1：candidate 删出字段集） ────────
+#
+# 裁决核验（读面不炸的双保险）：① 读路径（scan/record）是 JSON 透传，绝
+# 不对存储 payload 重验 ErrataPayload；② schema 面 extra="allow"——携带
+# candidate 的旧载荷仍过闸（容忍是 candidate 专属：缺 section_revised 的
+# 卡时代载荷仍拒，有意断裂 spec §7——另钉于 audit 文件网格）；③ executor
+# 证据校验不再要 candidate——adopt 按命中路由，绝不因缺 candidate failed。
+
+
+def test_stored_payload_with_candidate_reads_and_applies_without_blowup(
+        vault_dir, ledger_conn):
+    _write_target(vault_dir)
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-legacy-c", source_refs=[TARGET_REL], justification="j",
+        payload={"target": TARGET_REL, "section": "## 背景",
+                 "section_current": EXPECTED_CURRENT,
+                 "section_revised": APPLY_REVISED,
+                 "contradiction": "两注矛盾",
+                 "candidate": "reading A",  # 旧键（卡时代残留）
+                 "rationale": "dates",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q1", "label": "甲"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]},
+        title="legacy candidate pin")
+    # ① 读面：JSON 透传——candidate 原样回读，无任何重验（list_proposals /
+    #    get_proposal / scan 同经 _row_to_record 透传契约）。
+    stored = proposals.record(ledger_conn, rec["id"])["payload"]
+    assert stored["candidate"] == "reading A"
+    # ② schema 面（读回容忍）：extra="allow"——携带 candidate 仍过闸。
+    parsed, err = parse_payload("errata", stored)
+    assert err is None, err
+    # ③ executor 面：candidate 不再required——adopt 按命中路由（原生唯一
+    #    命中 → applied），绝不因 candidate 缺失/在场而 failed。
+    out = _apply_errata(ledger_conn, vault_dir,
+                        proposals.record(ledger_conn, rec["id"]))
+    assert out == "applied"
+    assert (vault_dir / TARGET_REL).read_bytes() == \
+        APPLY_EXPECTED_DOC.encode("utf-8")
+
+
 # ── Task 6: repo_pending 混合关单 + 哨兵账龄 + 人工关单 ───────────────────
 #
 # 法源 spec 2026-12-09 §3.2-2b/§3.6（混合关单：回流命中 → 自动 applied；
@@ -688,10 +728,10 @@ def _repo_pending_rec(ledger_conn, vault_dir, *, target, section_current,
         payload={"target": target, "section": section,
                  "section_current": section_current,
                  "section_revised": section_revised,
-                 "contradiction": "两注矛盾", "candidate": "reading A",
+                 "contradiction": "两注矛盾",
                  "rationale": "dates",
-                 "excerpts": [{"path": "notes/a.md", "quote": "q1"},
-                              {"path": "notes/b.md", "quote": "q2"}]},
+                 "excerpts": [{"path": "notes/a.md", "quote": "q1", "label": "甲"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]},
         title="errata patrol pin")
     proposals.advance(ledger_conn, vault_dir, rec["id"], "processing",
                       actor="t")
@@ -867,10 +907,10 @@ def _drive_to_conflict(vault_dir, ledger_conn, *, target=TARGET_REL,
         payload={"target": target, "section": section,
                  "section_current": section_current,
                  "section_revised": section_revised,
-                 "contradiction": "两注矛盾", "candidate": "reading A",
+                 "contradiction": "两注矛盾",
                  "rationale": "dates",
-                 "excerpts": [{"path": "notes/a.md", "quote": "q1"},
-                              {"path": "notes/b.md", "quote": "q2"}]},
+                 "excerpts": [{"path": "notes/a.md", "quote": "q1", "label": "甲"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]},
         title="errata t7 pin")
     for to in ("processing", "awaiting_review", "adopted"):
         proposals.advance(ledger_conn, vault_dir, rec["id"], to, actor="t")

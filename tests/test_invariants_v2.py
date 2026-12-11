@@ -80,9 +80,9 @@ def test_user_area_zero_writes_through_full_flow(vault_dir, ledger_conn):
          "payload": {"target": "notes/test.md", "section": "## A",
                      "section_revised": "the revised section text",
                      "contradiction": "the notes disagree",
-                     "excerpts": [{"path": "notes/test.md", "quote": "A"},
-                                  {"path": "notes/other.md", "quote": "B"}],
-                     "candidate": "reading A", "rationale": "dates"},
+                     "excerpts": [{"path": "notes/test.md", "quote": "A", "label": "甲"},
+                                  {"path": "notes/other.md", "quote": "B", "label": "乙"}],
+                     "rationale": "dates"},
          "source_refs": ["notes/test.md"], "justification": "j"}, ctx
     ).startswith("proposal #")
     for r in proposals.scan(ledger_conn):

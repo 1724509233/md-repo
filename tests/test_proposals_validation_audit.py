@@ -275,10 +275,9 @@ def test_errata_missing_source_refs_rejected_zero_disk(vault_dir, ledger_conn):
     out = _call(tool, vault_dir,
                 {"target": "notes/test.md", "section": "## A",
                  "section_revised": "the revised section text",
-                 "contradiction": "c",
-                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
-                              {"path": "notes/b.md", "quote": "q2"}],
-                 "candidate": "k", "rationale": "r"},
+                 "contradiction": "c", "rationale": "r",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]},
                 source_refs=[])
     assert "at least one source_ref" in out
     _zero_disk(vault_dir, ledger_conn, *before)
@@ -304,6 +303,77 @@ def test_errata_excerpt_blank_path_rejected_zero_disk(vault_dir, ledger_conn):
                  "candidate": "k", "rationale": "r"})
     assert "non-empty 'path'" in out
     _zero_disk(vault_dir, ledger_conn, *before)
+
+
+def test_errata_excerpt_missing_label_rejected_zero_disk(vault_dir, ledger_conn):
+    """R2（spec 2026-12-11 §3.1 payload 返工）：excerpts[].label 从可选升
+    为必填——缺 label 的摘录在写入口拒收（零落盘）。label 是摘录的身份标注
+    （哪段原文对哪段修订），缺它摘录不可审。"""
+    tool, before = ProposeErrataTool, _snapshot(vault_dir, ledger_conn)
+    out = _call(tool, vault_dir,
+                {"target": "notes/test.md", "section": "## A",
+                 "section_revised": "the revised section text",
+                 "contradiction": "c", "rationale": "r",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]})
+    assert "non-empty 'label'" in out
+    _zero_disk(vault_dir, ledger_conn, *before)
+
+
+# ── R2（spec 2026-12-11 §3.1）：payload 字段集返工钉 ──────────────────────
+#
+# 字段集 = {target, section, section_revised, contradiction, rationale,
+# excerpts: [{path, quote, label}]}——candidate 删除（卡时代残留）；label
+# 必填非空；contradiction 一句话是 PROMPT-SOFT 约束（schema 不校验句数，
+# 指引在 R4/proofreader）。旧载荷兼容裁决：candidate 经 extra="allow" 容忍
+# （读面不重验 + 写面容忍双保险）；缺 section_revised 的卡时代载荷仍拒
+# （有意断裂，spec §7）。
+
+
+def test_parse_payload_errata_new_shape_passes():
+    """(a) 新形态载荷（无 candidate、excerpts 带 label）过闸——pass-through
+    契约：返回的 dict 即入参对象。"""
+    payload = {"target": "notes/test.md", "section": "## A",
+               "section_revised": "the revised section text",
+               "contradiction": "c", "rationale": "r",
+               "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                            {"path": "notes/b.md", "quote": "q2", "label": "乙"}]}
+    parsed, err = parse_payload("errata", payload)
+    assert err is None
+    assert parsed is payload
+
+
+def test_parse_payload_errata_legacy_candidate_tolerated():
+    """(c) 裁决核验：candidate 已删出字段集，但 model_config extra="allow"
+    ——携带 candidate 的旧载荷（卡时代存储形态）仍过闸（容忍是 candidate
+    专属：缺 section_revised 的卡时代载荷仍拒，有意断裂 spec §7）。"""
+    legacy = {"target": "notes/test.md", "section": "## A",
+              "section_revised": "the revised section text",
+              "contradiction": "c", "rationale": "r",
+              "candidate": "reading A",
+              "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                           {"path": "notes/b.md", "quote": "q2", "label": "乙"}]}
+    parsed, err = parse_payload("errata", legacy)
+    assert err is None
+    assert parsed is legacy  # candidate 原样携带（extra 键透传，不剥离）
+    # 容忍边界：candidate 在场但缺 section_revised（卡时代旧形态）→ 仍拒
+    parsed, err = parse_payload("errata", {k: v for k, v in legacy.items()
+                                           if k != "section_revised"})
+    assert parsed is None and "section_revised" in (err or "")
+
+
+def test_parse_payload_errata_contradiction_not_sentence_count_validated():
+    """(d) contradiction = 一句话是 prompt 层软约束（R4/proofreader 的指引）
+    ——schema 只查非空、不查句数：多句 contradiction 过闸（非空校验保留，
+    空白/缺失仍拒——网格行钉）。"""
+    payload = {"target": "notes/test.md", "section": "## A",
+               "section_revised": "the revised section text",
+               "contradiction": "第一句。第二句。第三句。",
+               "rationale": "r",
+               "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                            {"path": "notes/b.md", "quote": "q2", "label": "乙"}]}
+    parsed, err = parse_payload("errata", payload)
+    assert err is None
 
 
 def test_reminder_null_payload_rejected_zero_disk(vault_dir, ledger_conn):
@@ -341,10 +411,9 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
     out = _call(ProposeErrataTool, vault_dir,
                 {"target": "notes/test.md", "section": "## A",
                  "section_revised": "the revised section text",
-                 "contradiction": "c",
-                 "excerpts": [{"path": "notes/a.md", "quote": "q"},
-                              {"path": "notes/b.md", "quote": "q2"}],
-                 "candidate": "k", "rationale": "r"},
+                 "contradiction": "c", "rationale": "r",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]},
                 verbs=("entity_index", "relatedness"))
     assert "your role cannot propose" in out
     assert "entity_index" in out and "relatedness" in out
@@ -402,7 +471,8 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
      "(vault-relative paths supporting this assertion — a report "
      "assertion without refs is rejected, D8)"),
     ("errata", None,
-     "Error: errata requires a payload dict {target, contradiction, excerpts, candidate, rationale}"),
+     "Error: errata requires a payload dict "
+     "{target, contradiction, excerpts: [{path, quote, label}], rationale}"),
     ("errata", {"contradiction": "c", "candidate": "k", "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "q2"}]},
      "Error: errata payload requires a non-empty 'target' field"),
@@ -463,14 +533,14 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
                 "rationale": "r",
                 "excerpts": [{"path": "a", "quote": "q"}]},
      "Error: errata payload requires 'excerpts': a list of at least 2 "
-     "entries [{path, quote, label?}] — one per contradicting passage "
+     "entries [{path, quote, label}] — one per contradicting passage "
      "(a single excerpt is a claim, not a contradiction)"),
     ("errata", {"target": "notes/test.md", "section": "## A",
                 "section_revised": "the revised section text",
                 "contradiction": "c", "candidate": "k",
                 "rationale": "r",
-                "excerpts": [{"path": "a", "quote": "q"}, "x"]},
-     "Error: errata excerpt #1 must be a dict {path, quote, label?}"),
+                "excerpts": [{"path": "a", "quote": "q", "label": "甲"}, "x"]},
+     "Error: errata excerpt #1 must be a dict {path, quote, label}"),
     ("errata", {"target": "notes/test.md", "section": "## A",
                 "section_revised": "the revised section text",
                 "contradiction": "c", "candidate": "k",
@@ -481,8 +551,30 @@ def test_bgagent_privilege_escalation_rejected_zero_disk(vault_dir, ledger_conn)
                 "section_revised": "the revised section text",
                 "contradiction": "c", "candidate": "k",
                 "rationale": "r",
-                "excerpts": [{"path": "a", "quote": "q"}, {"path": "b", "quote": "  "}]},
+                "excerpts": [{"path": "a", "quote": "q", "label": "甲"},
+                             {"path": "b", "quote": "  "}]},
      "Error: errata excerpt #1 requires a non-empty 'quote' (the verbatim passage)"),
+    # R2（spec 2026-12-11 §3.1）：label 必填非空；contradiction 仍必填非空
+    # （句数不校验——多句过闸钉在 test_parse_payload_errata_contradiction_
+    # not_sentence_count_validated）
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q"},
+                             {"path": "b", "quote": "q2", "label": "乙"}]},
+     "Error: errata excerpt #0 requires a non-empty 'label'"),
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "contradiction": "c", "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q", "label": "  "},
+                             {"path": "b", "quote": "q2", "label": "乙"}]},
+     "Error: errata excerpt #0 requires a non-empty 'label'"),
+    ("errata", {"target": "notes/test.md", "section": "## A",
+                "section_revised": "the revised section text",
+                "rationale": "r",
+                "excerpts": [{"path": "a", "quote": "q", "label": "甲"},
+                             {"path": "b", "quote": "q2", "label": "乙"}]},
+     "Error: errata payload requires a non-empty 'contradiction' field"),
     ("reminder", None,
      "Error: reminder requires a payload with a non-empty 'body' (the reminder text)"),
     ("reminder", {"body": "  "},

@@ -150,9 +150,9 @@ def test_mcp_propose_creates_stamped_record(ledger_conn, tmp_path):
         {"target": "notes/a.md", "section": "## A",
          "section_revised": "the revised section text",
          "contradiction": "the two notes disagree",
-         "excerpts": [{"path": "notes/a.md", "quote": "x"},
-                      {"path": "notes/b.md", "quote": "y"}],
-         "candidate": "reading A", "rationale": "dates conflict"},
+         "excerpts": [{"path": "notes/a.md", "quote": "x", "label": "甲"},
+                      {"path": "notes/b.md", "quote": "y", "label": "乙"}],
+         "rationale": "dates conflict"},
         ["notes/a.md"], "两注矛盾：日期冲突", "surface the contradiction",
         db_conn=None, ledger_conn=ledger_conn)
     assert out.startswith("proposal #")
@@ -167,7 +167,8 @@ def test_mcp_propose_creates_stamped_record(ledger_conn, tmp_path):
 
 def test_mcp_propose_malformed_is_zero_disk(ledger_conn, tmp_path):
     """The channel entry enforces the same per-verb validation: an errata
-    missing 'candidate' → error string, no record, no file."""
+    with an unlabeled excerpt → error string, no record, no file
+    (R2: excerpts[].label mandatory, spec 2026-12-11 §3.1)."""
     from server.services import proposals
     from server.mcp_server import _mcp_propose
 
@@ -178,12 +179,12 @@ def test_mcp_propose_malformed_is_zero_disk(ledger_conn, tmp_path):
          "section_revised": "the revised section text",
          "contradiction": "c",
          "excerpts": [{"path": "notes/a.md", "quote": "x"},
-                      {"path": "notes/b.md", "quote": "y"}],
-         "rationale": "r"},  # candidate missing
+                      {"path": "notes/b.md", "quote": "y", "label": "乙"}],
+         "rationale": "r"},  # excerpt #0 label missing
         ["notes/a.md"], "t", "j",
         db_conn=None, ledger_conn=ledger_conn)
     assert out.startswith("Error:")
-    assert "candidate" in out
+    assert "label" in out
     assert proposals.scan(ledger_conn) == []
     assert not (vault / "suggestions").is_dir()
 

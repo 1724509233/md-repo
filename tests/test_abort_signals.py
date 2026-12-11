@@ -1129,9 +1129,9 @@ def test_abort_analyzer_verb_gate(vault_dir, ledger_conn):
         "summary": {"form": "cache", "body": "b"},
         "errata": {"target": "notes/test.md", "section": "Test note",
                    "section_revised": "the revised section text",
-                   "contradiction": "c", "candidate": "d", "rationale": "r",
-                   "excerpts": [{"path": "index/entities.md", "quote": "q1"},
-                                {"path": "notes/a.md", "quote": "q2"}]},
+                   "contradiction": "c", "rationale": "r",
+                   "excerpts": [{"path": "index/entities.md", "quote": "q1", "label": "甲"},
+                                {"path": "notes/a.md", "quote": "q2", "label": "乙"}]},
         "reminder": {"body": "记得核对 个人记忆.md"},
     }
 

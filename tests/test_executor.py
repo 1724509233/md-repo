@@ -300,11 +300,11 @@ def test_errata_direct_edit_lands_in_target_document(vault_dir, ledger_conn):
                        "section_revised": "## A\n\nX is B (corrected).",
                        "contradiction": "the two notes disagree on X",
                        "excerpts": [
-                           {"path": "notes/test.md", "quote": "X is A"},
+                           {"path": "notes/test.md", "quote": "X is A",
+                            "label": "现行"},
                            {"path": "notes/other.md", "quote": "X is B",
                             "label": "section 2"},
                        ],
-                       "candidate": "X is B (B is the later correction)",
                        "rationale": "the dates conflict",
                    })
     summary = run_executor(vault_dir, ledger_conn)

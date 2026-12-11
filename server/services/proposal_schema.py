@@ -111,10 +111,12 @@ _E_SUM_ASSERTIONS = (
 )
 _E_SUM_FORM = "summary payload requires 'form': 'cache' or 'report'"
 
-_E_ERR_NOT_DICT = "errata requires a payload dict {target, contradiction, excerpts, candidate, rationale}"
+_E_ERR_NOT_DICT = ("errata requires a payload dict "
+                   "{target, contradiction, excerpts: [{path, quote, label}], "
+                   "rationale}")
 _E_ERR_EXCERPTS = (
     "errata payload requires 'excerpts': a list of at least 2 "
-    "entries [{path, quote, label?}] — one per contradicting passage "
+    "entries [{path, quote, label}] — one per contradicting passage "
     "(a single excerpt is a claim, not a contradiction)"
 )
 
@@ -256,30 +258,37 @@ class SummaryPayload(BaseModel):
 
 
 class ErrataPayload(BaseModel):
-    """``{target, section, section_revised, contradiction, candidate,
-    rationale, excerpts: [{path, quote, label?}] x ≥2}`` — a section-level
-    revision proposal (spec 2026-12-09 §3.1). ``target`` = the document this
-    erratum revises; ``section`` = the heading within it — together the
-    section-revision locator (the card-era slot-key semantics are retired:
-    no card is materialized, the revision lands in the document itself on
-    approval). ``section`` is a required non-empty string — document-level
-    errata are no longer supported (empty/omitted section is rejected at
-    proposal time; route document-level corrections to the
-    supersession/rewrite channel). ``section_revised`` = the full revised
-    text applied on approval. ``section_current`` is NOT an input field —
-    the server extracts it at proposal time (the same span logic as
-    hit-validation) and merges it into the stored payload."""
+    """``{target, section, section_revised, contradiction, rationale,
+    excerpts: [{path, quote, label}] x ≥2}`` — a section-level revision
+    proposal (spec 2026-12-09 §3.1; field set reworked by spec
+    2026-12-11 §3.1). ``target`` = the document this erratum revises;
+    ``section`` = the heading within it — together the section-revision
+    locator (the card-era slot-key semantics are retired: no card is
+    materialized, the revision lands in the document itself on approval).
+    ``section`` is a required non-empty string — document-level errata are
+    no longer supported (empty/omitted section is rejected at proposal
+    time; route document-level corrections to the supersession/rewrite
+    channel). ``section_revised`` = the full revised text applied on
+    approval. ``contradiction`` = one sentence — a PROMPT-SOFT constraint
+    (the schema does NOT validate sentence count; the guidance lives in the
+    role prompts). ``excerpts[].label`` is mandatory non-empty (each
+    excerpt carries its own identity annotation). ``candidate`` is RETIRED
+    (card-era residue) — legacy stored payloads carrying it still validate
+    via ``extra="allow"`` (read-side compat; the tolerance is candidate-
+    specific — pre-direct-edit payloads lacking ``section_revised`` are
+    still rejected, spec 2026-12-11 §7). ``section_current`` is NOT an
+    input field — the server extracts it at proposal time (the same span
+    logic as hit-validation) and merges it into the stored payload."""
     model_config = ConfigDict(extra="allow")
 
     target: Any = Field(default=None, validate_default=True)
     section: Any = Field(default=None, validate_default=True)
     section_revised: Any = Field(default=None, validate_default=True)
     contradiction: Any = Field(default=None, validate_default=True)
-    candidate: Any = Field(default=None, validate_default=True)
     rationale: Any = Field(default=None, validate_default=True)
     excerpts: Any = Field(default=None, validate_default=True)
 
-    @field_validator("target", "contradiction", "candidate", "rationale",
+    @field_validator("target", "contradiction", "rationale",
                      "section_revised", mode="before")
     @classmethod
     def _check_fields(cls, v, info):
@@ -309,11 +318,13 @@ class ErrataPayload(BaseModel):
             raise ValueError(_E_ERR_EXCERPTS)
         for i, e in enumerate(v):
             if not isinstance(e, dict):
-                raise ValueError(f"errata excerpt #{i} must be a dict {{path, quote, label?}}")
+                raise ValueError(f"errata excerpt #{i} must be a dict {{path, quote, label}}")
             if not _nonblank(e.get("path")):
                 raise ValueError(f"errata excerpt #{i} requires a non-empty 'path'")
             if not _nonblank(e.get("quote")):
                 raise ValueError(f"errata excerpt #{i} requires a non-empty 'quote' (the verbatim passage)")
+            if not _nonblank(e.get("label")):
+                raise ValueError(f"errata excerpt #{i} requires a non-empty 'label'")
         return v
 
 

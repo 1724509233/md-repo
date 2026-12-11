@@ -205,6 +205,31 @@ def test_get_revisions_bad_payload_skips_row(client, vault_dir, ledger_conn,
     assert [it["id"] for it in items] == [pid]
 
 
+def test_get_revisions_legacy_payload_with_candidate_survives(
+        client, vault_dir, ledger_conn, db_conn):
+    """R2 旧载荷兼容裁决（T14 读面核验）：携带 candidate 的旧存储 payload
+    ——端点是 JSON 透传（get_errata_revision_rows 纯 SQL + json.loads +
+    target 匹配，绝不对存储 payload 重验 ErrataPayload）→ 时间线条目照常
+    呈现，不炸不 500（candidate 是 extra 键，读面无感知）。"""
+    pid = _seed_proposal(
+        ledger_conn, status="applied", title="旧载荷修订",
+        payload_raw=json.dumps({
+            "target": "notes/doc.md", "section": "## 背景",
+            "section_current": "## 背景\n\n旧文。\n",
+            "section_revised": "## 背景\n\n修订文。\n",
+            "contradiction": "两注矛盾",
+            "candidate": "reading A",  # 旧键（卡时代残留）
+            "rationale": "dates",
+            "excerpts": [{"path": "notes/a.md", "quote": "q1", "label": "甲"},
+                         {"path": "notes/b.md", "quote": "q2", "label": "乙"}],
+        }, ensure_ascii=False))
+    r = client.get("/api/errata", params={"path": "notes/doc.md"})
+    assert r.status_code == 200
+    items = r.json()["revisions"]
+    assert [it["id"] for it in items] == [pid]
+    assert items[0]["section"] == "背景"
+
+
 def test_get_revisions_summary_display_title_chain(client, vault_dir,
                                                    ledger_conn, db_conn):
     # summary = display_title 链：title 缺省（legacy/异常行）→ justification
