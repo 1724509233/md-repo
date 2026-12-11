@@ -787,18 +787,16 @@ def test_absorption_obligation_documented():
 # record()/consume() 两枚 seam 归因钉与非 UTF-8 卡跳过钉原为 §6.3 move 保鲜
 # 钩子的卡改写归因路径而设——钩子随勘误直改退役批退役（spec 2026-12-09
 # §3.4-7），钉随退役。ledger.record/consume 的 register 接线保留（apply_change
-# 参数签名稳定保留，现未用）。哨兵 §6.3 保鲜巡检兜底行钉留置——sentinel.md
-# 退役是 T16 地盘（test_errata_direct_edit.py：「§6.3 节未被本任务触碰」）。
+# 参数签名稳定保留，现未用）。哨兵 §6.3 保鲜巡检随 T16 批退役（sentinel.md
+# §6.3 节整节作废——卡模型退役、无卡可保鲜），钉反转为退役负向钉。
 
 
-def test_sentinel_errata_freshness_patrol_documented():
-    # §6.3 哨兵兜底行钉（MUST-FIX #3）：GLOSSARY 勘误词条断言两类不保鲜盲区
-    # 「由哨兵巡检供料兜底」——哨兵行为全由提示词驱动，无此行则具名兜底在
-    # 运行时不存在（术语权威超诺）。巡检义务行 + 盲区来源须在案（与
-    # test_move_freshness_degradation_is_documented 同形态）。
+def test_sentinel_errata_freshness_patrol_retired():
+    # §6.3 保鲜巡检退役钉（T16，spec 2026-12-09 §3.4-7/§3.4-8 连带）：勘误卡
+    # 模型退役后无卡可保鲜——哨兵保鲜巡检节与报告项随卡撤回（move 保鲜钩子
+    # 已退役，两类不保鲜盲区随之失去对象）；repo_pending 账龄可见性另段承载
+    # （钉在 test_errata_direct_edit.py::test_sentinel_prompt_carries_repo_pending_aging_section）。
     sentinel = (_REPO_ROOT / "server" / "prompts" / "sentinel.md").read_text(
         encoding="utf-8")
-    assert "勘误保鲜巡检" in sentinel      # 义务行在案（运行时兜底存在）
-    assert "配对失败" in sentinel          # 盲区来源①点名（watcher 配对失败）
-    assert "文件夹级移动" in sentinel      # 盲区来源②点名（文件夹级移动）
-    assert "不保鲜" in sentinel            # 降格结论明示（不超诺）
+    assert "勘误保鲜巡检" not in sentinel  # §6.3 节已撤回（防卡时代兜底回流）
+    assert "保鲜" not in sentinel          # 保鲜词汇整体退出哨兵提示词

@@ -72,11 +72,13 @@ RETIRED_REDIRECTS = {
         "instead; the agent sees the suggestion layer, the user decides."
     ),
     "correction": (
-        "The 'correction' verb is retired (v2). Exact user-text replacement is the "
-        "human-only 'rebase' operation — automation never rewrites the user area. "
-        "To surface a contradiction, use propose(type='errata', ...): an additive "
-        "card ('here is a contradiction; candidate reading: …') that a human "
-        "confirms; the original text is never touched."
+        "The 'correction' verb is retired (v2). To surface a contradiction, "
+        "use propose(type='errata', ...): a section-revision proposal "
+        "{target, section, section_revised, contradiction, rationale, "
+        "excerpts} that a human reviews; on adopt the executor directly "
+        "edits the target document's section (spec 2026-12-09 §3.2). "
+        "Free-form user-text rewriting outside the proposal channel remains "
+        "the human-only 'rebase' operation."
     ),
     "archive": (
         "The 'archive' verb is retired (v2). Automation never moves user files — "

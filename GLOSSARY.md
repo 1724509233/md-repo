@@ -89,8 +89,8 @@ _Avoid_: recall trigger、recall source（事件名）
 _Avoid_: 记忆固化（v1 显示名）、固化者（v1 称谓）
 
 **矛盾批注**（proofreader）：
-低频次纯 cron 巡查角色（每日 03:30，无 trigger）：read 面宽（search/get_related_docs/read_doc 摸既有笔记对）、产出窄（只产 errata 矛盾卡提案，candidate 为 advisory 候选更正）；人采纳后执行器落增量矛盾卡到 index/errata/，**原文永不改**（精确替换 = 人的 rebase）——机器只批注、不改原文，故不叫「纠错」。与碎片整理共享机器区名义 scope（index/ 共享写者面豁免互叠校验；旧提案区随 spec 2026-12-07 退役）。
-_Avoid_: 纠错（机器不改原文，名字会误导）、校对（v2b 占位称谓，未启用）、proofreader agent
+低频次纯 cron 巡查角色（每日 03:30，无 trigger）：read 面宽（search/get_related_docs/read_doc 摸既有笔记对）、产出窄（只产 errata 节修订提案：section 节标识 + section_revised 完整修订节文，现行文服务端提案期抽取）；人采纳后执行器直改本体节（采纳 = 直改授权——命中校验 + TOCTOU 复核 + 快照 pre-image，spec 2026-12-09 §3.2；卡模型已退役，不落矛盾卡）。与碎片整理共享机器区名义 scope（index/ 共享写者面豁免互叠校验；旧提案区随 spec 2026-12-07 退役）。
+_Avoid_: 纠错（角色只产提案——直改是执行器的采纳后动作，名字会混淆角色边界）、校对（v2b 占位称谓，未启用）、proofreader agent
 
 **历史回顾**（narrator）：
 周频纯 cron 心跳（无 trigger）：读 changelog + 近期情景，write_doc 产只读周报到 index/reports/narrator/（报告通道，不持提案工具族）。生产配置中保持禁用（注释态）。
@@ -136,9 +136,9 @@ _Avoid_: readback、反馈注入（裸词）
 机器建议层的文档级关系边：账本库 `relatedness` 表一行（源, 目标, 依据, run_id, ignored）；零文件落、不进图谱、不进搜索、不进用户文件；两层呈现（用户 wikilink 层与机器建议层分列，机器边 = 可一键忽略的建议，忽略 = DB 标记 + 回读遥测）；排序接线 + ignored 配对机械过滤归 v2b。与 related edge（用户 frontmatter 图谱层）是两物。
 _Avoid_: related edge（用户层图谱边，另一物）、机器边（裸词）
 
-**errata**（v2.1，替代 correction）：
-加法式勘误卡：`index/errata/` 槽键 = (target, section)——同节重复裁决仍拒（v2a 原始意图保住）、不同节多卡并存（§6.1 取代旧「每目标单槽」裁决）；文件名 = `<stem>.md`（文档级）/ `<stem>--<section-slug>.md`（节级，同 stem 不同节不撞）；合规形态 = 只许 surface 矛盾 + 候选值（标注出处、人可改写）+ 单闸门（物化 = 确权）；**所有权 carve-out（§6.1）**：卡 frontmatter 身份字段（`target`/`section`/`errata_on`）机器保鲜可写（move 保鲜钩子只随目标文档移动改写 `target`，`section`/`errata_on` 值保留），**卡正文人所有**——「物化后系统只读」裁决收窄至正文；**保鲜降格（§6.3，不超诺）**：只「落账的 moved 行」保鲜——watcher 配对失败的移动（呈现为 delete+create）与文件夹级移动不产 moved 行、不保鲜（与 reference maintenance 同盲区），由哨兵巡检供料兜底；覆盖保护 = 同 (target, section) 槽已被已物化卡占据时执行器拒收 + surface（D23/#C1，v2a 债单 #2）；消费 = read_doc 内联注入——勘误块注入目标节之后（补丁贴着被修内容；锚失效 → 落文末 +「锚点未定位」标注），永不静默替换（web 折叠面板 / errata 端点待接线）。
-_Avoid_: correction（退役 v1 动词）、勘误卡（裸词，用 errata）
+**errata**（节修订，v2.1 errata → 2026-12-09/12-11 直改返工）：
+勘误 = 对原文的修订，不是文档的侧挂注解：提案 → 人审 → 执行器直改目标文档的节（三步；卡模型七步链退役——`index/errata/` 为历史只读区，存量卡文件保留，抽取/注入/计数面随直改退役批退役：read_doc 不注入勘误、errata_index 投影表随批 drop）。提案 payload = {target, section（必填非空——节标识/标题文本，非现行全文转录；不支持文档级勘误，空/缺省提案期拒，转取代/重写通道）, section_revised（修订后完整节文——人采纳后执行器逐字应用的落地文）, contradiction（一句话阐述矛盾点——prompt 软约束，schema 不校验句数）, rationale（判断依据）, excerpts: [{path, quote, label（必填非空）}] ≥2（单摘录是断言不是矛盾）}；section_current 非输入——服务端提案期用与命中校验同一套 span 逻辑机械抽取（找不到/歧义 → 提案期结构拒）。应用 = 节级整换（命中校验：现行文归一后须唯一命中；多命中/miss/TOCTOU → 零写 conflict 待人复审，宁可不换不可错换；镜像区 = pin 子树 ∪ 归档 frontmatter 兜底 → repo_pending 修订队列，vault 侧零写、回流命中关单）。落地终态 = merged（共用已落地终态——applied 并入，spec 2026-12-11 §3.6）。审计源 = proposals 账本 + change_log + snapshots（镜像侧另加仓库 git）；一提案 = 一节修订（多节勘误 = 多提案）。
+_Avoid_: correction（退役 v1 动词）、勘误卡（卡模型已退役——errata 指节修订提案，非卡文件）
 
 **记忆化**：
 人把报告 / summary 复制进主区的动作 = 机器区派生转用户区记忆（派生 → 用户区的唯一合法路径）；人的书写动作（交互 agent 可代劳，经人执笔写路径）。
@@ -159,7 +159,7 @@ _Avoid_: degraded（裸词）、快照失败（裸词）
 _Avoid_: 用 related edge 指代端点/工具的邻域结果（那是 N-hop neighborhood）、relatedness（v2 机器层，另一物）
 
 **取代边**：
-frontmatter 取代声明 → index.db `supersession` 表的一行边：两种拼法——`supersedes:` 写在新文档侧（归一化时翻转）、`superseded_by:` 写在旧文档侧；日期 `supersession_on:` 可缺省 → NULL，绝不造日期。边方向钉死 source=被取代方（旧）→ target=继承人（新），链读时派生——沿边走到无出边节点 = 现行权威。法源在 frontmatter、表是投影（随 index.db 重建）。取代 = 降档不剔除：被取代文档仍可达，读面回显「已被 X 取代（日期）」并顺链给出现行权威——区别于 invalidated（工具层硬过滤、曝光账除名）。取代声明的吸收核对义务（闸②）：落行时核对被取代文档携带的已确权勘误，确认继承人是否吸收——未吸收则在勘误卡或新文档处理，防继承人带病上岗（spec §4/§6.4）。与 related edge（用户 frontmatter 图谱层）、relatedness（机器建议 DB 层）三物并列防混。
+frontmatter 取代声明 → index.db `supersession` 表的一行边：两种拼法——`supersedes:` 写在新文档侧（归一化时翻转）、`superseded_by:` 写在旧文档侧；日期 `supersession_on:` 可缺省 → NULL，绝不造日期。边方向钉死 source=被取代方（旧）→ target=继承人（新），链读时派生——沿边走到无出边节点 = 现行权威。法源在 frontmatter、表是投影（随 index.db 重建）。取代 = 降档不剔除：被取代文档仍可达，读面回显「已被 X 取代（日期）」并顺链给出现行权威——区别于 invalidated（工具层硬过滤、曝光账除名）。取代声明的吸收核对义务（闸②）：落行时核对被取代文档携带的已确权勘误，确认继承人是否吸收——未吸收则在新文档处理（勘误卡手段已随直改返工退役），防继承人带病上岗（spec §4/§6.4）。与 related edge（用户 frontmatter 图谱层）、relatedness（机器建议 DB 层）三物并列防混。
 _Avoid_: 取代链（claim 级仍封）、supersession chain
 
 **reference maintenance**：

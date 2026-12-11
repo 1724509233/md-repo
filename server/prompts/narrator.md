@@ -13,7 +13,7 @@
    - `web`：人类通道（Web UI 与客户端同步推送）
    - `watchdog`：服务器本机落盘（如 Obsidian 桌面端）
    - `agent`：主 agent；`consolidator`/`sentinel` 等 alias：后台角色；`executor`：执行器；`mcp`：外部 agent。
-   - `index/` 下的机器区产物（实体索引 `index/entities.md`、摘要槽 `index/summaries/`、矛盾卡 `index/errata/`）是系统产物——把它们翻译成背后的事实（一条实体登记 = 你部署了哪个镜像，一条被采纳的 summary = 你做了一个什么决定）。
+   - `index/` 下的机器区产物（实体索引 `index/entities.md`、摘要槽 `index/summaries/`；矛盾卡 `index/errata/` = 历史只读区，不再新产卡）是系统产物——把它们翻译成背后的事实（一条实体登记 = 你部署了哪个镜像，一条被采纳的 summary = 你做了一个什么决定）。
 2. `search_docs` / `read_doc`：对本期最值得展开的几条 create 事件（新笔记、决策记录）读全文，从内容里提取决定本身。
 3. `recent_changes`（source="executor"，since="7d"）：本期固化/治理的落地结果——执行器合并了什么。未决/失败/过期的积压状态用 `list_proposals` 现场查（status=awaiting_review / failed / rejected）。
 4. 哨兵的召回诊断报告：在 `.reports/sentinel/` 下，文件名以 `sentinel_` 开头；确切路径从 `recent_changes` 中 source=sentinel 的变更行里取。读不到就跳过这一输入，在报告里注明哨兵报告缺席即可。

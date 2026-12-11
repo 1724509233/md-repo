@@ -54,9 +54,10 @@ constitution v0.1 §5, "授权初分表"):
   the relatedness DB edge — delete the row / mark it ignored to reverse).
 - ``summary`` / ``errata`` / ``reminder`` → review channel
   (awaiting_review after processing): LLM-unique output whose pre-image is
-  the only archive (summaries), the single-gate contradiction card (errata:
-  adopt = confirmation; materialization is a human act), and additions to
-  the person's life (reminder).
+  the only archive (summaries), the section-revision proposal (errata:
+  adopt = direct-edit authorization — the executor edits the target
+  document's section on adopt, spec 2026-12-09 §3.2; card materialization
+  retired), and additions to the person's life (reminder).
 
 Retired types (D5, spec §四 "退役三件"): ``link`` (machine relations now
 live in the relatedness ledger, never in user files), ``correction``
@@ -81,9 +82,10 @@ from ..vault.db import proposal_records
 from .proposal_schema import normalize_title
 
 # Spec §四: regenerable machine-zone writes = auto; LLM-unique output and
-# human-facing additions = review. errata materialization is a human gate
-# (single gate: adopt = confirmation; the system never touches the user
-# area before materialization, D6).
+# human-facing additions = review. errata = section-revision proposal:
+# adopt = direct-edit authorization — the executor edits the target
+# document's section on adopt (spec 2026-12-09 §3.2; the card-era
+# "materialization is a human act" single gate is retired).
 AUTO_TYPES = frozenset({"entity_index", "relatedness"})
 REVIEW_TYPES = frozenset({"summary", "errata", "reminder"})
 

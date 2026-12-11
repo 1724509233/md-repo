@@ -870,14 +870,15 @@ def test_repo_pending_patrol_runs_within_executor_cycle(vault_dir,
 
 
 def test_sentinel_prompt_carries_repo_pending_aging_section():
-    # 哨兵提示词新内容钉（裁决 5）：repo_pending 账龄提醒段在场——且与
-    # §6.3 勘误保鲜巡检（Task 16 退役）/ 闸② 链回显计数（Task 13 退役）
-    # 分立（本段是 repo_pending 队列 concern，不动既有两节）。
+    # 哨兵提示词新内容钉（裁决 5）：repo_pending 账龄提醒段在场。§6.3 勘误
+    # 保鲜巡检随卡模型退役于 T16（spec 2026-12-09 §3.4-7/§3.4-8 连带）——
+    # 本段是 repo_pending 队列 concern，不受该退役影响（闸②链回显计数已随
+    # Task 13 退役）。
     from pathlib import Path as _P
     text = (_P(__file__).resolve().parents[1]
             / "server" / "prompts" / "sentinel.md").read_text(encoding="utf-8")
     assert "repo_pending" in text  # 新 concern 段在场
-    assert "勘误保鲜巡检" in text  # §6.3 节未被本任务触碰（T16 的地盘）
+    assert "勘误保鲜巡检" not in text  # §6.3 节已随卡模型撤回（T16 退役）
 
 
 # ── Task 7: conflict 动作集（re-adopt / reject / rebase，§3.6 开问 5 裁决） ─

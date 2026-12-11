@@ -83,6 +83,17 @@ def test_system_prompt_kernel_present():
     assert "旁白" in t
 
 
+def test_proofreader_prompt_teaches_section_revised():
+    """承重钉（2026-12-11 返工 Review Focus #2，spec §3.4-10）：proofreader
+    提示词必须教写 `section_revised`（完整修订节文）——执行器 adopt 期直改
+    本体节，缺该字段的勘误必败（adopt 期结构拒是事后闸门，不是教学面）；
+    无机制、缺席半静默，故留正向钉。candidate 已删出字段集（卡时代残留，
+    spec 2026-12-11 §3.1）——禁回流提示词。"""
+    t = read("server/prompts/proofreader.md")
+    assert "section_revised" in t
+    assert "candidate" not in t
+
+
 def test_system_prompt_kernel_size_ratchet():
     t = read("server/prompts/system.md")
     assert len(t) < 1000, f"内核已膨胀至 {len(t)} 字符——逐条论证后显式上调本钉"
