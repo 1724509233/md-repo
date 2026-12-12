@@ -25,6 +25,14 @@ from server.agent.tools.edit_doc import EditDocTool
 from server.agent.tools.search_docs import SearchDocsTool
 from server.agent.tools.get_related_docs import GetRelatedDocsTool
 
+# StatusEnum rides at module level (not function-local like the other
+# services imports): the MCP list_proposals wrapper's annotation
+# (`StatusEnum | None`) is resolved by the tool decorator's pydantic schema
+# build against the MODULE globals (PEP 563 string annotations) — a
+# main()-local import would NameError at registration. Zero extra cost:
+# server.agent.tools → list_proposals already imports it top-level.
+from server.services.proposals import StatusEnum
+
 _read_doc_tool = ReadDocTool()
 _edit_doc_tool = EditDocTool()
 search_no_match = SearchDocsTool.search_no_match
@@ -270,6 +278,112 @@ def _mcp_propose(vault_dir: Path, type: str, payload: dict, source_refs: list[st
     # id 寻址（spec 2026-12-07 退役：relpath 列已删——结果串无路径；
     # DB-unavailable 串照旧 [r1 P2-6]）
     return f"proposal #{rec['id']} created (status: {final['status']})"
+
+
+def _mcp_list_proposals(ledger_conn, status=None, type=None, actor=None,
+                        since=None) -> str:
+    """The MCP channel's list_proposals body: READ-ONLY survey of the
+    proposal ledger — zero state transitions, zero writes (Review Focus).
+
+    过滤/格式化照 ``server/agent/tools/list_proposals.py::_execute``（轻
+    duplication 是有意裁定：过滤逻辑稳定、非漂移源；态枚举已单源于
+    StatusEnum；若增长再抽共享 helper=演进位——services 层抽取被层序阻住：
+    ``parse_since`` 在 server/agent/validate.py，services helper import 它
+    即 services→agent 违例）。``scan`` 收 status 串；type/actor/since 内存
+    过滤；最新在前 20 条窗（审计 #13——积压超窗保新弃旧）；by_status 按
+    过滤后全集（截断前）计数。空结果返明确提示串，非裸 ``[]``（Review
+    Focus #4）。
+    """
+    import json
+    from datetime import datetime
+
+    from server.services.proposals import scan
+
+    if ledger_conn is None:
+        return "Error: proposal database unavailable (server DB not initialized)"
+
+    since_ts = 0.0
+    if since is not None:
+        from server.agent.validate import parse_since
+        since_ts = parse_since(since)
+        if not since_ts:
+            return (f"Error: bad since '{since}' — use \"5m\"/\"1h\"/\"2d\" "
+                    f"or an ISO date like \"2026-11-24\"")
+
+    recs = scan(ledger_conn, status)
+    if type is not None:
+        recs = [r for r in recs if r["type"] == type]
+    if actor is not None:
+        recs = [r for r in recs if r["actor"] == actor]
+    if since_ts:
+        recs = [r for r in recs if r["created_at"] >= since_ts]
+
+    # 审计 #13：最新在前——积压超窗时保新弃旧（旧序截掉头部恰好丢最新）。
+    recs = sorted(recs, key=lambda r: (r["created_at"], r["id"]), reverse=True)
+
+    # by_status 摘要按过滤后全集（截断前）计数——一次调用给全貌。
+    by_status: dict[str, int] = {}
+    for r in recs:
+        by_status[r["status"]] = by_status.get(r["status"], 0) + 1
+
+    if not recs:
+        # Review Focus #4：明确空提示（非裸 [] / 非裸错）。
+        filt = ", ".join(
+            f"{k}={v}"
+            for k, v in (("status", status), ("type", type),
+                         ("actor", actor), ("since", since))
+            if v is not None)
+        scope = f" matching {filt}" if filt else ""
+        return (f"No proposals{scope} — the ledger has nothing for this "
+                f"query (read-only; nothing was created or changed).")
+
+    items = [
+        {
+            "id": r["id"], "type": r["type"],
+            "status": r["status"], "actor": r["actor"],
+            "created": datetime.fromtimestamp(r["created_at"]).strftime("%Y-%m-%d"),
+            "reject_reason": r["reject_reason"],
+        }
+        for r in recs[:20]
+    ]
+    out = json.dumps(items, ensure_ascii=False)
+    out += f" — by_status={json.dumps(by_status, ensure_ascii=False)}"
+    if len(recs) > 20:
+        out += f" — {len(recs)} total, showing first 20 by newest"
+    return out
+
+
+def _mcp_get_proposal(ledger_conn, id: int) -> str:
+    """The MCP channel's get_proposal body: READ-ONLY detail fetch of one
+    proposal record — zero writes.
+
+    返完整 payload JSON（id/type/status/payload/source_refs/reject_reason，
+    **无 risk 占位**——risk 占位是内部 agent 面的归因框架，MCP 面不带）。
+    非 errata 类型：``record`` 返的 payload 原样序列化（不假设
+    section_revised 形态——Review Focus #3）。id 不存在 → 明确错（id 即
+    记录地址，spec 2026-12-07）。
+    """
+    import json
+
+    from server.services.proposals import record
+
+    if ledger_conn is None:
+        return "Error: proposal database unavailable (server DB not initialized)"
+
+    rec = record(ledger_conn, id)
+    if rec is None:
+        return (f"Error: proposal #{id} not found. Use list_proposals to "
+                f"see current records.")
+
+    out = {
+        "id": rec["id"],
+        "type": rec["type"],
+        "status": rec["status"],
+        "payload": rec["payload"],
+        "source_refs": rec["source_refs"],
+        "reject_reason": rec["reject_reason"],
+    }
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _mcp_log_recall(query: str, tier: str, results: list) -> None:
@@ -627,6 +741,25 @@ def main():
         return _mcp_propose(vault_dir, type, payload, source_refs, title,
                             justification,
                             privacy=privacy, db_conn=db_conn, ledger_conn=ledger_conn)
+    
+    @mcp.tool()
+    async def list_proposals(status: StatusEnum | None = None, type: str | None = None,
+                             actor: str | None = None, since: str | None = None) -> str:
+        """查提案账本（只读）。何时用：查待人工裁决队列（status=awaiting_review）、查待仓库修订的镜像勘误（status=repo_pending，外部仓库 agent 工作流入口）、按 type/actor/since 收窄。何时不用：单个提案详情用 get_proposal；创建提案用 propose。副作用：只读零写。返回：紧凑 JSON 行（id/type/status/actor/created/reject_reason）+ by_status 计数，最新在前 20 条窗；空结果给明确提示。"""
+        error = validate_tool_call("list_proposals", {"status": status}, MCP_POLICY)
+        if error:
+            return error
+        # StatusEnum → 串（scan 收串；照 Task 2 _execute 的 .value 转换）
+        return _mcp_list_proposals(
+            ledger_conn, status.value if status is not None else None, type, actor, since)
+    
+    @mcp.tool()
+    async def get_proposal(id: int) -> str:
+        """读单个提案详情（只读）。何时用：拿到 list_proposals 的 id 后下钻完整 payload。errata 的 section_revised 是修订后全文——外部仓库 agent 据此用 archive.manifest.yaml（src→dst）映到仓库文件改镜像原文，再 md-archive 回流归档（巡检回流命中自动关单 merged）。何时不用：列表用 list_proposals；创建用 propose。副作用：只读零写。返回：完整 payload JSON（id/type/status/payload/source_refs/reject_reason）；id 不存在给明确错。"""
+        error = validate_tool_call("get_proposal", {"id": id}, MCP_POLICY)
+        if error:
+            return error
+        return _mcp_get_proposal(ledger_conn, id)
     
     mcp.run(transport="stdio")
 
