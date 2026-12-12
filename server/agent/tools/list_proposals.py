@@ -13,14 +13,16 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from ...services.proposals import StatusEnum
+
 from .tool import Tool, ToolContext
 
 
 class ListProposalsArgs(BaseModel):
-    """读提案通道账本（只读）。按日期/状态/类型/actor 过滤；返回最新在前（最新必在窗内），附 by_status 全量计数摘要。查「待我处理」用 status="awaiting_review"。"""
-    status: str | None = Field(
+    """读提案通道账本（只读）。按日期/状态/类型/actor 过滤；返回最新在前（最新必在窗内），附 by_status 全量计数摘要。查「待我处理」用 status="awaiting_review"。查「待仓库修订」用 status="repo_pending"。"""
+    status: StatusEnum | None = Field(
         default=None,
-        description='按状态过滤：awaiting_review=待人工裁决队列（查积压看它）；adopted=已采纳（执行器合并或免审直采），无需再处理；pending/processing 是瞬态——提案工具同步推进，查询恒空；rejected/expired/failed=已关闭',
+        description='按状态过滤（合法值见 enum）。查待人工裁决队列用 awaiting_review；查待仓库修订（镜像勘误）用 repo_pending；查待复审用 conflict。',
     )
     type: str | None = Field(
         default=None,
@@ -66,7 +68,7 @@ class ListProposalsTool(Tool):
                 return (f"Error: bad since '{since_raw}' — use \"5m\"/\"1h\"/\"2d\" "
                         f"or an ISO date like \"2026-11-24\"")
 
-        recs = scan(conn, status)
+        recs = scan(conn, status.value if status is not None else None)
         if type_ is not None:
             recs = [r for r in recs if r["type"] == type_]
         if actor is not None:
