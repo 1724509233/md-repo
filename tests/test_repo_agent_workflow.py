@@ -87,6 +87,7 @@ def test_mcp_get_proposal_full_payload(vault_dir, ledger_conn):
     out = _mcp_get_proposal(ledger_conn, eid)
     assert "section_revised" in out  # 完整 payload
     assert "the revised section text" in out  # payload 原文完整可见（非仅键名）
+    assert "justification" in out  # spec §3.1：justification 字段在（final review fix）
 
 
 def test_mcp_get_proposal_non_errata(vault_dir, ledger_conn):

@@ -357,7 +357,7 @@ def _mcp_get_proposal(ledger_conn, id: int) -> str:
     """The MCP channel's get_proposal body: READ-ONLY detail fetch of one
     proposal record — zero writes.
 
-    返完整 payload JSON（id/type/status/payload/source_refs/reject_reason，
+    返完整 payload JSON（id/type/status/payload/justification/source_refs/reject_reason，
     **无 risk 占位**——risk 占位是内部 agent 面的归因框架，MCP 面不带）。
     非 errata 类型：``record`` 返的 payload 原样序列化（不假设
     section_revised 形态——Review Focus #3）。id 不存在 → 明确错（id 即
@@ -380,6 +380,7 @@ def _mcp_get_proposal(ledger_conn, id: int) -> str:
         "type": rec["type"],
         "status": rec["status"],
         "payload": rec["payload"],
+        "justification": rec["justification"],
         "source_refs": rec["source_refs"],
         "reject_reason": rec["reject_reason"],
     }
@@ -755,7 +756,7 @@ def main():
     
     @mcp.tool()
     async def get_proposal(id: int) -> str:
-        """读单个提案详情（只读）。何时用：拿到 list_proposals 的 id 后下钻完整 payload。errata 的 section_revised 是修订后全文——外部仓库 agent 据此用 archive.manifest.yaml（src→dst）映到仓库文件改镜像原文，再 md-archive 回流归档（巡检回流命中自动关单 merged）。何时不用：列表用 list_proposals；创建用 propose。副作用：只读零写。返回：完整 payload JSON（id/type/status/payload/source_refs/reject_reason）；id 不存在给明确错。"""
+        """读单个提案详情（只读）。何时用：拿到 list_proposals 的 id 后下钻完整 payload。errata 的 section_revised 是修订后全文——外部仓库 agent 据此用 archive.manifest.yaml（src→dst）映到仓库文件改镜像原文，再 md-archive 回流归档（巡检回流命中自动关单 merged）。何时不用：列表用 list_proposals；创建用 propose。副作用：只读零写。返回：完整 payload JSON（id/type/status/payload/justification/source_refs/reject_reason）；id 不存在给明确错。"""
         error = validate_tool_call("get_proposal", {"id": id}, MCP_POLICY)
         if error:
             return error
