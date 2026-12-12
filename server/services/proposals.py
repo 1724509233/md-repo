@@ -75,6 +75,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime
+from enum import Enum
 
 from ..core import events
 from ..core.constants import VALID_TYPES
@@ -437,6 +438,10 @@ STATUS_ORDER = {
     "merged": 9,
     "malformed": 10,
 }
+
+# STATUS_ORDER 旁——11 态单源枚举：派生自 STATUS_ORDER，态变自动跟，零手写漂移。
+# 内部 list_proposals 工具 + MCP list_proposals 工具的 status 参数同用它（spec 2026-12-12 §3.2）。
+StatusEnum = Enum("StatusEnum", {s: s for s in STATUS_ORDER})
 
 
 def title(record: dict) -> str:
