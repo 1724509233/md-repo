@@ -441,9 +441,9 @@ CREATE INDEX IF NOT EXISTS idx_recall_clicks_recall ON recall_clicks(recall_id);
 
 第二条：文件存在但 agent 没读过就引用 = 幻觉风险（凭印象编的引用）。`grounded` 是引用可信度信号；grounded 率 = grounded 引用 / 全部引用（sentinel/工具读面消费）。
 
-**证据集定义**（裁决 D9；2026-12-09 勘误修订）：该会话内 agent **实际取过或产出过**的文档 = `search_docs` 结果路径 ∪ `read_doc` 路径（含随 meta.paths lift 的勘误卡路径，2026-12-04 §6.2 已落）∪ `get_related_docs` 结果路径 ∪ `doc_path`（当前打开文档）∪ **写侧路径**（`write_doc`/`edit_doc` 目标、`move_docs` `to_path`；`delete_doc` 不计——引用已删除文档本就是有效警示）。
+**证据集定义**（裁决 D9；2026-12-09 勘误修订；2026-12-16 写侧收窄）：该会话内 agent **实际取过或产出过**的文档 = `search_docs` 结果路径 ∪ `read_doc` 路径（含随 meta.paths lift 的勘误卡路径，2026-12-04 §6.2 已落）∪ `get_related_docs` 结果路径 ∪ `doc_path`（当前打开文档）∪ **写侧路径**（仅 `write_doc` 目标——2026-12-16 用户裁决：write = 整文件内容进上下文，写的即读过原文；`edit_doc`/`move_docs` 不入，收窄记录见下修订记录；`delete_doc` 不计——引用已删除文档本就是有效警示）。
 >
-> **修订记录**（2026-12-09；勘误卡 2026-12-07 → §9-4 确权 → 仓库侧落地，#96 同链；vault 镜像 archive_frozen，修订以仓库侧为法源）：原定义仅检索侧、缺写侧——写入方对自己产出的引用有最强事实依据却被判幻觉风险（现场：write_doc 刚落地文档被判 ungrounded；与 12-04 §6.2 同族）。D9 防「凭印象编引用」，自己写/移动过的文档无该风险。**实施状态**：勘误块 lift 已落；写侧路径已裁决、实施待落（与 v3 引用身份匹配同批，grounded 判定 ⏸ 缓上中；修后历史 ungrounded 读数重解读）。
+> **修订记录**（2026-12-09；勘误卡 2026-12-07 → §9-4 确权 → 仓库侧落地，#96 同链；vault 镜像 archive_frozen，修订以仓库侧为法源）：原定义仅检索侧、缺写侧——写入方对自己产出的引用有最强事实依据却被判幻觉风险（现场：write_doc 刚落地文档被判 ungrounded；与 12-04 §6.2 同族）。D9 防「凭印象编引用」，自己写/移动过的文档无该风险。**2026-12-16 写侧收窄（用户裁决）**：写侧证据集收紧为**仅 `write_doc`**，`edit_doc`/`move_docs` 不入。理由（用户原话）：move 和文件内容无关，不应该推断 agent 已经看过了原文，edit 同理，只有 write 是可以确认 agent 对原文是读过的——进了上下文，所以写侧只有 write 工具的 path 可以进 groundedpaths。即 write=整文件内容进上下文（写的即读过原文）→ 入；edit=仅 new_string 进上下文（未必看过全文）→ 不入；move=与内容无关 → 不入；delete 本就排除。**实施状态**：勘误块 lift 已落；写侧路径**已落地**（commit 6c73f81：write_doc meta 补 paths，runtime 零改动，lift 泛化消费 meta.paths；回归钉 6 例）。修后历史 ungrounded 读数重解读。
 
 - **为什么不是「召回结果内」**（任务原话）：agent 的合法引用来源不止搜索——`get_related_docs`（用户 wikilink 图）与 `read_doc`（顺藤摸瓜）同样是 grounding。校验「在召回结果内」会把合法引用误判为 ungrounded，用户反馈被噪声污染。证据集 = 「agent 这次真的看过」，是引用可信度的正确边界。
 - **证据集来源**：runtime 在会话内维护 `evidence_paths: set[str]`（内存，会话生命周期）——每个 tool_result 到达时从工具 meta 提取路径（`search_docs`/`read_doc`/`get_related_docs` 的 `ctx.last_meta` 加 `paths: [...]` 字段——meta 是既有 UI 侧通道，扩展它不碰 LLM 通道）。**不解析消息历史 XML**（脆弱，且跨重启丢失——可接受：证据集是单轮校验，会话重启后首轮引用可能全 ungrounded，UI 对此有降级口径，见 5.4）
@@ -713,7 +713,7 @@ spec §4.4 呈现表「控制台（主）」：文档关联三块（2026-11-14 �
 | D7 | 点击 = 新表 `recall_clicks`（非扩展 recall_log） | 采用（2026-11-13 确认） | §4 |
 | D8 | 未遂点击（openDoc 失败）不落账 | 采用（2026-11-13 确认） | §4 |
 | D17 | 落账异常：**fail-open（UI 静默恒 204）+ 日志可见**（调用方 `logger.exception` 带上下文；`log_query` 三调用点静默吞异常同批升级） | 采用（2026-11-13 用户裁决） | §4 |
-| D9 | 引用校验成员判定 = 会话证据集（search ∪ read ∪ related ∪ doc_path ∪ 写侧路径〔2026-12-09 勘误修订，实施待落〕），非「召回结果内」 | 采用（避免误判合法引用，2026-11-13 确认；2026-12-09 修订扩写侧，见 §5.2） | §5 |
+| D9 | 引用校验成员判定 = 会话证据集（search ∪ read ∪ related ∪ doc_path ∪ 写侧路径〔2026-12-09 勘误修订；2026-12-16 收窄为仅 write_doc，已落地〕），非「召回结果内」 | 采用（避免误判合法引用，2026-11-13 确认；2026-12-09 修订扩写侧，2026-12-16 用户裁仅 write，见 §5.2） | §5 |
 | D10 | 用户反馈 = 消息级（非引用级） | 采用（2026-11-13 确认） | §5 |
 | D11 | 排序器落 ledger 域新模块；get_related_docs 主接线 + rag_search tie-break only（不混分数、不做查询扩展） | 采用（L4 spec §3.5 + 权重变更永远人工） | §6 |
 | D12 | executor 对 ignored 配对机械过滤（提案 failed + reason），覆盖现行 upsert_edge re-propose 行为 | 采用（spec #C3 明文归 v2b） | §6 |
