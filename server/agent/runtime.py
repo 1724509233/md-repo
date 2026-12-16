@@ -90,11 +90,20 @@ def _compute_citations(text: str, vault_dir, evidence_paths: set) -> list[dict]:
     - ``grounded``: path in the session evidence set → ``in_evidence`` /
       ``ungrounded`` (a file that exists but the agent never retrieved =
       hallucination risk).
+
+    Identity matching normalizes case (spec 2026-12-03 §2/§7 前置小刀):
+    citation tokens carry the model's casing, evidence paths carry the casing
+    the tools saw (typed ``read_doc`` args / files table / UI ``doc_path``) —
+    on case-insensitive filesystems the same document legitimately differs in
+    case across the two sides, and exact membership misreports retrieved docs
+    as ungrounded. Compare casefolded (the ``resolve_disk_case`` convention);
+    the persisted/display ``path`` keeps the cited casing.
     """
+    evidence_norm = {p.casefold() for p in evidence_paths}
     citations = []
     for path in _extract_citation_paths(text):
         exists = "ok" if (vault_dir / path).is_file() else "missing"
-        grounded = "in_evidence" if path in evidence_paths else "ungrounded"
+        grounded = "in_evidence" if path.casefold() in evidence_norm else "ungrounded"
         citations.append({"path": path, "exists": exists, "grounded": grounded})
     return citations
 

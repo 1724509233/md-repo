@@ -147,6 +147,87 @@ def test_citation_extraction_conventions():
     assert _extract_citation_paths("") == []
 
 
+# ── citation identity matching (spec 2026-12-03 §2/§7 前置小刀) ─────────
+#
+# 引用身份匹配归一化：citation token 带模型书写的 casing，evidence 路径带
+# 工具所见 casing（read_doc 抬 agent 输入的 args.path / files 表 / UI
+# doc_path）——大小写不敏感文件系统上同一文档两侧 casing 合法地不同。
+# 精确成员判定把实际检索过的文档误报 ungrounded（「无事实依据」误报）。
+# 修复 = 匹配层 casefold 归一（resolve_disk_case 同款约定）；展示/持久化的
+# path 保留引用原 casing。
+
+def test_citation_grounding_identity_case_normalized(tmp_path: Path):
+    """Unit: grounded 判定对大小写差异免疫（双向），真不同文档仍 ungrounded
+    （防过匹配）。``exists`` 对异 casing 引用是文件系统相关的（大小写不敏感
+    FS = ok，敏感 FS = missing），只钉与盘上 casing 一致的那条。"""
+    from server.agent.runtime import _compute_citations
+
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+    (vault / "notes" / "AGENTS.md").write_bytes(b"# A\n")
+
+    # 方向一：evidence 持异 casing（如 read_doc 抬了 agent 输入的路径），
+    # 引用与盘上 casing 一致 → exists=ok 恒成立，grounded 必须 in_evidence。
+    cits = _compute_citations("see [[notes/AGENTS]]", vault, {"notes/agents.md"})
+    assert cits == [{"path": "notes/AGENTS.md", "exists": "ok",
+                     "grounded": "in_evidence"}]
+
+    # 方向二：引用异 casing、evidence 与盘上一致 → grounded 仍 in_evidence
+    # （case 不属于引用身份；exists 不钉，文件系统相关）。
+    cits = _compute_citations("see [[notes/agents]]", vault, {"notes/AGENTS.md"})
+    assert cits[0]["path"] == "notes/agents.md"
+    assert cits[0]["grounded"] == "in_evidence"
+
+    # 防过匹配：真不同文档（casefold 后仍不同）→ ungrounded。
+    cits = _compute_citations("see [[notes/other]]", vault, {"notes/AGENTS.md"})
+    assert cits[0]["grounded"] == "ungrounded"
+
+
+def test_done_citations_grounding_survives_case_mismatch(tmp_path: Path):
+    """端到端（待办总表 bug 形态）：会话检索了 ``notes/a.md``（read_doc 抬
+    agent 输入路径入 evidence），终答以异 casing 引用同一文档
+    （``[[notes/A]]``——模型的规范写法）。修复前 done 快照精确成员判定
+    ungrounded（实际匹配上的引用误报「无事实依据」）；修复后 in_evidence。
+    未检索文档仍 ungrounded（判定不放宽）。"""
+    agent, vault = _make_agent(tmp_path)
+    notes = vault / "notes"
+    notes.mkdir()
+    (notes / "a.md").write_bytes(b"# A\n")
+
+    tc = MagicMock()
+    tc.index = 0
+    tc.id = "call_r"
+    tc.function = MagicMock()
+    tc.function.name = "read_doc"
+    tc.function.arguments = '{"path": "notes/a.md"}'
+    chunk1 = _make_chunk(tool_calls=[tc], finish_reason="tool_calls")
+    final_text = "Design in [[notes/A]], not in [[notes/other]]."
+    chunk2 = _make_chunk(content=final_text, finish_reason="stop")
+
+    mock_stream1 = AsyncMock()
+    mock_stream1.__aiter__ = lambda s: _async_iter([chunk1])
+    mock_stream2 = AsyncMock()
+    mock_stream2.__aiter__ = lambda s: _async_iter([chunk2])
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(
+        side_effect=[mock_stream1, mock_stream2])
+
+    async def run():
+        return [e async for e in agent.chat("cite the design doc")]
+
+    with patch("server.agent.runtime.AsyncOpenAI", return_value=mock_client):
+        events = asyncio.run(run())
+
+    done = [e for e in events if e.type == "done"]
+    assert done and done[0].data["reason"] == "final"
+    cits = done[0].data["citations"]
+    assert [c["path"] for c in cits] == ["notes/A.md", "notes/other.md"]
+    assert cits[0]["grounded"] == "in_evidence"   # 检索过 = grounded，casing 无关
+    assert cits[1]["grounded"] == "ungrounded"    # 未检索仍 ungrounded
+    # D21：持久化快照与 done 帧同源。
+    assert agent.messages[-1]["citations"] == cits
+
+
 def test_citations_empty_for_non_qa_round(tmp_path: Path):
     """Non-QA round (no [[...]] in the answer) → citations = [] (the feedback
     buttons still appear; the summary line does not — spec §5.4)."""
