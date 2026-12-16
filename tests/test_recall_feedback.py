@@ -23,6 +23,9 @@ Acceptance coverage (spec §5, L541-551):
      search/preview clicks (message_id NULL) never enter.
  11. r8 反馈契约反转（2026-11-20 用户裁）：interrupted 行带 message_id 身份戳
      → 写侧接受反馈（旧「中断轮不配反馈键」测试方向翻转）。
+  12. 写侧证据集（D9 写侧修订，2026-12-16 用户裁收窄）：只有 write_doc 的
+      path 入证据集（write = 整文进上下文）；edit_doc / move_docs 不入
+      （引用仍 ungrounded）；与 casefold 身份匹配联动。
 """
 from __future__ import annotations
 
@@ -63,8 +66,14 @@ def _async_iter(items):
     return gen()
 
 
-def _make_agent(tmp_path: Path, max_rounds: int = 15, session_id: str = ""):
-    """Build an Agent with a mock model config and an empty vault."""
+def _make_agent(tmp_path: Path, max_rounds: int = 15, session_id: str = "",
+                auto_approve: bool = False):
+    """Build an Agent with a mock model config and an empty vault.
+
+    ``auto_approve=True`` skips the ask-confirm wait for write tools —
+    the write-side evidence tests drive write_doc/edit_doc/move_docs
+    (permission="ask") through the loop without a human in the loop.
+    """
     from server.agent import Agent, AgentSpec, ModelConfig
 
     vault = tmp_path / "vault"
@@ -75,6 +84,7 @@ def _make_agent(tmp_path: Path, max_rounds: int = 15, session_id: str = ""):
         tools=[],
         max_rounds=max_rounds,
         vault_dir=vault,
+        auto_approve=auto_approve,
     )
     return Agent(spec, session_id=session_id), vault
 
@@ -226,6 +236,160 @@ def test_done_citations_grounding_survives_case_mismatch(tmp_path: Path):
     assert cits[1]["grounded"] == "ungrounded"    # 未检索仍 ungrounded
     # D21：持久化快照与 done 帧同源。
     assert agent.messages[-1]["citations"] == cits
+
+
+# ── 写侧证据集（D9 写侧，spec 2026-11-13 §5.2 2026-12-09 修订）─────────────
+#
+# 用户裁决（2026-12-16，收窄 spec 的写侧定义）：**只有 write_doc 的 path 进
+# 证据集**——write = 整文件内容进上下文（agent 写的 = agent 读过原文），引用
+# 自己的产出有最强事实依据；edit 只有 new_string 进上下文（未必看过全文）、
+# move 与内容无关——都不进，引用仍 ungrounded。delete 本就排除（spec D9）。
+# 落地形态 = write_doc 的 meta.paths（runtime lift 现成，runtime 零改动）；
+# edit/move 的 meta 不加 paths（下面的负钉防范围蔓延）。
+
+def _run_write_round(agent, tool_name: str, tool_args: dict, final_text: str):
+    """Round 1 = one tool call, round 2 = final answer; returns the done
+    event's data (citations snapshot). Packages the inline mock pattern the
+    acceptance-1 tests use."""
+    tc = MagicMock()
+    tc.index = 0
+    tc.id = "call_w1"
+    tc.function = MagicMock()
+    tc.function.name = tool_name
+    tc.function.arguments = json.dumps(tool_args)
+    chunk1 = _make_chunk(tool_calls=[tc], finish_reason="tool_calls")
+    chunk2 = _make_chunk(content=final_text, finish_reason="stop")
+
+    mock_stream1 = AsyncMock()
+    mock_stream1.__aiter__ = lambda s: _async_iter([chunk1])
+    mock_stream2 = AsyncMock()
+    mock_stream2.__aiter__ = lambda s: _async_iter([chunk2])
+    mock_client = MagicMock()
+    mock_client.chat.completions.create = AsyncMock(
+        side_effect=[mock_stream1, mock_stream2])
+
+    async def run():
+        return [e async for e in agent.chat("go")]
+
+    with patch("server.agent.runtime.AsyncOpenAI", return_value=mock_client):
+        events = asyncio.run(run())
+
+    done = [e for e in events if e.type == "done"]
+    assert done and done[0].data["reason"] == "final"
+    return done[0].data
+
+
+def test_write_doc_meta_paths(tmp_path: Path):
+    """write_doc stamps [args.path] in meta.paths (D9 写侧；与 read_doc 同
+    机制，runtime lift 进会话证据集)。既有 UI side-channel 键不变
+    （AIChatPanel 摘要读 chars/overwritten）。"""
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True)
+
+    ctx = ToolContext(vault_dir=vault)
+    result = execute_tool("write_doc", {"path": "notes/w.md", "content": "# W"}, ctx)
+    assert "Saved" in result
+    assert ctx.last_meta is not None
+    assert ctx.last_meta["paths"] == ["notes/w.md"]
+    assert ctx.last_meta["chars"] == 3
+    assert ctx.last_meta["overwritten"] is False
+
+
+def test_edit_and_move_meta_have_no_paths(tmp_path: Path):
+    """范围负钉（用户裁决 2026-12-16）：edit_doc / move_docs 不 stamp
+    meta.paths——edit 只有 new_string 进上下文、move 与内容无关，都不能
+    ground 引用。防未来范围蔓延。"""
+    vault = tmp_path / "vault"
+    notes = vault / "notes"
+    notes.mkdir(parents=True)
+    (notes / "e.md").write_bytes(b"# E\n\nOld text.\n")
+    (notes / "m.md").write_bytes(b"# M\n")
+
+    ctx = ToolContext(vault_dir=vault)
+    result = execute_tool("edit_doc",
+                          {"path": "notes/e.md", "old_string": "Old text.",
+                           "new_string": "New text."}, ctx)
+    assert not result.startswith("Error")
+    assert "paths" not in (ctx.last_meta or {})
+
+    ctx2 = ToolContext(vault_dir=vault)
+    result2 = execute_tool("move_docs",
+                           {"moves": [{"from_path": "notes/m.md",
+                                       "to_path": "notes/m2.md"}]}, ctx2)
+    assert not result2.startswith("Error")
+    assert "paths" not in (ctx2.last_meta or {})
+
+
+def test_done_citations_write_doc_grounds_citation(tmp_path: Path):
+    """E2E（D9 现场 bug 形态）：write_doc 写 notes/w.md，终答引用它 →
+    in_evidence（修复前：write 的 meta 无 paths → lift 空转 → 误判
+    ungrounded）。判别钉：未碰过的文档仍 ungrounded（判定不放宽）。"""
+    agent, vault = _make_agent(tmp_path, auto_approve=True)
+    data = _run_write_round(
+        agent, "write_doc",
+        {"path": "notes/w.md", "content": "# W\nwritten this session"},
+        "The new doc is [[notes/w]], unrelated is [[notes/other]].")
+    assert data["citations"] == [
+        {"path": "notes/w.md", "exists": "ok", "grounded": "in_evidence"},
+        {"path": "notes/other.md", "exists": "missing", "grounded": "ungrounded"},
+    ]
+    # 写确实落盘（grounded 不是引用幻觉）。
+    assert (vault / "notes" / "w.md").read_bytes() == b"# W\nwritten this session"
+
+
+def test_done_citations_edit_doc_not_grounded(tmp_path: Path):
+    """范围钉 E2E：edit_doc 改 notes/e.md（本会话未读过），引用它 →
+    exists=ok 但 grounded=ungrounded——edit 只有 new_string 进上下文，
+    不能确认 agent 读过原文（用户裁决 2026-12-16）。"""
+    agent, vault = _make_agent(tmp_path, auto_approve=True)
+    notes = vault / "notes"
+    notes.mkdir()
+    (notes / "e.md").write_bytes(b"# E\n\nOld text.\n")
+    data = _run_write_round(
+        agent, "edit_doc",
+        {"path": "notes/e.md", "old_string": "Old text.",
+         "new_string": "New text."},
+        "Per [[notes/e]].")
+    assert data["citations"] == [
+        {"path": "notes/e.md", "exists": "ok", "grounded": "ungrounded"},
+    ]
+    # edit 确实落盘（ungrounded 不是「没写成」造成的）。
+    assert b"New text." in (notes / "e.md").read_bytes()
+
+
+def test_done_citations_move_docs_not_grounded(tmp_path: Path):
+    """范围钉 E2E：move_docs 把 notes/m.md 移到 notes/m2.md，引用新路径 →
+    exists=ok 但 ungrounded（move 与内容无关，不得推断 agent 读过原文）；
+    旧路径 missing 亦 ungrounded。"""
+    agent, vault = _make_agent(tmp_path, auto_approve=True)
+    notes = vault / "notes"
+    notes.mkdir()
+    (notes / "m.md").write_bytes(b"# M\n")
+    data = _run_write_round(
+        agent, "move_docs",
+        {"moves": [{"from_path": "notes/m.md", "to_path": "notes/m2.md"}]},
+        "Moved doc [[notes/m2]], old [[notes/m]].")
+    assert data["citations"] == [
+        {"path": "notes/m2.md", "exists": "ok", "grounded": "ungrounded"},
+        {"path": "notes/m.md", "exists": "missing", "grounded": "ungrounded"},
+    ]
+    assert (notes / "m2.md").is_file()
+    assert not (notes / "m.md").exists()
+
+
+def test_done_citations_write_doc_casefold(tmp_path: Path):
+    """casefold 联动（2026-12-03 §7 身份匹配）：write 写 notes/w.md，终答
+    以异 casing 引用 [[notes/W]] → 仍 in_evidence。异 casing 引用的
+    ``exists`` 是文件系统相关的（大小写不敏感 FS = ok / 敏感 FS = missing），
+    只钉 path 与 grounded。"""
+    agent, vault = _make_agent(tmp_path, auto_approve=True)
+    data = _run_write_round(
+        agent, "write_doc",
+        {"path": "notes/w.md", "content": "# W"},
+        "See [[notes/W]].")
+    cits = data["citations"]
+    assert [c["path"] for c in cits] == ["notes/W.md"]
+    assert cits[0]["grounded"] == "in_evidence"
 
 
 def test_citations_empty_for_non_qa_round(tmp_path: Path):

@@ -275,7 +275,10 @@ def test_execute_write_doc(tmp_path: Path):
         "write_doc", {"path": "notes/new.md", "content": "# New Doc"}, ctx)
     assert "Saved" in result
     # UI side-channel: structured char count, string contract unchanged.
-    assert ctx.last_meta == {"chars": 9, "overwritten": False}
+    # paths = the written doc (D9 写侧证据集, 2026-12-16 用户裁: write_doc
+    # only — runtime lifts it into the session evidence set).
+    assert ctx.last_meta == {"chars": 9, "overwritten": False,
+                             "paths": ["notes/new.md"]}
     fp = vault / "notes" / "new.md"
     assert fp.is_file()
     assert fp.read_bytes() == b"# New Doc"
@@ -283,7 +286,8 @@ def test_execute_write_doc(tmp_path: Path):
     result2 = execute_tool(
         "write_doc", {"path": "notes/new.md", "content": "# v2"}, ctx)
     assert "overwritten" in result2
-    assert ctx.last_meta == {"chars": 4, "overwritten": True}
+    assert ctx.last_meta == {"chars": 4, "overwritten": True,
+                             "paths": ["notes/new.md"]}
 
 
 def test_execute_edit_doc(tmp_path: Path):

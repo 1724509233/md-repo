@@ -62,7 +62,13 @@ class WriteDocTool(Tool):
             ledger.record(index_conn, ctx.vault_dir, args.path,
                           "modified" if existed else "created",
                           ctx.write_source, new_hash=digest, batch_id=ctx.run_id)
-        ctx.last_meta = {"chars": len(args.content), "overwritten": existed}
+        # The written document path (citation grounding, spec 2026-11-13
+        # §5.2 D9 write-side — user-narrowed 2026-12-16: write = the full
+        # content enters context, so citing one's own output is grounded;
+        # edit/move deliberately do NOT stamp paths). The runtime lifts it
+        # into the session evidence set (same mechanism as read_doc).
+        ctx.last_meta = {"chars": len(args.content), "overwritten": existed,
+                         "paths": [args.path]}
         result = (f"Saved: {args.path} ({len(args.content)} chars, overwritten)"
                   if existed else f"Saved: {args.path} ({len(args.content)} chars)")
         # 保存引用警告（spec §2.6，advisory 不拦截）：非隐私目标 + 内容显式
