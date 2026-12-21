@@ -761,6 +761,8 @@ def test_recall_stats_tool_v3_blocks(db_conn, vault_dir):
     # 负向钉（§4.2 退役清单）：无比率符号、无解读箭头、无阈值/半衰期措辞
     assert "%" not in out
     assert "→ suspected" not in out and "→ task gap" not in out
+    # 空态标记只随空宇宙出现——非空输出不得携带（防标记泄漏）
+    assert "(空结果" not in out
     # last_meta.exposed 契约（AIChatPanel.js）：{"count": 曝光数}
     assert ctx.last_meta == {"count": 1}
 
@@ -853,6 +855,56 @@ def test_recall_stats_tool_v3_retired_signals_absent(db_conn, vault_dir):
                     "consumed", "half_life", "Document signals",
                     "Session signals", "leakage", "↑", "↓", "→ flat"):
         assert retired not in out
+
+
+def test_recall_stats_tool_v3_empty_universe_explicit_marker(db_conn, vault_dir):
+    """空结果歧义修复（2026-12-21）：宇宙被 mtime 窗过滤清空时，曝光账与
+    Dir rollup 不再静默丢块——输出显式空态标记（「评估了但结果为空」），
+    与 no_data（窗内无查询且零曝光）是两种状态，不混用。
+
+    种子复刻 bug 现场：全部文件 mtime 落在 30d 窗内（冷候选过滤器全排除，
+    宇宙=∅）+ 窗内有查询（no_data 不触发）。fixture 的 notes/test.md
+    mtime=now 本就被窗滤除，再补两篇显式钉「窗内被修改」意图。
+    """
+    now = time.time()
+    _seed_query(db_conn, now, "web", "q1", 0)
+    _seed_file_row(db_conn, "notes/recent-a.md", now - 1 * 86400)
+    _seed_file_row(db_conn, "notes/recent-b.md", now - 2 * 86400)
+    db_conn.commit()
+
+    out = RecallStatsTool().call(
+        {}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
+
+    # 非 no_data 兜底（两种状态不混用）
+    assert out != RecallStatsTool.no_data()
+    assert "No recall data in window" not in out
+    # 窗口块照常渲染
+    assert "== Window 30d (vs prev 30d) ==" in out
+    # 曝光账块在场 + 显式空态标记（而非静默消失）
+    assert "== Exposure ledger (全史口径) ==" in out
+    assert "(空结果：评估后 0 篇合格文档，非缺数据)" in out
+    # Dir rollup 块在场（rollup 默认开）+ 显式空态标记
+    assert "== Dir rollup ==" in out
+    assert "(空结果：评估后 0 个目录，非缺数据)" in out
+    # 宇宙确为空：无文档行泄漏
+    assert "notes/recent-a.md" not in out and "notes/recent-b.md" not in out
+    # defs 口径行照常随行（块结构完整）
+    assert "h=human(web检索)" in out
+
+
+def test_recall_stats_tool_v3_empty_universe_rollup_off(db_conn, vault_dir):
+    """rollup=false + 空宇宙：ledger 空态标记照出（与 rollup 参数无关）；
+    Dir rollup 块整体缺席（rollup=false 不返回该块属设计，非缺陷）。"""
+    now = time.time()
+    _seed_query(db_conn, now, "web", "q1", 0)
+    _seed_file_row(db_conn, "notes/recent-a.md", now - 1 * 86400)
+    db_conn.commit()
+
+    out = RecallStatsTool().call(
+        {"rollup": 0}, ToolContext(vault_dir=vault_dir, db_conn=db_conn))
+    assert "== Exposure ledger (全史口径) ==" in out
+    assert "(空结果：评估后 0 篇合格文档，非缺数据)" in out
+    assert "Dir rollup" not in out
 
 
 def test_recall_stats_tool_empty_window(db_conn, vault_dir):

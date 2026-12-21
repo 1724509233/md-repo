@@ -27,6 +27,13 @@ Blocks (spec §4):
   (``rollup=false`` drops the block).
 - ``defs:`` — dimension abbreviations + measurement-basis notes.
 
+An empty result set (the universe filtered to zero) renders an explicit
+``(空结果…)`` marker under the block header instead of dropping the block
+(2026-12-21 fix): evaluated-but-empty is a state the caller must see —
+distinct from ``no_data()`` (no queries AND zero exposure in window) and
+from a silently omitted block. The rollup marker only appears when
+``rollup=true`` (the assembly gates the call); the ledger marker always.
+
 The deep-dive face (raw rows, half-life weighting, the full ledgers)
 stays on the ``/api/recall/stats`` endpoint — the human UI may wear
 weighted glasses (spec §4.3); this LLM-facing surface wears none.
@@ -149,10 +156,14 @@ class RecallStatsTool(Tool):
     def _ledger_block(self, ledger: dict) -> list[str]:
         """Per-doc full-history exposure rows (never pinned first, oldest
         mtime first among nevers — sorting, not judging). Header carries
-        the full-history basis + never totals; truncation gets (+K more)."""
+        the full-history basis + never totals; truncation gets (+K more).
+        Empty universe → explicit empty-state marker, never a silent drop
+        (2026-12-21 fix): the caller must be able to tell evaluated-empty
+        apart from no_data()/an omitted block."""
         rows = ledger["rows"]
         if not rows:
-            return []
+            return ["", "== Exposure ledger (全史口径) ==",
+                    "(空结果：评估后 0 篇合格文档，非缺数据)"]
         lines = ["", (f"== Exposure ledger (全史口径; oldest non-synthetic "
                       f"exposure first; never 共 {ledger['never_total']} 篇，"
                       f"列 {len(rows)} 篇) ==")]
@@ -172,10 +183,13 @@ class RecallStatsTool(Tool):
     def _rollup_block(self, args, ledger: dict) -> list[str]:
         """Per top-level dir raw counts: zero-non-synthetic-exposure docs
         in the window / never docs in full history (batch-analysis
-        dimension, raw counts only)."""
+        dimension, raw counts only). Empty universe → explicit empty-state
+        marker (only reached when rollup=true — the assembly gates the
+        call; rollup=false dropping the block is design, not a defect)."""
         dirs = ledger["dirs"]
         if not dirs:
-            return []
+            return ["", "== Dir rollup ==",
+                    "(空结果：评估后 0 个目录，非缺数据)"]
         lines = ["", f"== Dir rollup (共 {len(dirs)} 个目录; {args.days}d 内"
                      f"零曝光 / 全史从未曝光) =="]
         for d in dirs:
