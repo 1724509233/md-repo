@@ -42,6 +42,10 @@ Task 6（repo_pending 混合关单 + 哨兵账龄 + 人工关单，§3.2-2b/§3.
 - ① 回流文命中 section_revised（仓库侧修订落地 + 回流进镜像）→ 自动关单
   ``merged``（repo_pending→merged，actor executor；巡检零写——关单只动
   状态）。
+- 替换处理契约（2026-12-22 用户裁定，spec §3.3 修订记录）：revised = 节
+  正文（不含标题行）——直改保留标题行 + 标题后空行结构只换正文（#138
+  教训：整换吞标题）；回流比对两侧剥标题行后比正文（带标题旧载荷兼容；
+  body-only 旧比对永不命中 → repo_pending 沉没的缺陷随钉闭合）。
 - ② 镜像 archive_sha 变更（回流——戳自洽 = applier 写入，classify() tamper
   同纪律）而 section_revised miss（人改写措辞/改标题）→ 哨兵候选：不自动
   关单，浮出待人确认；vault 侧手改（戳不自洽 = tampered）非落地信号。
@@ -418,6 +422,25 @@ def test_apply_errata_registers_before_write(vault_dir, ledger_conn,
     assert seen == [("executor", "proposal:9", False)]
 
 
+def test_apply_errata_body_only_revised_keeps_heading_merged(
+        vault_dir, ledger_conn):
+    # 2026-12-22 用户裁定契约面（spec §3.3 修订记录）：revised = 节正文
+    # （不含标题行——section 字段已锁定标题）→ 直改保留标题行 + 标题后紧邻
+    # 空行结构，只换正文（#138 教训：整换吞掉无标题 revised 的「## 索引」）。
+    # 逐字节独立推导：span [6, 9] → lines[:7] + 空行结构 + revised +
+    # lines[10:]（周围空行原样）。
+    _write_target(vault_dir)
+    out = _apply_errata(ledger_conn, vault_dir,
+                        _apply_p(section_revised="修订后文本。\n更新行。"))
+    assert out == "merged"
+    expected = ("---\ntitle: t\n---\n\n# Doc\n\n## 背景\n\n修订后文本。\n更新行。\n"
+                "\n## 其他\n\n其他内容。\n")
+    assert (vault_dir / TARGET_REL).read_bytes() == expected.encode("utf-8")
+    text = (vault_dir / TARGET_REL).read_text(encoding="utf-8")
+    assert text.count("## 背景") == 1  # 标题恰一：不吞不双
+    assert "第一行现行文本。" not in text  # 旧正文被换掉
+
+
 # ── ② 原生·miss → 零写 + conflict ─────────────────────────────────────────
 
 
@@ -756,6 +779,8 @@ def test_patrol_repo_pending_backflow_hit_auto_merged(vault_dir,
     # → 自动关单 merged（§3.2-2b 首条；repo_pending→merged，actor
     # executor——applied 已并入 merged，spec 2026-12-11 §3.6）。巡检零写：
     # 关单只动状态，vault 字节不变。
+    # _REV 带标题行（旧载荷形态）→ 剥标题后比正文仍命中（2026-12-22 裁定
+    # 兼容面——与 body-only 钉成对，两形态同关）。
     rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
                             section_current=_CUR_OLD, section_revised=_REV)
     _write_mirror(vault_dir, _MIRROR_REL,
@@ -767,6 +792,54 @@ def test_patrol_repo_pending_backflow_hit_auto_merged(vault_dir,
     p = proposals.record(ledger_conn, rec["id"])
     assert p["status"] == "merged"
     assert (vault_dir / _MIRROR_REL).read_bytes() == before  # 零写
+
+
+def test_patrol_repo_pending_body_only_revised_backflow_hit_auto_merged(
+        vault_dir, ledger_conn):
+    # 2026-12-22 用户裁定契约面（spec §3.3 修订记录）：revised = 节正文
+    # （不含标题行）→ 回流比对两侧剥标题行后比正文——body-only revised
+    # 命中 → 自动关单。缺陷面：旧比对「节文（含标题行）== revised 归一」
+    # 对 body-only revised 永不命中 → repo_pending 永不自动关单（沉没）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD,
+                            section_revised="仓库修订文。")
+    _write_mirror(vault_dir, _MIRROR_REL,
+                  "# Mirror\n\n## A\n\n仓库修订文。\n")
+    before = (vault_dir / _MIRROR_REL).read_bytes()
+    out = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert out["closed"] == [rec["id"]]
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "merged"
+    assert (vault_dir / _MIRROR_REL).read_bytes() == before  # 零写
+
+
+def test_patrol_repo_pending_body_drift_not_hit_surfaces_candidate(
+        vault_dir, ledger_conn):
+    # 回流比对判别力钉（body-only 形态）：镜像正文与 revised 正文不符
+    # （人改写措辞）→ 不命中不自动关单；戳自洽 + section_current 不再命中
+    # → 哨兵候选浮出（② 路照旧——落地信号但修订被改写）。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current=_CUR_OLD,
+                            section_revised="仓库修订文。")
+    _write_mirror(vault_dir, _MIRROR_REL,
+                  "# Mirror\n\n## A\n\n仓库改写文。\n")
+    out = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert out["closed"] == []
+    assert [c["id"] for c in out["candidates"]] == [rec["id"]]
+    assert proposals.record(ledger_conn, rec["id"])["status"] == "repo_pending"
+
+
+def test_patrol_repo_pending_body_starting_with_subheading_not_stripped(
+        vault_dir, ledger_conn):
+    # 剥标题判别力钉：正文自身以子标题开头（### 级、归一后不等于 span 标题）
+    # → revised 首行标题形态**不**误剥（否则正文被截掉子标题行 → 假 miss）。
+    # 两侧同剥 span 标题行后整段正文比对 → 命中关单。
+    rec = _repo_pending_rec(ledger_conn, vault_dir, target=_MIRROR_REL,
+                            section_current="## A\n\n### A1\n\ndeep text.",
+                            section_revised="### A1\n\ndeep text.")
+    _write_mirror(vault_dir, _MIRROR_REL,
+                  "# Mirror\n\n## A\n\n### A1\n\ndeep text.\n")
+    out = _ex._patrol_repo_pending(ledger_conn, vault_dir)
+    assert out["closed"] == [rec["id"]]
 
 
 def test_patrol_repo_pending_sha_change_miss_surfaces_candidate(

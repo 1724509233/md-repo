@@ -24,8 +24,17 @@
 - **多命中 → Ambiguous**（宁可不换不可错换，§3.3）：``find_section_spans``
   返回全部命中（歧义检测用，非首命中即止）；``extract_unique_section`` 收敛
   为 唯一 SectionSpan / Ambiguous / None 三态。
-- **整换**：``replace_section`` 以 ``revised`` 整换 [标题行, 最后内容行]，
-  周围空行原样保留（逐字节钉可判定化，§3.3 拼接边界）。
+- **替换处理双形态**（2026-12-22 用户裁定，spec §3.3 修订记录）：
+  ``section_revised`` 契约 = 节**正文**，按设计不含标题行（目标节
+  ``section`` 字段已锁定标题，不冗余——实例 #138：无标题 revised 整换后
+  标题被吞）。``replace_section``：① revised 首行是标题行且
+  ``norm_heading_text`` 归一后等于 span 标题 → **整换** [标题行, 最后
+  内容行]（带标题旧载荷兼容，避免双标题）；② 否则（body-only）→ 保留
+  标题行 + 标题后紧邻空行结构，只把 [标题行之后…最后内容行] 换为
+  revised（revised 以空行开头则不另补空行；空/纯空白 → 只剩标题行）。
+  两形态周围空行（标题前/末行后）原样保留（逐字节钉可判定化，§3.3
+  拼接边界）。判形态单一源 = ``revised_carries_heading``（repo_pending
+  回流比对的剥标题分支同款——adopt 落什么，回流比什么）。
 
 行模型：``content.split("\n")`` / ``"\n".join(...)`` 严格互逆（行索引 0-based、
 含端点；尾换行表现为末尾空元素，恒在 span 外原样保留）。调用方应传
@@ -59,6 +68,22 @@ def norm_heading_text(raw: str) -> str:
     if m:
         text = m.group(2).strip()
     return text.rsplit(" > ", 1)[-1].strip()
+
+
+def revised_carries_heading(revised: str, heading: str) -> bool:
+    """revised 首行是否为标题行且归一后等于 ``heading``（形态判定单一源）。
+
+    2026-12-22 用户裁定（spec §3.3 修订记录）：``section_revised`` 契约 =
+    节正文（不含标题行）；带标题旧载荷（首行标题行）是兼容面。双消费方
+    共用本判定——``replace_section`` 的整换分支（带标题 → 整换避免双标题）
+    与 repo_pending 回流比对的剥标题分支（``_patrol_repo_pending``）：
+    adopt 落什么，回流比什么。归一比对用本模块 ``norm_heading_text``/
+    ``HEADING_RE``（机械精确，勿另写）；级别不同归一后相等 → 真（归一
+    收敛形态，非模糊）。正文自身携带的子标题（归一后不等于 heading）→
+    假（不误判——replace 走正文路、回流不剥，防截掉正文首行）。"""
+    lines = revised.split("\n")
+    return (bool(lines) and HEADING_RE.match(lines[0]) is not None
+            and norm_heading_text(lines[0]) == norm_heading_text(heading))
 
 
 @dataclass(frozen=True)
@@ -163,6 +188,17 @@ def section_text(content: str, span: SectionSpan) -> str:
     return "\n".join(lines[span.start:span.end + 1])
 
 
+def section_body_text(content: str, span: SectionSpan) -> str:
+    """节正文（不含标题行；首尾空行剥除——§3.3 span 纪律的正文面）。
+
+    = ``section_text`` 剥标题行 + 首尾空行剥除。消费方：repo_pending 回流
+    命中比对（2026-12-22 裁定：revised = 节正文 → 两侧剥标题后比正文，
+    ``_patrol_repo_pending``）。空节（仅标题行）→ 空串。调用方应传
+    ``normalize_doc`` 归一后的文本（与 ``section_text`` 同侧纪律）。"""
+    lines = content.split("\n")
+    return "\n".join(lines[span.start + 1:span.end + 1]).strip("\n")
+
+
 def prepare_errata_payload(vault_dir: Path, payload: dict) -> dict | str:
     """提案期服务端抽取 section_current——两通道共用的**单实现**（agent 工具
     ``propose_errata`` 与 MCP ``_mcp_propose`` errata 分支；spec 2026-12-09
@@ -225,10 +261,38 @@ def prepare_errata_payload(vault_dir: Path, payload: dict) -> dict | str:
 
 
 def replace_section(content: str, span: SectionSpan, revised: str) -> str:
-    """[标题行, 最后内容行] 整换为 ``revised``；周围空行原样保留。
+    """[标题行, 最后内容行] 替换——双形态（2026-12-22 用户裁定，§3.3 修订记录）。
 
-    逐字节契约（§3.3 拼接边界）：新文 = 原文以 revised 替换 span，其余字节
-    不变（含尾换行形态——split/join 严格互逆）。"""
+    契约面：``section_revised`` = 节**正文**，按设计不含标题行（目标节
+    ``section`` 字段已锁定标题，不冗余）。
+
+    - revised 首行是标题行且归一后等于 span 标题 → **整换**：[标题行,
+      最后内容行] 整体换为 revised（带标题旧载荷兼容，避免双标题——
+      ``revised_carries_heading`` 判定）。
+    - 否则（**body-only**）→ 保留标题行 + 标题后紧邻空行结构（span 内
+      标题行后、首内容行前的空行），只把 [标题行之后…最后内容行] 换为
+      revised；revised 以空行开头则其首空行充当分隔（原空行结构不另保留，
+      不另补空行）；revised 空/纯空白 → 只剩标题行（正文区整体塌缩）。
+
+    逐字节契约（§3.3 拼接边界，两形态同）：周围空行（标题前/最后内容行
+    后）原样保留，其余字节不变（含尾换行形态——split/join 严格互逆）。"""
     lines = content.split("\n")
-    return "\n".join(lines[:span.start] + revised.split("\n")
-                      + lines[span.end + 1:])
+    revised_lines = revised.split("\n")
+    # ① 带标题旧载荷兼容：首行标题行且归一后等于 span 标题 → 整换。
+    if revised_carries_heading(revised, span.heading):
+        return "\n".join(lines[:span.start] + revised_lines
+                          + lines[span.end + 1:])
+    # ② 空/纯空白 revised → 只剩标题行（正文区整体塌缩，周围空行原样）。
+    if not revised.strip():
+        return "\n".join(lines[:span.start + 1] + lines[span.end + 1:])
+    # ③ body-only：保留标题行 + 标题后紧邻空行结构，只换正文。
+    # 首内容行 = span 内标题行后第一个非空行；其前空行 = 空行结构（原样
+    # 保留）。revised 自身以空行开头 → 其首空行充当分隔，原空行结构不另
+    # 保留（不另补空行——避免双空行）。
+    first_content = span.start + 1
+    while first_content <= span.end and not lines[first_content].strip():
+        first_content += 1
+    head = lines[:span.start + 1]
+    if revised_lines[0].strip():
+        head += lines[span.start + 1:first_content]
+    return "\n".join(head + revised_lines + lines[span.end + 1:])

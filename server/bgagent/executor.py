@@ -108,7 +108,9 @@ from ..vault.db.relatedness import merge_edge, pair_ignored
 from ..vault.fs.vault_ops import atomic_write_bytes, safe_rel_path
 from ..vault.orchestration.errata_span import (Ambiguous,
                                                extract_unique_section,
-                                               normalize_doc, replace_section,
+                                               normalize_doc,
+                                               revised_carries_heading,
+                                               replace_section, section_body_text,
                                                section_text)
 
 logger = logging.getLogger("md-vault.bgagent")
@@ -399,9 +401,10 @@ def _merge_summary(conn: sqlite3.Connection, vault: Path, p: dict) -> None:
 # archive applier 单一源）→ 节级命中校验（section_current 仍唯一命中且现文
 # 未漂移？miss/多命中/漂移 → conflict 零写）→ TOCTOU 复核（声明值重算，循
 # archive.py rejected_toctou 先例）→ capture(op="update") pre-image →
-# replace_section 整节替换 → ledger.register 前置归因（batch_id=proposal:
-# <id>）→ atomic_write 全文 → finalize。宁可不换不可错换（§3.3）：任何校验
-# 失败 = 零写 + conflict，待人复审（re-adopt / reject / rebase，§3.6）。
+# replace_section 替换（2026-12-22 契约双形态：带标题整换 / body-only 保留
+# 标题行换正文——§3.3 修订记录）→ ledger.register 前置归因（batch_id=
+# proposal:<id>）→ atomic_write 全文 → finalize。宁可不换不可错换（§3.3）：
+# 任何校验失败 = 零写 + conflict，待人复审（re-adopt / reject / rebase，§3.6）。
 
 def _mirror_by_pin(rel: str, vault: Path) -> str | None:
     """Pin-subtree mirror detection (spec §2-4 first member — 机械且权威):
@@ -446,8 +449,11 @@ def _apply_errata(conn: sqlite3.Connection, vault: Path, p: dict) -> str:
     to (two-stage mapping, §3.6):
 
     - ``merged`` — native hit: section_current still uniquely matches the
-      document, the file is stable (TOCTOU clean), the section replaced
-      whole [标题行, 最后命中行] (surrounding blanks preserved, §3.3).
+      document, the file is stable (TOCTOU clean), the section replaced per
+      the 2026-12-22 contract (spec §3.3 revision note): heading-carrying
+      revised → whole [标题行, 最后命中行] swap; body-only revised (the
+      contract form — no heading line) → heading line + adjacent blank
+      structure kept, body replaced (surrounding blanks preserved, §3.3).
       (applied merged into merged — spec 2026-12-11 §3.6 shared landed
       terminal.) Write sequence = snapshot pre-image (op="update" —
       direct edit modifies an EXISTING doc) → register-before-write
@@ -728,12 +734,23 @@ def _patrol_repo_pending(conn: sqlite3.Connection, vault: Path,
             # 走账龄路）。
             if isinstance(section_revised, str) and section_revised.strip():
                 hit = extract_unique_section(normalized, section)
-                # 命中判定与 §3.3 span 纪律对齐：节文（周围空行不入 span）
-                # == 修订文归一后剥首尾空行（revised 自带尾换行是其自身
-                # 空行约定，裁决 7 同侧语义）。
-                if (hit is not None and not isinstance(hit, Ambiguous)
-                        and section_text(normalized, hit)
-                        == normalize_doc(section_revised).strip("\n")):
+                # 命中判定（2026-12-22 用户裁定：revised = 节正文、不含
+                # 标题行——spec §3.3 修订记录）：两侧剥标题行后比正文——
+                # 节侧机械剥标题行（section_body_text；周围空行剥除参与
+                # 匹配，§3.3 span 纪律）；revised 侧仅当首行是标题行且归一
+                # 后等于 span 标题才剥标题行（带标题旧载荷兼容——与
+                # replace_section 整换分支同一判定 revised_carries_heading，
+                # adopt 落什么回流比什么；正文自身子标题不误剥）。旧比对
+                # （节文含标题行 == revised 归一）对 body-only revised 永不
+                # 命中 → repo_pending 永不自动关单，缺陷在此闭合。
+                rev_body = None
+                if hit is not None and not isinstance(hit, Ambiguous):
+                    rev = normalize_doc(section_revised)
+                    if revised_carries_heading(rev, hit.heading):
+                        rev = "\n".join(rev.split("\n")[1:])
+                    rev_body = rev.strip("\n")
+                if (rev_body is not None
+                        and section_body_text(normalized, hit) == rev_body):
                     try:
                         advance(conn, vault, rec_id, "merged",
                                 actor="executor")

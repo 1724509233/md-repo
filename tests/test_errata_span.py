@@ -4,7 +4,8 @@
 Ambiguous / 未找到 → None / 标题级别漂移（## A→### A）→ None / 归一单一源
 （core.text.normalize_text，archive 再导出同体——禁另写）/ replace_section
 逐字节（新文 = 原文以 revised 替换 span，周围空行原样保留）/ 节首尾空行
-span 级收敛（剥除参与匹配，替换时不吃掉）。
+span 级收敛（剥除参与匹配，替换时不吃掉）/ 替换处理契约（2026-12-22 用户
+裁定：revised = 节正文——body-only 保留标题行换正文，带标题旧载荷整换）。
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ from server.vault.orchestration.errata_span import (
     find_section_spans,
     normalize_doc,
     replace_section,
+    revised_carries_heading,
+    section_body_text,
     section_text,
 )
 
@@ -171,6 +174,102 @@ def test_replace_then_find_roundtrip():
     span = extract_unique_section(out, "## A")
     assert isinstance(span, SectionSpan)
     assert section_text(out, span) == "## A\n\nfixed"
+
+
+# ── 替换处理契约（2026-12-22 用户裁定，spec §3.3 修订记录） ───────────────
+#
+# 裁定：section_revised = 节**正文**，按设计不含标题行（目标节 section 字段
+# 已锁定标题，不冗余）。实例 = 提案 #138：无标题 revised 整换后「## 索引」
+# 被吞。替换语义双形态：① revised 首行是标题行且归一后等于 span 标题 →
+# 维持整换（带标题旧载荷兼容，避免双标题）；② 否则保留标题行 + 标题后紧邻
+# 空行结构，只换正文（revised 以空行开头则不另补空行；空/纯空白 → 只剩标题
+# 行）。周围空行纪律不变（§3.3 逐字节契约）。
+
+
+def test_replace_section_body_only_revised_keeps_heading_and_blank_structure():
+    # ① body-only revised → 标题保留 + 正文替换 + 标题后空行结构保留
+    # （#138 教训：整换把无标题 revised 的标题行一起吞掉）。
+    span = extract_unique_section(DOC, "## A")
+    out = replace_section(DOC, span, "foo v2\nbar v2\nbaz")
+    # 逐字节独立推导：lines[:标题后空行止] + 标题 + 原空行结构 + revised +
+    # 周围空行（line 6 起）原样。
+    assert out == "# T\n\n## A\n\nfoo v2\nbar v2\nbaz\n\n## B\n\ntail\n"
+    assert out.count("## A") == 1  # 标题恰一：不吞不双
+    # 替换后节仍唯一命中（可标识性不变——后续提案/巡检的锚）。
+    span2 = extract_unique_section(out, "## A")
+    assert isinstance(span2, SectionSpan)
+    assert section_text(out, span2) == "## A\n\nfoo v2\nbar v2\nbaz"
+
+
+def test_replace_section_body_only_revised_leading_blank_no_extra_blank():
+    # （revised 以空行开头则不另补空行）：revised 自带的首空行充当标题/正文
+    # 分隔——原空行结构不再另保留（避免双空行）。
+    span = extract_unique_section(DOC, "## A")
+    out = replace_section(DOC, span, "\nfoo v2\nbar v2")
+    assert out == "# T\n\n## A\n\nfoo v2\nbar v2\n\n## B\n\ntail\n"
+
+
+def test_replace_section_heading_carrying_revised_whole_swap_single_heading():
+    # ② 带标题 revised（首行标题行、归一后等于 span 标题）→ 维持整换：
+    # 单标题不双换（旧载荷兼容——标题行本身被 revised 取代）。
+    span = extract_unique_section(DOC, "## A")
+    out = replace_section(DOC, span, "## A\n\nfoo v2\nbar v2")
+    assert out == "# T\n\n## A\n\nfoo v2\nbar v2\n\n## B\n\ntail\n"
+    assert out.count("## A") == 1
+
+
+def test_replace_section_empty_section_empty_revised_leaves_heading_only():
+    # ③ 空节（仅标题行）+ revised 空串 → 只剩标题行（正文区整体塌缩；
+    # 周围空行原样保留——§3.3）。纯空白 revised 同形态。
+    doc = "# T\n\n## A\n\n## B\n\ntail\n"
+    span = extract_unique_section(doc, "## A")
+    assert (span.start, span.end) == (2, 2)  # 空节 = 标题行本身
+    assert replace_section(doc, span, "") == doc
+    assert replace_section(doc, span, "   \n  ") == doc
+
+
+def test_replace_section_body_only_preserves_multi_blank_head_structure():
+    # 标题后紧邻空行结构 = span 内标题行后全部空行（多行空行原样保留——
+    # 结构不动，只换正文）。
+    doc = "## A\n\n\nfoo\nbar\n\n## B\n"
+    span = extract_unique_section(doc, "## A")
+    out = replace_section(doc, span, "baz")
+    assert out == "## A\n\n\nbaz\n\n## B\n"
+
+
+def test_revised_carries_heading_single_source_judgement():
+    # 形态判定单一源（replace_section 整换分支 + 巡检剥标题分支共用——
+    # adopt 落什么回流比什么）：
+    assert revised_carries_heading("## A\n\nbody", "## A") is True
+    # 带标题但文本不同 → 假（正文面——不误判整换/不误剥）。
+    assert revised_carries_heading("## B\n\nbody", "## A") is False
+    # 带标题级别不同（归一剥级别 → 相等）→ 真（norm_heading_text 机械
+    # 精确收敛形态，非模糊——勿另写归一的证据）。
+    assert revised_carries_heading("### A\nbody", "## A") is True
+    # 裸文本/面包屑节标识（归一收敛最深段）→ 标题行形态照判。
+    assert revised_carries_heading("## A\nbody", "T > A") is True
+    # body-only（首行非标题）→ 假。
+    assert revised_carries_heading("body", "## A") is False
+    # 正文自身以子标题开头（归一后不等）→ 假（回流不误剥——防截正文首行）。
+    assert revised_carries_heading("### A1\n\ndeep", "## A") is False
+    # 空串/首行空行 → 假（revised 契约面：首行 = 物理首行）。
+    assert revised_carries_heading("", "## A") is False
+    assert revised_carries_heading("\n## A\nbody", "## A") is False
+
+
+def test_section_body_text_strips_heading_and_surrounding_blanks():
+    # 正文面（section_text 剥标题行 + 首尾空行剥除——回流比对的节侧）：
+    span = extract_unique_section(DOC, "## A")
+    assert section_body_text(DOC, span) == "foo\nbar"
+    # 空节（仅标题行）→ 空串。
+    doc = "## A\n## B\n"
+    assert section_body_text(
+        doc, SectionSpan(start=0, end=0, heading="## A")) == ""
+    # 标题后多行空行剥除参与比对（§3.3 span 纪律的正文面——空行形态不同
+    # 的同一节正文收敛同串）。
+    doc2 = "## A\n\n\nfoo\nbar\n\n## B\n"
+    span2 = extract_unique_section(doc2, "## A")
+    assert section_body_text(doc2, span2) == "foo\nbar"
 
 
 # ── 归一单一源（委托 core.text，archive 再导出同体）──────────────────────
