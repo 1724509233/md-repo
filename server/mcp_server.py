@@ -40,6 +40,8 @@ fts_syntax_error = SearchDocsTool.fts_syntax_error
 invalid_recall_tier = SearchDocsTool.invalid_recall_tier
 related_no_file = GetRelatedDocsTool.related_no_file
 related_no_links = GetRelatedDocsTool.related_no_links
+# Two-layer output 唯一构建源（与 agent 工具 _execute 共用，防文案漂移）。
+format_two_layer = GetRelatedDocsTool.format_two_layer
 
 
 def _resolve_mcp_auth(env_token: str, config_token: str) -> bool:
@@ -674,42 +676,33 @@ def main():
                            include_invalidated=include_invalidated)
     
     @mcp.tool()
-    async def get_related_docs(path: str, hops: int = 1) -> str:
-        """Get documents related to the given document via wikilinks, tags, or frontmatter related field, plus machine-suggested relations the agent discovered (via relatedness)."""
+    async def get_related_docs(path: str, hops: int = 1,
+                               direction: str | None = None,
+                               types: str | None = None) -> str:
+        """Get documents related to the given document via wikilinks, tags, or frontmatter related field, plus machine-suggested relations the agent discovered (via relatedness). direction: "in" = documents that link TO this one (backlinks), "out" = documents this one links to, omit or "none" = both directions (default); machine suggestions are unordered pairs and always returned regardless of direction. types: comma-separated subset of wikilink, tag, related, relatedness (relatedness = the machine-suggestion layer), omit or "none" = all types (default)."""
+        from server.agent.tools.get_related_docs import parse_related_filters
         from server.vault.db.conn import get_ledger_conn
         from server.vault.db.graph_sql import graph_get_related_with_machine
         # Validate first (spec 2026-11-18 §2.3, closing the path-sanitizing
         # gap): MCP_POLICY runs L1 schema + L2 boundary + the privacy read
         # refusal (INVISIBLE_MSG) before anything touches the graph.
-        error = validate_tool_call("get_related_docs", {"path": path}, MCP_POLICY)
+        error = validate_tool_call("get_related_docs", {"path": path, "direction": direction, "types": types}, MCP_POLICY)
         if error:
             return error
+        direction, types, err = parse_related_filters(direction, types)
+        if err:
+            return err
         fp = vault_dir / path
         if not fp.is_file():
             return related_no_file(path)
         results = graph_get_related_with_machine(
             db_conn, get_ledger_conn(), vault_dir, path, hops=hops,
-            privacy_dirs=privacy.dirs)
+            privacy_dirs=privacy.dirs, direction=direction, types=types)
         if not results:
             return related_no_links(path)
-        # Two-layer output (spec §6.3-②): the user's own links first, the
-        # machine-suggestion layer after (layer order = demotion).
-        user = [r for r in results if r["layer"] == "user"]
-        machine = [r for r in results if r["layer"] == "machine"]
-        lines: list[str] = []
-        if user:
-            lines.append("Your links:")
-            lines += [f"  {r['path']} (via {r['type']}, score {r['score']:.2f})"
-                      for r in user]
-        if machine:
-            lines.append("Machine suggestions (via relatedness — agent-discovered, "
-                         "not yet in the document):")
-            lines += [
-                f"  {r['path']} (basis: {r['basis']})" if r["basis"]
-                else f"  {r['path']}"
-                for r in machine
-            ]
-        return f"Related documents for {path}:\n" + "\n".join(lines)
+        # Two-layer output via the shared formatter (唯一构建源 — agent 工具
+        # _execute 同款, 防文案漂移; spec §6.3-② layer order = demotion).
+        return format_two_layer(path, results)
     
     @mcp.tool()
     async def read_doc(path: str, include_invalidated: bool = False) -> str:

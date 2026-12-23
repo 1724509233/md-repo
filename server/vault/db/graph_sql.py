@@ -222,13 +222,25 @@ def _record(best: dict, name: str, via: str, relations: int) -> None:
 
 
 def graph_get_related(conn: sqlite3.Connection, path: str, hops: int = 1,
-                      privacy_dirs: tuple[str, ...] = ()) -> list[dict]:
+                      privacy_dirs: tuple[str, ...] = (),
+                      direction: str | None = None) -> list[dict]:
     """Get related documents within N hops (capped at 3), with relevance scores.
 
     ``privacy_dirs`` (spec 2026-11-18 §2.3): privacy-hit neighbours are
     NEITHER recorded NOR pushed into the BFS frontier — a privacy middle
     node can never relay a result (indirect leak blocked); empty =
     untouched (§4-1).
+
+    ``direction`` (user ruling 2026-12-23): narrows the doc↔doc expansion —
+    ``"out"`` = only edges leaving a frontier doc, ``"in"`` = only edges
+    arriving at it (the backlink side, ``graph_get_backlinks`` semantics with
+    the same scoring/privacy mechanics); ``None`` (default) = both directions,
+    byte-identical to the legacy query. The tag-hub expansion below is an
+    OUTBOUND act of the frontier doc: it runs for None/"out" and is SKIPPED
+    for "in" (a co-tagged doc does not reference the frontier doc). Scoring,
+    privacy skip and frontier mechanics are unchanged — direction only
+    narrows the edge set explored. An unknown value raises (the tool face
+    validates before calling; the graph face never silently swallows).
 
     The BFS frontier holds ``(doc_name, depth)`` where depth is the doc-step
     level from the start doc (start = depth 0). Each hop expands a frontier
@@ -251,6 +263,41 @@ def graph_get_related(conn: sqlite3.Connection, path: str, hops: int = 1,
     hops = min(hops, 3)
     if hops < 1:
         return []
+    if direction is not None and direction not in ("in", "out"):
+        raise ValueError(f"unknown direction: {direction!r}")
+
+    # Edge set per direction (user ruling 2026-12-23): None = both directions
+    # (the legacy UNION), "out" = src-side only, "in" = dst-side only. The
+    # direction filter lives in the QUERY face (not a post-filter on mixed
+    # rows): _record keeps one best entry per path and drops direction, so a
+    # post-filter would lose the mutual-link case (A↔B must appear under both
+    # in and out) — see tests/test_related_filters.py.
+    if direction == "out":
+        neighbor_sql = """
+            SELECT dst.name, ed.type FROM edges ed
+            JOIN entities src ON src.id = ed.src_id
+            JOIN entities dst ON dst.id = ed.dst_id
+            WHERE src.name = ? AND src.type = 'doc' AND dst.type = 'doc'
+        """
+    elif direction == "in":
+        neighbor_sql = """
+            SELECT src.name, ed.type FROM edges ed
+            JOIN entities src ON src.id = ed.src_id
+            JOIN entities dst ON dst.id = ed.dst_id
+            WHERE dst.name = ? AND dst.type = 'doc' AND src.type = 'doc'
+        """
+    else:
+        neighbor_sql = """
+            SELECT dst.name, ed.type FROM edges ed
+            JOIN entities src ON src.id = ed.src_id
+            JOIN entities dst ON dst.id = ed.dst_id
+            WHERE src.name = ? AND src.type = 'doc' AND dst.type = 'doc'
+            UNION
+            SELECT src.name, ed.type FROM edges ed
+            JOIN entities src ON src.id = ed.src_id
+            JOIN entities dst ON dst.id = ed.dst_id
+            WHERE dst.name = ? AND dst.type = 'doc' AND src.type = 'doc'
+        """
 
     best: dict[str, dict] = {}
     seen: set[str] = {path}
@@ -262,20 +309,10 @@ def graph_get_related(conn: sqlite3.Connection, path: str, hops: int = 1,
         for doc, depth in frontier:
             rel = depth + 1
 
-            # Direct doc neighbours (doc→doc), both directions.
+            # Direct doc neighbours (doc→doc); direction narrows the UNION.
             rows = conn.execute(
-                """
-                SELECT dst.name, ed.type FROM edges ed
-                JOIN entities src ON src.id = ed.src_id
-                JOIN entities dst ON dst.id = ed.dst_id
-                WHERE src.name = ? AND src.type = 'doc' AND dst.type = 'doc'
-                UNION
-                SELECT src.name, ed.type FROM edges ed
-                JOIN entities src ON src.id = ed.src_id
-                JOIN entities dst ON dst.id = ed.dst_id
-                WHERE dst.name = ? AND dst.type = 'doc' AND src.type = 'doc'
-                """,
-                (doc, doc),
+                neighbor_sql,
+                (doc, doc) if direction is None else (doc,),
             ).fetchall()
             for neighbor, etype in rows:
                 if neighbor == path:
@@ -288,8 +325,10 @@ def graph_get_related(conn: sqlite3.Connection, path: str, hops: int = 1,
                 _record(best, neighbor, etype, rel)
 
             # Docs sharing a tag: doc→tag of this doc, then every other doc
-            # with an edge to one of those tags (via "tag").
-            tag_names = [
+            # with an edge to one of those tags (via "tag"). Outbound act of
+            # the frontier doc — skipped for direction="in" (a co-tagged doc
+            # does not reference the frontier doc).
+            tag_names = [] if direction == "in" else [
                 r[0]
                 for r in conn.execute(
                     """
@@ -378,6 +417,8 @@ def graph_get_related_with_machine(
     path: str,
     hops: int = 1,
     privacy_dirs: tuple[str, ...] = (),
+    direction: str | None = None,
+    types: frozenset[str] | None = None,
 ) -> list[dict]:
     """Two-layer related-docs output (v2b②, spec §6 — 裁决 D16).
 
@@ -386,6 +427,19 @@ def graph_get_related_with_machine(
     Layer 2 (machine): the agent's discovery ledger (``relatedness``,
     ledger.db) — live edges where ``path`` is an endpoint, marked
     ``via relatedness``.
+
+    ``direction`` / ``types`` (user ruling 2026-12-23 — tool-face display
+    filters; the console doc face passes neither, output byte-identical):
+    ``direction`` narrows the user layer's edge expansion (see
+    :func:`graph_get_related`); the machine layer is UNORDERED pairs —
+    direction does not apply to it and its rows are ALWAYS returned.
+    ``types`` (a validated non-empty set upstream) post-filters the combined
+    rows by their ``type`` field — ``"relatedness"`` selects the machine
+    layer, the user types (wikilink/tag/related) select the user layer.
+    D20 dedup runs against the FULL user layer BEFORE the types filter
+    (adoption into content is a fact independent of display filters — a
+    drained suggestion stays drained even when its user-layer row is
+    filtered out of view). Both default None = byte-identical legacy output.
 
     Machine-layer rules:
 
@@ -413,8 +467,17 @@ def graph_get_related_with_machine(
     §6.4) and a 0.0 score (the machine layer has no relevance score —
     its order is the demotion order).
     """
-    user = graph_get_related(conn, path, hops=hops, privacy_dirs=privacy_dirs)
-    user_pairs = {frozenset((path, r["path"])) for r in user}
+    # D20 dedup pairs come from the FULL user layer (direction=None): adoption
+    # into content is a fact independent of the display direction filter — a
+    # drained suggestion stays drained even when its user-layer row sits
+    # outside the requested direction (else the machine layer would surface a
+    # "not yet in the document" row for a pair the content already carries).
+    # direction=None reuses this single BFS for display (zero overhead,
+    # byte-identical to the legacy call).
+    user_full = graph_get_related(conn, path, hops=hops, privacy_dirs=privacy_dirs)
+    user_pairs = {frozenset((path, r["path"])) for r in user_full}
+    user = user_full if direction is None else graph_get_related(
+        conn, path, hops=hops, privacy_dirs=privacy_dirs, direction=direction)
 
     machine: list[dict] = []
     if ledger_conn is not None:
@@ -447,6 +510,11 @@ def graph_get_related_with_machine(
     for r in machine:
         r.pop("_derived", None)
         out.append(r)
+    if types:
+        # Post-filter on the combined rows (row data already carries type);
+        # runs AFTER D20 dedup (see above) — empty set never reaches here
+        # (the tool faces error on garbage and normalize "" → None).
+        out = [r for r in out if r["type"] in types]
     return out
 
 
