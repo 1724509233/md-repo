@@ -84,7 +84,6 @@ const state = reactive({
   ppReject: null,         // 提案页驳回浮层旗标（选中提案的 id；Task 5）
   ppTrail: false,         // 提案详情「变更轨迹」折叠展开旗标（Task 5）
   ppSrcOverlay: false,    // 来源列浮层旗标（1024–1279 档，Task 6 写入）
-  ppAskId: null,          // 问管家共审上下文提案 id（Task 7 写入 chat 投递）
   aiPrefillText: '',      // 问管家模版句注入（Task 7；seq 驱动重复触发）
   aiPrefillSeq: 0,
   chatPinned: false,      // 沉浸式壳 W5（T7，spec §4A）：聊天面板图钉态——false=右缘 .chatwin 浮窗 /
@@ -258,15 +257,29 @@ function propHashId() {
   const raw = location.hash.startsWith('#prop/') ? location.hash.slice(6) : ''
   return /^\d+$/.test(raw) ? Number(raw) : null
 }
-// 问管家（spec 2026-11-25 §6）：旗标+模版句注入 AI 输入框（不自动发送）；发送成功由
-// AIChatPanel emit('askConsumed') 清 ppAskId——共审 reminder 只随下一次投递带一次。
+// 问管家（spec 2026-11-25 §6 + 2026-12-22 持久共审拍板）：钮只注入模版句进 AI 输入框
+//（不自动发送）；注入不再依赖它——共审上下文派生自 ppId（ppAskCtx），提案页在场每次投递自带。
 function onProposalAsk(ev) {
   if (!ev || ev.id === undefined || ev.id === null) return
-  state.ppAskId = ev.id
   state.aiPrefillText = ev.prefill
   state.aiPrefillSeq++
   if (!state.aiOpen) toggleAI(true)
 }
+// 持久共审上下文（2026-12-22 用户拍板，Bug 2）：派生自 ppId（hash 单点写）——不另立状态源。
+// 提案页在场且选中提案 → 即当前 ppId（切换提案随之变）；离开提案页/取消选中（pick null）经
+// view 门失效。关 AI 面板不清（提案页还在场，共审继续）；服务端 last_injected 去重照旧。
+const ppAskCtx = computed(() => (state.view === 'proposals' && state.ppId) ? state.ppId : '')
+// 共审头部标识（2026-12-23 用户反馈，Bug 2 追加）：共审生效时聊天面板头部以提案标识
+// 取代文档路径胶囊。派生自既有 memoryProposals 数据面（pollMemory 轮询面）——不另立
+// 状态源、不在组件内拉取（免切换时序/旧标题残留）；short_title = display_title 三级链
+//（title → justification 首行 → 类型，共审 reminder 同款口径）；列表未跟上（首 poll 未回/
+// 新提案未入列）→ 纯 id 标识兜底，列表回来后自动补全。
+const ppAskLabel = computed(() => {
+  if (!ppAskCtx.value) return ''
+  const p = (state.memoryProposals || []).find((x) => x && x.id === ppAskCtx.value)
+  const t = p ? String(p.short_title || '').trim() : ''
+  return '共审 #' + ppAskCtx.value + (t ? ' · ' + t : '')
+})
 function openTrashFace() {
   activePanel.value = 'trash'
   // 桌面 rail 退役（T3）：抽屉是唯一入口，Home 卡「回收站」同开抽屉（移动 drawer 恒 null 零触达）
@@ -1128,12 +1141,12 @@ export function createApp() {
       watch(() => state.aiOpen, (v) => {
         if (v && isDesktop.value && window.innerWidth < 1280 && state.ppSrcOverlay) state.ppSrcOverlay = false
       })
-      // 离页/面板收口（2026-11-26 终审 S2/S3）：提案页浮层旗标不跨页残留（doc 面首个 Esc
-      // 不吃「隐形层」）；问管家旗标未被投递消费即随面板关闭作废（reminder 只随一次真实投递）。
+      // 离页收口（2026-11-26 终审 S2/S3）：提案页浮层旗标不跨页残留（doc 面首个 Esc
+      // 不吃「隐形层」）。持久共审（2026-12-22 用户拍板）：共审上下文派生自 ppId + view 门
+      // （ppAskCtx）——关 AI 面板不清（提案页还在场，共审继续）；离提案页经 view 门自然失效。
       watch(() => state.view, (v) => {
         if (v !== 'proposals') { state.ppSrcOverlay = false; state.ppFilter = false; state.ppHelp = false }
       })
-      watch(() => state.aiOpen, (open) => { if (!open) state.ppAskId = null })
 
       // 跨断点双旗标迁移（Review Focus 2）：state.drawer 桌面唯一源、移动旗标另路——
       // 两路各归各家，resize 跨断点不得出现两面板同开或全死。isDesktop 由 matchMedia 驱动，
@@ -1512,7 +1525,7 @@ export function createApp() {
         onFabPick, fabBadges,
         onRunDone, onPeekPick, toggleChatPin,
         openDocFace, badgeParts, trashCount, openMonitorPage, exitMonitorPage, openSettingsPage, onSettingsClosed, pollMemory,
-        goHome, openTrashFace, openProposals, onProposalsPick, onProposalAsk,
+        goHome, openTrashFace, openProposals, onProposalsPick, onProposalAsk, ppAskCtx, ppAskLabel,
         searchDrawerTouchStart, searchDrawerTouchMove, searchDrawerTouchEnd,
         loadDocs, openDoc, saveWithRetry, downloadDoc, setMode,
         handleToolResult, startNewSession, toggleAI, requestAIClose, renderMarkdown, onSwitchSession, onSessionActive,
@@ -1790,10 +1803,10 @@ export function createApp() {
             :class="{ open: state.aiOpen, chatwin: isDesktop && !state.chatPinned, 'chat-slot': isDesktop && state.chatPinned, 'ct-morph': state.aiMorph === 'forward', 'ct-out': state.aiMorph === 'reverse' }">
             <AIChatPanel v-show="state.aiOpen" ref="aiChatRef"
               :doc-path="state.currentPath || ''" :session-id="state.sessionId" :chat-pinned="state.chatPinned"
-              :ask-id="state.ppAskId || ''" :prefill-text="state.aiPrefillText" :prefill-seq="state.aiPrefillSeq"
+              :ask-id="ppAskCtx" :ask-label="ppAskLabel" :prefill-text="state.aiPrefillText" :prefill-seq="state.aiPrefillSeq"
               @tool-result="handleToolResult" @new-session="startNewSession"
               @switchSession="onSwitchSession" @sessionActive="onSessionActive" @runDone="onRunDone"
-              @togglePin="toggleChatPin" @ask-consumed="state.ppAskId = null" @close="requestAIClose('user')" />
+              @togglePin="toggleChatPin" @close="requestAIClose('user')" />
           </div>
         </div>
 

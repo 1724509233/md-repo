@@ -53,15 +53,19 @@ export const AIChatPanel = {
     docPath: { type: String, default: '' },
     sessionId: { type: String, default: '' },
     chatPinned: { type: Boolean, default: false },  // 图钉态（app 单一写面：翻转经 emit('togglePin') 上抛）
-    // 问管家共审（spec 2026-11-25 §6）：askId=共审中的提案记录 id（app 旗标透传）；
+    // 持久共审（spec 2026-11-25 §6 + 2026-12-22 用户拍板 Bug 2）：askId=共审中的提案记录 id
+    //（app ppAskCtx 派生值：提案页在场且选中 = 当前 ppId——持久、每次投递都带，非一次性旗标）；
+    // askLabel=共审头部标识文本（app ppAskLabel 派生值：共审 #<id> · <短题>——共审生效时
+    // 头部取代文档路径胶囊，失效回文档口径）；
     // prefillText/prefillSeq=模版句注入对（seq 驱动——同句重复点击也要触发）
     askId: { type: [String, Number], default: '' },
+    askLabel: { type: String, default: '' },
     prefillText: { type: String, default: '' },
     prefillSeq: { type: Number, default: 0 }
     // 恢复载荷 prop 已退役（spec 2026-11-20 §5/§7）：恢复统一归 stream 快照订阅
     // （snapshot 帧 → chatRestore 前缀渲染管线），app 层不再「先取数后原子换」喂入
   },
-  emits: ['toolResult', 'newSession', 'switchSession', 'sessionActive', 'runDone', 'togglePin', 'askConsumed'],
+  emits: ['toolResult', 'newSession', 'switchSession', 'sessionActive', 'runDone', 'togglePin'],
   directives: { codehl },
   setup(props, { emit }) {
     const ICONS_LOCAL = ICONS
@@ -485,7 +489,8 @@ export const AIChatPanel = {
           console.error('[ai-chat] submit →', resp.status)
           if (!inputText.value.trim()) inputText.value = text
         } else {
-          if (props.askId) emit('askConsumed')   // 发送成功 → app 清 ppAskId 旗标（共审只带一次）
+          // 持久共审（2026-12-22 用户拍板）：投递成功后不做一次性清除——共审上下文
+          // 派生自 ppId（ppAskCtx），提案页在场每次投递都带；失效归 view 门（离页/取消选中）
           // 投递成功（202）→ app 层第三写点落存储（2026-11-21 F5 断订阅流修复）：
           // 新开页面的会话里首发消息不 emit 则存储不落，F5 恢复回旧 sid/空态 → 面板空白
           emit('sessionActive', props.sessionId)
@@ -849,9 +854,10 @@ export const AIChatPanel = {
   },
   template: `
     <div class="flex flex-col h-full">
-      <!-- 头部 v2：左展示层（品牌 + 标题/文档路径/状态）/ 右操作层（自动批准 · 新会话 · 历史 · 关闭）。
+      <!-- 头部 v2：左展示层（品牌 + 标题/文档路径或共审标识/状态）/ 右操作层（自动批准 · 新会话 · 历史 · 关闭）。
            设计稿：design/ai-panel-header-v2.html（2026-11-07 评审定稿）。
            死胶囊「当前文档」降为只读路径指示（形态 A）：title=全路径、无文档整块隐藏、无点击无 hover 变色；
+           共审标识胶囊（2026-12-23 用户反馈）：共审生效时取代文档路径胶囊（同 .ai-doc 口径、图标=审阅类）；
            自动批准图标化：30px icon 按钮与新会话/关闭同规格，状态只由颜色表达、几何零变化；
            token 条整行并入头部底缘 2px hairline（恒在，宽度=用量，数字进 tooltip） -->
       <div class="ai-head">
@@ -872,7 +878,13 @@ export const AIChatPanel = {
           <template v-else>
             <div class="ai-line1">
               <span class="ai-title">AI管家</span>
-              <span v-if="docPath" class="ai-doc" :title="docPath">
+              <!-- 共审标识（2026-12-23 用户反馈）：共审生效时取代文档路径胶囊——同 .ai-doc/.ai-doc-path
+                   截断/样式口径；图标=审阅类（ICONS.approve 勾方框，区别于文档字形）；失效回文档路径照旧 -->
+              <span v-if="askId && askLabel" class="ai-doc" :title="askLabel">
+                <span v-html="ICONS_LOCAL.approve"></span>
+                <span class="ai-doc-path">{{ askLabel }}</span>
+              </span>
+              <span v-else-if="docPath" class="ai-doc" :title="docPath">
                 <svg aria-hidden="true" class="icon icon-xs" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
                 <span class="ai-doc-path">{{ docPath }}</span>
               </span>

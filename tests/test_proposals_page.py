@@ -231,7 +231,7 @@ def test_ztable_lists_capsule_band():
 def test_detail_and_overlay_flags():
     """浮层旗标命名钉死（Task 6/7 按此消费）+ Esc 链补层（ppReject 最高、ppFilter 在页面层之上）。"""
     app = _app()
-    for flag in ("ppFilter", "ppReject", "ppTrail", "ppSrcOverlay", "ppAskId"):
+    for flag in ("ppFilter", "ppReject", "ppTrail", "ppSrcOverlay"):
         assert f"state.{flag}" in app or flag in app, f"state.{flag} 未就位"
     shell = (JS / "utils" / "shellState.js").read_text(encoding="utf-8")
     assert "'ppReject'" in shell and "'ppFilter'" in shell
@@ -301,8 +301,10 @@ def test_source_three_layers():
 
 
 def test_ask_butler_wiring():
-    """问管家（spec §6，Task 7）：钮启用 → 模版句预填（不自动发送）→
-    下一次投递带 proposal_id 且不带 doc_path（前端互斥也成立）→ 发送成功清旗标。"""
+    """问管家 + 持久共审（spec §6，Task 7 + 2026-12-22 用户拍板 Bug 2）：钮只负责
+    模版句预填（不自动发送）；共审上下文派生自 ppId（ppAskCtx）——提案页在场且选中时
+    每次投递带 proposal_id 且不带 doc_path（前端互斥也成立），切换提案随之变，
+    失效归 view 门（离提案页/取消选中）；一次性旗标 ppAskId 退役。"""
     page = _comp("ProposalsPage.js")
     assert "buildAskPrefill" in page
     assert "emit('ask'" in page
@@ -310,14 +312,39 @@ def test_ask_butler_wiring():
     api = (TPL / "js" / "api.js").read_text(encoding="utf-8")
     assert "proposal_id" in api
     ai = _comp("AIChatPanel.js")
-    assert "proposalId" in ai and "askConsumed" in ai  # opts 透传路活（终审 S4：禁死选项）
+    assert "proposalId" in ai  # opts 透传路活（终审 S4：禁死选项）
+    assert "askConsumed" not in ai  # 一次性清除机制退役（持久共审）
     for ln in ai.splitlines():
         assert not (("proposal_id" in ln or "proposalId" in ln) and "doc_path" in ln), \
             "提案戳与文档上下文不得同构造行（互斥红线）"
     assert "focus({ preventScroll: true })" in ai or "focus({preventScroll:true})" in ai
     app = _app()
-    assert "ppAskId" in app and "aiPrefillSeq" in app
-    assert "ask-consumed" in app
+    # 持久共审上下文：派生自 ppId + view 门（不另立状态源）；一次性旗标与 askConsumed 清点位退役
+    assert "state.view === 'proposals' && state.ppId" in app, "ppAskCtx 派生判据缺（view 门承重）"
+    assert ':ask-id="ppAskCtx"' in app, "AIChatPanel ask-id 须绑派生值"
+    assert "ppAskId" not in app, "一次性共审旗标 ppAskId 须退役"
+    assert "ask-consumed" not in app
+    assert "aiPrefillSeq" in app  # 预填流保留（问管家钮仍注入模版句）
+
+
+def test_review_header_identity():
+    """共审头部标识（2026-12-23 用户反馈，Bug 2 追加）：共审生效时聊天面板头部展示
+    提案标识（共审 #<id> · <短题>）取代文档路径胶囊；失效回文档路径照旧。纯展示层——
+    数据派生自既有 memoryProposals 面（pollMemory 轮询，不另立状态源、不在组件内
+    拉取）；sendChat 互斥逻辑不动（钉在 test_ask_butler_wiring）。"""
+    app = _app()
+    # 派生单源：ppAskCtx 门 + memoryProposals 的 short_title（display_title 三级链）
+    assert "const ppAskLabel = computed(" in app
+    assert "state.memoryProposals" in app and "p.short_title" in app
+    assert "'共审 #'" in app  # 标识形态：共审 #<id>（· 短题；列表未跟上时纯 id 兜底）
+    assert ':ask-label="ppAskLabel"' in app, "AIChatPanel ask-label 须绑派生值"
+    ai = _comp("AIChatPanel.js")
+    assert "askLabel: { type: String, default: '' }" in ai  # prop 就位
+    # 共审标识胶囊：生效取代文档胶囊（v-else-if 回退）；图标=审阅类（approve 勾方框），区别于文档字形
+    assert 'v-if="askId && askLabel"' in ai
+    assert "ICONS_LOCAL.approve" in ai
+    assert 'v-else-if="docPath"' in ai
+    assert '<span class="ai-doc-path">{{ askLabel }}</span>' in ai  # 同 .ai-doc-path 截断口径
 
 
 def test_mobile_stack():
@@ -335,16 +362,18 @@ def test_mobile_stack():
 
 
 def test_review_flag_guards():
-    """送审整改回归钉（2026-11-26 S1/S2/S3）：浮层/旗标收口三处必须成钉——
-    这三条是「隐形层吃 Esc / 陈旧共审戳搭上无关消息」两类静默回归的唯一防线。"""
+    """送审整改回归钉（2026-11-26 S1/S2/S3）+ 持久共审（2026-12-22 用户拍板）：
+    浮层/旗标收口必须成钉——「隐形层吃 Esc」是静默回归的唯一防线；共审上下文
+    派生自 ppId（view 门），关 AI 面板不再作废它（提案页还在场，共审继续）。"""
     page = _comp("ProposalsPage.js")
     assert "state.ppReject || state.ppSrcOverlay" in page, \
         "j/k 让位守卫须含来源层（开列中换卡=焦点与浮层打架）"
     app = _app()
     assert "state.ppSrcOverlay = false; state.ppFilter = false; state.ppHelp = false" in app, \
         "离提案页必清三旗标（doc/检索面首个 Esc 不吃隐形层）"
-    assert "if (!open) state.ppAskId = null" in app, \
-        "AI 面板未投递即关=共审戳作废（reminder 只随一次真实投递）"
+    # 持久共审：关 AI 面板 ≠ 共审作废——一次性戳清除 watch 退役；失效归 ppAskCtx view 门
+    assert "if (!open) state.ppAskId = null" not in app, \
+        "一次性共审戳清除 watch 须退役（持久共审：关面板 ≠ 共审终）"
 
 
 def test_prop_view_hides_right_dock():
@@ -407,7 +436,10 @@ def test_adopt_reject_stays_on_current_detail():
 
 def test_detail_payload_five_type_templates_exist():
     """五型模板分支存在且同链互斥；relatedness 双路径箭头；summary 双 form 徽标；
-    errata 对齐执行器落地卡阅读顺序（矛盾→摘录→候选读法→理由）。"""
+    errata 按新契约字段集渲染（定位 目标文档→目标节 → 现行文→修订后全文
+    → 矛盾→摘录→理由，ErrataPayload + 服务端抽取的 section_current；
+    现行文/修订后全文经 revised_carries_heading 同款判据剥重复首标题行后
+    走 renderMarkdown 渲染，空节出占位；其余块纯文本）。"""
     page = _comp("ProposalsPage.js")
     for t in ("entity_index", "relatedness", "summary", "errata", "reminder"):
         assert f'v-if="renderKind === \'{t}\'"' in page or \
@@ -416,13 +448,93 @@ def test_detail_payload_five_type_templates_exist():
     assert "pp-form-cache" in page and "pp-form-report" in page     # summary form 徽标
     for tok in ("摘要正文", "断言与依据"):                            # summary 区块
         assert tok in page, f"summary 模板缺 {tok}"
-    i_mao = page.index("pp-block-t\">矛盾")                          # errata 阅读顺序
-    i_exc = page.index("pp-block-t\">摘录", i_mao)
-    i_can = page.index("pp-block-t\">候选读法", i_exc)
-    i_rat = page.index("pp-block-t\">理由", i_can)
-    assert i_mao < i_exc < i_can < i_rat
+    # errata 阅读顺序：定位（target→section）→ 现行文（section_current）→
+    # 修订后全文（section_revised）→ 矛盾 → 摘录 → 理由
+    i = -1
+    for tok in ("目标文档", "目标节", "现行文", "修订后全文", "矛盾", "摘录", "理由"):
+        i = page.index(f'pp-block-t">{tok}', i + 1)
+    # errataView 取新字段集（经 viewText 同款处理），退役 candidate 不再读取
+    for f in ("target", "section", "section_current", "section_revised"):
+        assert f"viewText(p.{f})" in page, f"errataView 缺 {f}"
+    # 现行文/修订后全文 → 剥重复首标题行（stripHeadingLine，判据同后端
+    # revised_carries_heading：首行标题且归一等于 section 才剥）后走
+    # renderMarkdown 渲染（与来源浮层预览同口径）；其余块保持纯文本直出
+    assert "function stripHeadingLine" in page
+    assert page.count("stripHeadingLine(") == 3                      # 定义 + 现行文/修订后全文两调用（均带 section 判据参）
+    assert "stripHeadingLine(cur, sec)" in page and "stripHeadingLine(rev, sec)" in page
+    assert "text.indexOf('\\n')" in page and ".test(first)" in page  # ④ 非标题首行 no-op（### 子标题在首行之后，天然保留）
+    assert "text.slice(nl + 1)" in page                              # 首行之后原样保留
+    assert "/^#{1,6}\\s+/" in page                                   # ① ATX 标题判据（同 errata_span HEADING_RE 口径）
+    # 判据收紧（对齐 ac55ca4 revised_carries_heading）：归一同款 norm_heading_text、相等才剥、section 空不剥
+    assert "function normHeadingText" in page
+    assert "lastIndexOf(' > ')" in page and "text.slice(i + 3)" in page  # ② " > " 最深段归一
+    assert "normHeadingText(first) !== normHeadingText(sec)" in page    # ①③ 归一不等 → 不剥
+    assert "if (!sec) return text" in page                               # section 空/缺 → 无判据不剥
+    assert "renderMarkdown(curBody)" in page and "renderMarkdown(revBody)" in page
+    assert 'v-html="errataView.section_current_html"' in page
+    assert 'v-html="errataView.section_revised_html"' in page
+    assert page.count('class="pp-md" v-if="errataView.') == 2
+    # 空节（剥后空 = 仅标题行）→ pp-dim 占位不进渲染器；缺占位守卫仍基于原文字段
+    assert page.count("（空节：仅标题行）") == 2
+    assert 'v-else-if="errataView.section_current"' in page
+    assert 'v-else-if="errataView.section_revised"' in page
+    assert "（缺现行文）" in page and "（缺修订后全文）" in page
+    for f in ("target", "section", "contradiction", "rationale"):
+        assert f"{{{{ errataView.{f} }}}}" in page, f"{f} 块应保持纯文本直出"
+    assert "p.candidate" not in page and "candidate" not in page     # 退役字段零读取
+    assert "候选读法" not in page and "候选修正" not in page          # 退役文案零残留
     assert "词条属性" in page and "pp-attrs" in page                 # entity_index 属性表
     assert "提醒内容" in page                                        # reminder 文本块
+
+
+def test_strip_heading_line_criterion_behavior():
+    """stripHeadingLine 判据行为钉（2026-12-23 编排方裁决，对齐 ac55ca4
+    revised_carries_heading 契约）——node 抽纯函数实测：① 修订文首行子标题
+    （### x，归一不等 section）不剥；② 面包屑 section（"A > B"）× 标题行
+    "## B" 归一相等 → 剥；③ 首行标题与 section 不等 → 不剥；④ 非标题首行
+    no-op；带标题旧载荷照剥；section 空/缺不剥；单行仅标题 → 空（空节占位
+    判据）；级别漂移（## vs ###）归一相等仍剥（归一收敛形态，同后端口径）。"""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node 不可用")
+    page = _comp("ProposalsPage.js")
+
+    def _fn_src(header):
+        i = page.index(header)
+        j = page.index("{", i)
+        depth, k = 1, j + 1
+        while depth:
+            depth += (page[k] == "{") - (page[k] == "}")
+            k += 1
+        return page[i:k]
+
+    js = (_fn_src("function normHeadingText") + "\n"
+          + _fn_src("function stripHeadingLine") + "\n"
+          + """
+// ④ 非标题首行 → no-op
+if (stripHeadingLine("正文首行\\n## B", "B") !== "正文首行\\n## B") process.exit(4);
+// ① 修订文首行子标题（### x，归一不等 section）→ 不剥
+if (stripHeadingLine("### 子节点\\n正文", "索引") !== "### 子节点\\n正文") process.exit(1);
+// ② 面包屑 section（"A > B"）× 标题行 "## B" → 归一相等 → 剥
+if (stripHeadingLine("## B\\n正文", "A > B") !== "正文") process.exit(2);
+// ③ 首行标题与 section 不等 → 不剥
+if (stripHeadingLine("## 其它\\n正文", "索引") !== "## 其它\\n正文") process.exit(3);
+// 带标题旧载荷（首行归一 == section）→ 照剥
+if (stripHeadingLine("## 索引\\n正文", "索引") !== "正文") process.exit(5);
+// section 空/缺 → 无判据不剥
+if (stripHeadingLine("## 索引\\n正文", "") !== "## 索引\\n正文") process.exit(6);
+if (stripHeadingLine("## 索引\\n正文", null) !== "## 索引\\n正文") process.exit(7);
+// 单行仅标题 → 剥后空（空节占位判据）
+if (stripHeadingLine("## 索引", "索引") !== "") process.exit(8);
+// 级别漂移（## vs ###）归一相等仍剥（归一收敛形态，非模糊——同后端）
+if (stripHeadingLine("### 索引\\n正文", "索引") !== "正文") process.exit(9);
+process.exit(0);
+""")
+    r = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, f"stripHeadingLine case {r.returncode} failed:\n{r.stderr}"
 
 
 def test_detail_payload_raw_fallback_kept():

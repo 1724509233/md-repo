@@ -20,7 +20,7 @@ const SOURCE_HOVER_MS = 150
 /* 问管家模版句（spec §6 + 2026-11-26 用户拍板：按类型×状态分叉——待审态按类型定
    问句焦点，非待审态按状态定问句并注入类型中文名）。预填不自动发送——发送与否归用户。 */
 const ASK_AWAITING = {
-  errata: '帮我审这条勘误提案，先列疑点——矛盾双方引文与候选修正是否成立、会否引入新矛盾：',
+  errata: '帮我审这条勘误提案，先列疑点——矛盾双方引文与修订后全文相对现行文的改动是否成立、会否引入新矛盾：',
   summary: '帮我审这条摘要提案，先列疑点——对照来源核对忠实度、遗漏与断言越界：',
   entity_index: '帮我审这条词条提案，先列疑点——属性归属是否准确、与既有词条有无重复冲突：',
   relatedness: '帮我审这条关联提案，先列疑点——两篇的关联依据是否实质、是否牵强：',
@@ -574,8 +574,41 @@ export const ProposalsPage = {
       srcExtras.value = srcExtras.value.concat([{ ref: refStr, exists: true, privacy: false, drift: false }])
       onSrcClick(allSrc.value.length - 1, ev)
     }
-    /* errata：矛盾 → 摘录（字母位 A/B… + 路径 + 引文，对齐执行器落地卡阅读顺序）
-       → 候选读法 → 理由 */
+    /* heading 归一——同款后端 norm_heading_text（errata_span.py，机械精确比对，
+       不模糊）：heading 形态剥前缀（/^#{1,6}\s+/ 取文本）→ 取 " > " 最深段 →
+       去首尾空白。纯 JS（trim/lastIndexOf/slice——禁 Python 串 API）。 */
+    function normHeadingText(raw) {
+      let text = String(raw == null ? '' : raw).trim()
+      const m = /^#{1,6}\s+(.+)$/.exec(text)
+      if (m) text = m[1].trim()
+      const i = text.lastIndexOf(' > ')
+      return (i >= 0 ? text.slice(i + 3) : text).trim()
+    }
+    /* 剥首标题行——判据与后端 revised_carries_heading（errata_span.py）同款：
+       仅当 ① 首行是 ATX 标题 且 ② 首行标题文本归一后等于 payload.section 归一
+       才剥。ac55ca4 双形态契约下 section_revised 设计常态 = 节正文（首行可为
+       子标题 ### x 或任意正文）——无条件剥首行会过剥，审核人看不到将落地的
+       首行。现行文首行恒为节标题行（section_text 抽取契约、归一后必等于
+       section）→ 同判据照剥、行为不变；归一不等不剥（宁可不剥不可错剥）。
+       section 空/缺 → 无判据不剥。### 及更深正文子标题在首行之后天然保留
+       （只看首行，其余行原样不动）。 */
+    function stripHeadingLine(text, section) {
+      const nl = text.indexOf('\n')
+      const first = nl < 0 ? text : text.slice(0, nl)
+      if (!/^#{1,6}\s+/.test(first)) return text                    // ④ 非标题首行 → no-op
+      const sec = String(section == null ? '' : section).trim()
+      if (!sec) return text                                          // section 空/缺 → 无判据
+      if (normHeadingText(first) !== normHeadingText(sec)) return text  // ①③ 归一不等 → 不剥
+      return nl < 0 ? '' : text.slice(nl + 1)
+    }
+    /* errata：定位（目标文档 target → 节 section）→ 现行文（section_current，
+       提案期服务端抽取、含标题行）→ 修订后全文（section_revised，ac55ca4 契约 =
+       节正文、设计常态不含标题行）→ 矛盾 → 摘录（字母位 A/B… + 路径 + 引文 +
+       label）→ 理由。
+       两块渲染值经 stripHeadingLine（判据同后端 revised_carries_heading）剥去
+       与「目标节」重复的首标题行后走 renderMarkdown（与来源浮层预览同口径：
+       marked + DOMPurify 净化 + pp-md 样式）；剥后空（仅标题行）→ 空节占位；
+       其余块保持纯文本直出 */
     const errataView = computed(() => {
       if (renderKind.value !== 'errata') return null
       const p = payloadObj.value || {}
@@ -587,10 +620,20 @@ export const ProposalsPage = {
           }))
           .filter((e) => e.path || e.quote)
         : []
+      const sec = viewText(p.section)
+      const cur = viewText(p.section_current)
+      const rev = viewText(p.section_revised)
+      const curBody = stripHeadingLine(cur, sec)
+      const revBody = stripHeadingLine(rev, sec)
       return {
+        target: viewText(p.target),
+        section: viewText(p.section),
+        section_current: cur,
+        section_current_html: curBody ? renderMarkdown(curBody) : '',
+        section_revised: rev,
+        section_revised_html: revBody ? renderMarkdown(revBody) : '',
         contradiction: viewText(p.contradiction),
         excerpts,
-        candidate: viewText(p.candidate),
         rationale: viewText(p.rationale),
       }
     })
@@ -871,6 +914,20 @@ export const ProposalsPage = {
             </template>
             <template v-else-if="renderKind === 'errata'">
               <div class="pp-sec-h">勘误卡</div>
+              <div class="pp-block-t">目标文档</div>
+              <p class="pp-para" v-if="errataView.target">{{ errataView.target }}</p>
+              <p class="pp-para pp-dim" v-else>（缺目标文档）</p>
+              <div class="pp-block-t">目标节</div>
+              <p class="pp-para" v-if="errataView.section">{{ errataView.section }}</p>
+              <p class="pp-para pp-dim" v-else>（缺节标识）</p>
+              <div class="pp-block-t">现行文</div>
+              <div class="pp-md" v-if="errataView.section_current_html" v-html="errataView.section_current_html"></div>
+              <p class="pp-para pp-dim" v-else-if="errataView.section_current">（空节：仅标题行）</p>
+              <p class="pp-para pp-dim" v-else>（缺现行文）</p>
+              <div class="pp-block-t">修订后全文</div>
+              <div class="pp-md" v-if="errataView.section_revised_html" v-html="errataView.section_revised_html"></div>
+              <p class="pp-para pp-dim" v-else-if="errataView.section_revised">（空节：仅标题行）</p>
+              <p class="pp-para pp-dim" v-else>（缺修订后全文）</p>
               <div class="pp-block-t">矛盾</div>
               <p class="pp-para" v-if="errataView.contradiction">{{ errataView.contradiction }}</p>
               <p class="pp-para pp-dim" v-else>（未写明矛盾）</p>
@@ -880,9 +937,6 @@ export const ProposalsPage = {
                 <p class="pp-excp-q" v-if="e.quote">{{ e.quote }}</p>
               </div>
               <p class="pp-para pp-dim" v-if="!errataView.excerpts.length">（没有摘录条目）</p>
-              <div class="pp-block-t">候选读法</div>
-              <p class="pp-para" v-if="errataView.candidate">{{ errataView.candidate }}</p>
-              <p class="pp-para pp-dim" v-else>（缺候选读法）</p>
               <div class="pp-block-t">理由</div>
               <p class="pp-para" v-if="errataView.rationale">{{ errataView.rationale }}</p>
               <p class="pp-para pp-dim" v-else>（缺理由）</p>
