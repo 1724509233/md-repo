@@ -19,6 +19,7 @@ export const Home = {
   setup(props, { emit }) {
     const state = inject('state')
     const api = inject('api')
+    const trashAct = inject('trashAct')   // 行级恢复入口复用回收站写链（app.js 提供；2026-12-23 第一批）
 
     const data = ref(null)
     const loadFailed = ref(false)
@@ -105,7 +106,7 @@ export const Home = {
       const p = (n) => String(n).padStart(2, '0')
       return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
     }
-    const CHIP_ORDER = ['新建', '编辑', '移动', '删除']
+    const CHIP_ORDER = ['新建', '编辑', '移动', '删除', '恢复']
     const isDel = (a) => a === 'deleted' || a === 'delete'
     const g2Groups = computed(() => {
       if (!data.value) return []
@@ -184,8 +185,26 @@ export const Home = {
       expanded.value = s
     }
     function openPath(op) {
-      if (op.action === 'delete') return   // 已删路径点了只会撞 404 幽灵态
+      if (isDel(op.action)) return   // 已删路径点了只会撞 404 幽灵态——G3 行 action 为归一形 'deleted'，isDel 双词形（与 openRow/G3 is-dead 类同谓词）
       emit('open-doc', op.path)
+    }
+
+    /* ── 行级恢复入口（2026-12-23 第一批）：dead/删除行按路径匹配回收站批次 ──
+       state.trashItems = GET /api/trash（deleted_at 降序，boot 取一次 + 删除/恢复
+       写点刷新），同路径多批次取最新——列表已降序，首中即最新；匹配不到（已彻底
+       删除/从未入回收站）→ v-if 假，按钮不渲（宁缺勿错）。恢复复用
+       trashAct('restore') 链路，payload 形态照抄 TrashPanel doRestore 的
+       {batch, path} = 单文件恢复；成功后 app.js bump homeRefreshSeq 重取首页。 */
+    function restoreTarget(path) {
+      const items = state.trashItems || []
+      for (const b of items) {
+        if ((b.files || []).some((f) => f.path === path)) return { batch: b.batch, path }
+      }
+      return null
+    }
+    function doRestoreRow(path) {
+      const t = restoreTarget(path)
+      if (t) trashAct('restore', t)
     }
 
     const g4Rows = computed(() => {
@@ -301,6 +320,7 @@ export const Home = {
       G2_DAY_CAP, expandedG2, g2Base, g2Fold, g2DayKey, toggleG2Day,
       hm, md, verb, daySummary, toggleDay, openPath, openRow, genSummary, load,
       scrollToG2, scrollToUnseen,
+      restoreTarget, doRestoreRow, isDel,   // 行级恢复入口（第一批）+ G3 删除行死类谓词
     }
   },
   template: `
@@ -377,6 +397,8 @@ export const Home = {
                     <span v-if="r.dir" class="fdir">{{ r.dir }}/</span>
                     <span class="hb-chip" v-for="c in r.chips" :key="c">{{ c }}</span>
                     <span class="t">{{ hm(r.lastTs) }}</span>
+                    <button v-if="r.dead && restoreTarget(r.path)" class="hb-row-restore"
+                      @click.stop="doRestoreRow(r.path)">恢复</button>
                   </div>
                   <!-- 折叠区（2026-11-23 动画）：grid 0fr⇄1fr 纯 CSS 高度过渡，零 JS 测高；
                        行淡入+3px 上浮；reduced-motion 全关。折叠行恒在 DOM，0fr 高度即 0 命中区 -->
@@ -390,6 +412,8 @@ export const Home = {
                         <span v-if="r.dir" class="fdir">{{ r.dir }}/</span>
                         <span class="hb-chip" v-for="c in r.chips" :key="c">{{ c }}</span>
                         <span class="t">{{ hm(r.lastTs) }}</span>
+                        <button v-if="r.dead && restoreTarget(r.path)" class="hb-row-restore"
+                          @click.stop="doRestoreRow(r.path)">恢复</button>
                       </div>
                     </div>
                   </div>
@@ -417,9 +441,11 @@ export const Home = {
               <div v-if="d.ops.length" class="hb-day-fold" :class="{ 'is-open': expanded.has(d.date) }">
                 <div class="hb-day-fold-inner">
                   <div class="hb-day-ops">
-                    <div class="hb-grp-row" v-for="op in d.ops" :key="op.seq">
+                    <div class="hb-grp-row" :class="{ 'is-dead': isDel(op.action) }" v-for="op in d.ops" :key="op.seq">
                       <span class="t">{{ hm(op.ts) }}</span><span class="act">{{ verb(op.action) }}</span><span class="mid">·</span>
                       <a class="path" href="#" @click.prevent="openPath(op)" :title="op.path">{{ op.path }}</a>
+                      <button v-if="isDel(op.action) && restoreTarget(op.path)" class="hb-row-restore"
+                        @click.stop="doRestoreRow(op.path)">恢复</button>
                     </div>
                   </div>
                 </div>

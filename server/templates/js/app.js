@@ -61,6 +61,8 @@ const state = reactive({
   memoryStatus: null,     // GET /api/memory/status（九态 + 触发 + 召回 + snapshot 降级计数）
   memoryProposals: null,  // GET /api/memory/proposals（null = 尚未轮询）——MonitorPage 异常清单/采纳提案卡面数据源
   recallDataVersion: 0,   // 召回数据版本号：每次搜索完成 / search_docs tool_result ++（§2 D2 事件失效：监控页 L2 静默重拉的客户端信号）
+  tagOptions: [],         // tag 选择器共享单一源（P1 修复 2026-12-23）：桌面/移动两 SearchPanel 实例共用；
+                          // refreshTags() 唯一取数点（boot 首取/激活重取/写点 bump），组件侧只消费
   monitoring: false,      // 后台监控页 L1（独立页面，与 L0 控制台面板互斥；入口 window.openMonitorPage）
   settingsOpen: false,     // 设置浮层（spec 2026-11-22 §6 modal 改版：侧栏底部齿轮 + 深链 #settings；不占主页面，可与任何页面共存）
   settingsTab: 'ai',       // 设置浮层开层段（T6）：值域 = SECTIONS 段 id，未知值兜底默认段 'ai'
@@ -428,6 +430,8 @@ async function saveDoc() {
   try {
     const res = await api.saveDoc(state.currentPath, state.docContent)
     state.dirty = false
+    refreshTags()   // 写点 bump（P1 修复）：保存可能重建 tag 图边——重取共享单一源（fire-and-forget）；
+                    // saveDoc = 全保存路径汇点（saveWithRetry 手动 / guardSwitch 切换自动保存 / 更多菜单）
     const refs = res && Array.isArray(res.privacy_refs) ? res.privacy_refs : []
     if (refs.length) {
       showToast(`本次保存引用了隐私目录 ${refs.length} 处：${refs.slice(0, 3).join('、')}` +
@@ -446,6 +450,20 @@ async function saveWithRetry() {
   if (isMachineZone(state.currentPath)) return  // 机器区只读：Ctrl+S 残余路径收口（保存 affordance 已全面隐藏，此为兜底；深链直连 API 靠后端 403）
   if (await saveDoc()) return
   showToast('保存失败，编辑内容已保留', 'error', { label: '重试', onClick: saveWithRetry })
+}
+
+// ─── tag 选择器单一源刷新（P1 修复 2026-12-23：tag 变更后 tags 缓存未及时更新）───────
+// 旧根因：SearchPanel 自持 tagOptions ref 且 onMounted 只拉一次——桌面页 + 移动抽屉
+// 两实例各自独立缓存，tag 图边重建（web 保存 / trash restore / agent 写工具）后零失效点。
+// 现升格 state.tagOptions 共享单一源，本函数 = 唯一取数点；触发 = boot 首取（onMounted）
+// + 激活重取（桌面 view→'search' / 移动抽屉开，见 createApp 内 watch）+ 写点 bump
+// （saveDoc 成功 / trashAct restore）。/api/tags 实时单 SQL 极廉——不轮询、不 TTL。
+// 失败静默保留旧值（legacy 无 graph 表 → 空数组 → 选择器行隐藏），语义同旧 onMounted。
+async function refreshTags() {
+  try {
+    const t = await api.getTags()
+    state.tagOptions = t || []
+  } catch (e) { /* 静默：保留旧值；端点失败（如 legacy 无 graph 表）→ 空数组 → 行隐藏 */ }
 }
 
 // 当前文档受变更影响时的状态同步（pollChanges 与 manage 共用）
@@ -868,6 +886,8 @@ async function trashAct(action, payload) {
     await loadTrash()
     if (action === 'restore') {
       await loadDocs()
+      refreshTags()   // 写点 bump（P1 修复）：恢复可能重建 tag 图边——重取共享单一源（fire-and-forget）
+      state.homeRefreshSeq++   // 首页重取（2026-12-23 第一批）：恢复行/计数/行级按钮随 state.trashItems 与重取更新（Home watch 同监控退场语义）
       const restored = (data && data.restored) || []
       if (state.currentPath && restored.includes(state.currentPath)) openDoc(state.currentPath)
     }
@@ -1148,6 +1168,12 @@ export function createApp() {
         if (v !== 'proposals') { state.ppSrcOverlay = false; state.ppFilter = false; state.ppHelp = false }
       })
 
+      // tag 选择器激活重取（P1 修复 2026-12-23）：桌面检索页 view→'search' / 移动搜索
+      // 抽屉开 → 重取共享单一源（端点单 SQL 极廉；无轮询、无 TTL——写点 bump 另见
+      // saveDoc/trashAct；agent/MCP 侧写无前端 hook，由本激活重取兜住下次开面）
+      watch(() => state.view, (v) => { if (v === 'search') refreshTags() })
+      watch(() => state.searchDrawerOpen, (v) => { if (v) refreshTags() })
+
       // 跨断点双旗标迁移（Review Focus 2）：state.drawer 桌面唯一源、移动旗标另路——
       // 两路各归各家，resize 跨断点不得出现两面板同开或全死。isDesktop 由 matchMedia 驱动，
       // 与上方 innerWidth 监听互补（后者管移动体系自身复位，本 watch 管桌面态不携出断点）。
@@ -1206,6 +1232,7 @@ export function createApp() {
         })
         bootRestoreSession()   // 会话启动恢复（spec §2.5）：非阻塞渲染，内部 catch 静默
         loadTrash()   // rail 徽标 = 回收站文件总数，初始取一次
+        refreshTags() // tag 选择器单一源首取（P1 修复：接棒旧 SearchPanel onMounted 自取）
         setInterval(pollChanges, 10000)
         // 通知 + 脉搏共用一个 30s 定时器：同周期串行触发两次取数（合并前为两个独立 30s 定时器）
         setInterval(() => { pollNotifications(); pollMemory() }, 30000)

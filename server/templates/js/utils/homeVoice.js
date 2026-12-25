@@ -120,16 +120,18 @@ export const HOME_COPY = {
 
 /* op → 人读动词。词表双形态都收：G2 行读 action 列（legacy：created/modified/…，
    实测 get_changes_sources 返回形态），G3 计数读 op 列（归一：create/update/…）——
-   同一映射表兜住两词表，新值出现时退回原词（宁生涩不空白） */
+   同一映射表兜住两词表，新值出现时退回原词（宁生涩不空白）。
+   restore = change_log 第 5 规范 op（trash restore 行，无 legacy 形态；G2 SQL 不收，
+   足迹语义归 G3——2026-12-23 用户裁决）。 */
 export const OP_VERB = {
-  create: '新建', update: '修改', delete: '删除', move: '移动',
+  create: '新建', update: '修改', delete: '删除', move: '移动', restore: '恢复',
   created: '新建', modified: '修改', deleted: '删除', moved: '移动',
 }
 export const OP_SUM = {
-  create: '新建', update: '编辑', delete: '删除', move: '移动',
+  create: '新建', update: '编辑', delete: '删除', move: '移动', restore: '恢复',
   created: '新建', modified: '编辑', deleted: '删除', moved: '移动',
 }
-export const OP_ORDER = ['create', 'update', 'move', 'delete']
+export const OP_ORDER = ['create', 'update', 'move', 'delete', 'restore']
 
 /** G2 组头（§4.2 映射：agent / config 别名 / 其余一切 → 外部桶） */
 export function groupHead(g) {

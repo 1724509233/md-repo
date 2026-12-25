@@ -1779,6 +1779,75 @@ def test_home_g2_day_overflow_collapse_pins():
     assert "hb-unseen-dot" in fn and "hb-file-row" in fn, "滚动目标须是首条未看文件行"
 
 
+def test_home_restore_row_entry_strike_pins():
+    # 首页返工第一批（2026-12-23 用户裁决）：restore 词表 + 行级恢复入口 +
+    # restore 成功首页重取 + 死行划线（裁决口径：只划文件名，目录前缀不划）。
+    # G2 SQL 不动（restore 是 web 动作，足迹语义归 G3）；入口仅在 state.trashItems
+    # 命中批次时显（宁缺勿错），复用 trashAct('restore') 链路，不另开写面。
+    home = _templates()["Home.js"]
+    voice = (TPL / "js/utils/homeVoice.js").read_text(encoding="utf-8")
+    app = _templates()["app.js"]
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+    # ① 词表：restore 进动词表与摘要表（OP_VERB/OP_SUM 各一条）+ 日序 + chip 序
+    assert voice.count("restore: '恢复'") == 2, "OP_VERB/OP_SUM 各需一条 restore: '恢复'"
+    assert "OP_ORDER = ['create', 'update', 'move', 'delete', 'restore']" in voice, \
+        "日摘要序缺 restore（G3 restore 行不进计数）"
+    assert "CHIP_ORDER = ['新建', '编辑', '移动', '删除', '恢复']" in home, "chip 序缺恢复"
+    # ② 行级入口：inject trashAct + restoreTarget 按路径精确匹配回收站批次
+    #    （items 已 deleted_at 降序，首中即最新批次）+ doRestoreRow 复用
+    #    trashAct('restore')（payload 形态照抄 TrashPanel doRestore 的 {batch, path} 单文件恢复）
+    assert "inject('trashAct')" in home, "Home 未注入 trashAct"
+    i = home.index("function restoreTarget(")
+    fn = home[i:i + home[i:].index("\n    }")]
+    assert "state.trashItems" in fn, "restoreTarget 须以 state.trashItems 为匹配源（零后端改动）"
+    assert "f.path === path" in fn, "批次匹配须按路径精确相等"
+    assert "b.batch" in fn, "恢复 payload 缺 batch"
+    j = home.index("function doRestoreRow(")
+    fn2 = home[j:j + home[j:].index("\n    }")]
+    assert "trashAct('restore', t)" in fn2, "恢复须复用 trashAct('restore') 链路（不另开写面）"
+    # ③ 宁缺勿错：按钮 v-if 须同时挂行死删谓词与 restoreTarget 命中条件
+    #    （G2 dead 行 base+折叠 = 2 处，G3 删除行 = 1 处；批次已清除 → null → 不渲按钮）
+    assert home.count('v-if="r.dead && restoreTarget(r.path)"') == 2, \
+        "G2 dead 行（base+折叠）恢复按钮须各挂一处"
+    assert home.count('v-if="isDel(op.action) && restoreTarget(op.path)"') == 1, "G3 删除行恢复按钮缺失"
+    assert home.count(">恢复</button>") == 3, "恢复按钮应恰 3 处（G2×2 + G3×1）"
+    # ④ 刷新修复：trashAct('restore') 成功后 homeRefreshSeq++（叠加 tags 修复的
+    #    refreshTags() bump 之上，不还原——tags 钉同族在案）
+    body = _fn_body(app, "async function trashAct(")
+    k = body.index("action === 'restore'")
+    assert "state.homeRefreshSeq++" in body[k:], "restore 成功后首页不重取（死行/计数不随恢复更新）"
+    assert "refreshTags()" in body, "tags 修复的 refreshTags() bump 须在位（不还原）"
+    # ⑤ 划线裁决口径：G2 dead 行 fname 与 G3 删除行 path 各一条划线规则；
+    #    目录前缀 .fdir 不划（负钉）
+    assert ".hb-file-row.is-dead .fname { color: var(--ink-soft); text-decoration: line-through; }" in css, \
+        "G2 dead 行划线规则缺失"
+    assert ".hb-grp-row.is-dead .path { text-decoration: line-through; }" in css, "G3 删除行划线规则缺失"
+    assert ".hb-file-row.is-dead .fdir" not in css, "裁决口径：目录前缀不划线"
+    # G3 删除行 is-dead 类接线（G3 行原本无死类，模板侧补）
+    assert 'class="hb-grp-row" :class="{ \'is-dead\': isDel(op.action) }"' in home, \
+        "G3 删除行 is-dead 类未接线"
+    # ⑥ 模板引用标识符须进 setup return（模板绑定钉同族）；按钮样式走 hb- 体系
+    #    文本钮（.hb-row-restore），勿引新组件
+    ret = home.rsplit("return {", 1)[1].split("}", 1)[0]
+    for name in ("restoreTarget", "doRestoreRow", "isDel"):
+        assert name in ret, f"{name} 模板已引用但 setup return 未登记"
+    assert ".hb-row-restore" in css and home.count('class="hb-row-restore"') == 3, \
+        "恢复按钮样式须走 hb- 体系（.hb-row-restore）"
+
+
+def test_home_open_path_guard_dual_wordform():
+    # openPath 守卫缺陷修复（2026-12-23 编排方裁决）：G3 行 action 为 _OP_TO_ACTION
+    # 归一形 'deleted'，旧守卫 === 'delete' 字面量对删除行永不生效 → 点删除行
+    # emit open-doc 撞 404 幽灵态。钉：守卫用 isDel 双词形谓词（与 G2 openRow /
+    # G3 is-dead 类同谓词），禁单字面量回潮。
+    home = _templates()["Home.js"]
+    i = home.index("function openPath(")
+    fn = home[i:i + home[i:].index("\n    }")]
+    assert "isDel(op.action)" in fn, "openPath 守卫须用 isDel(op.action) 双词形谓词"
+    assert "op.action === 'delete'" not in fn, \
+        "openPath 守卫单字面量对 'deleted' 行永不生效（幽灵态缺陷）"
+
+
 def test_settings_bg_prompt_viewer_setup_return_registered():
     # 2026-11-25 浏览器实炸（TypeError: reading 'open'）：提示词查看器三角色
     # （bgPv/bgPvToggle/bgPvLoad）模板引用了却没进 setup return——Vue 模板按
@@ -1997,3 +2066,53 @@ def test_context_docs_panel_pins():
     ret_seg = ai[ri:ai.index("\n    }", ri)]
     for name in ("ctxDocsMode", "toggleInject", "injectBody"):
         assert name in ret_seg, f"setup return 缺 {name}"
+
+
+# ── tags 缓存单一源 + 刷新触发（P1 bug 2026-12-23：tag 变更后 tags 缓存未及时更新）──
+# 根因：SearchPanel 自持 tagOptions ref 且 onMounted 只拉一次——桌面页 + 移动抽屉两个
+# 实例各自独立缓存，tag 图边重建（web 保存 / trash restore / agent 写工具）后无任何
+# 失效/刷新点，芯片行/浮层行/「全部 N」计数吃陈旧快照。修复 = 升格 app.js state.tagOptions
+# 共享单一源 + refreshTags() 唯一取数点（boot 首取 / 激活重取 / 写点 bump）；组件侧只消费。
+# 后端 /api/tags 实时单 SQL 零改动；结果行逐查实时的徽标/chip（docTags 族）不受影响、未动。
+# 注：web UI 无上传入口（POST /api/docs/{path} 仅 agent/MCP 通道消费）——该路的陈旧由
+# 激活重取覆盖（下次开搜索面即重取），无前端写点可钉。
+
+def test_tag_options_shared_single_source():
+    t = _templates()
+    sp, app = t["SearchPanel.js"], t["app.js"]
+    # 组件侧退役：无局部 ref、无自 fetch（防第二缓存面回潮）
+    assert "const tagOptions = ref([])" not in sp, \
+        "SearchPanel 仍自持 tagOptions 局部 ref（双缓存根因）"
+    assert "api.getTags()" not in sp, \
+        "SearchPanel 仍自 fetch——取数面须单源归 app.js"
+    # 组件侧消费共享源（inject('state') → appState.tagOptions）
+    assert "appState.tagOptions" in sp, "SearchPanel 未消费共享单一源"
+    # app 侧：单一源声明 + 唯一取数点
+    assert re.search(r"tagOptions:\s*\[\]", app), "state.tagOptions 单一源未声明"
+    assert re.search(r"async function refreshTags\(", app), "refreshTags 唯一取数点未定义"
+    assert app.count("api.getTags()") == 1, "getTags 调用点须唯一（= refreshTags 内）"
+
+
+def test_tag_refresh_activation_triggers():
+    """激活重取：桌面 view→'search' / 移动 searchDrawerOpen→true（无轮询、无 TTL）。"""
+    app = _templates()["app.js"]
+    assert "watch(() => state.view, (v) => { if (v === 'search') refreshTags() })" in app, \
+        "桌面检索页激活重取未接线"
+    assert "watch(() => state.searchDrawerOpen, (v) => { if (v) refreshTags() })" in app, \
+        "移动搜索抽屉激活重取未接线"
+
+
+def test_tag_refresh_write_point_bumps():
+    """写点 bump：保存成功 / trash restore 成功后重取共享单一源；boot 首取接棒旧自取。"""
+    app = _templates()["app.js"]
+    # 文档保存：saveDoc 成功路径 bump（saveWithRetry / guardSwitch 自动保存 / 更多菜单
+    # 全经此函数——只钉 saveWithRetry 会漏自动保存路）。邻接钉唯一性：全仓 6 处
+    # state.dirty = false，仅 saveDoc 成功路径后随 refreshTags()。
+    assert re.search(r"state\.dirty = false\s*\n\s*refreshTags\(\)", app), \
+        "saveDoc 成功路径未 bump"
+    # 回收站恢复：restore 分支 bump（恢复重建 tag 图边）
+    assert re.search(r"action === 'restore'\)\s*\{[\s\S]{0,300}?refreshTags\(\)", app), \
+        "trashAct restore 分支未 bump"
+    # boot 首取：接棒旧 SearchPanel onMounted 自取（onMounted 首现 = boot 块，audit 同锚）
+    assert re.search(r"onMounted\(\(\) => \{[\s\S]{0,600}?refreshTags\(\)", app), \
+        "boot 首取未接线"

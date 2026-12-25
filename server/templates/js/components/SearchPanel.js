@@ -4,7 +4,7 @@
  * + 按文件分组结果列表（5 行 clamp/就地展开/±150 窗口/内联级渲染/mark 分层）
  * + 键盘导航（↑↓ Enter，跨组连续）+ 展示更多（显式 fuzzy）+ 隐私提示行。
  * 渲染管线在 utils/snippetRender.js、控制器在 utils/search.js（桌面页与移动 sheet 共享组件）。 */
-const { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, inject } = Vue
+const { ref, computed, watch, onBeforeUnmount, nextTick, inject } = Vue
 import { api } from '../api.js'
 import { createSearchController, shapeSegments, countRows, parseTagQuery, groupByPath, readPrefs, writePrefs, TIER_TIERS, foldDocTags, formatDocAge, createTokenShim, chipsVisible } from '../utils/search.js'
 import { escapeRe, sliceWindow, firstHitIndex, renderInline, TIER_LABEL } from '../utils/snippetRender.js'   // 渲染管线单点（S2/T4 迁出组件，防两仓漂移）
@@ -108,14 +108,12 @@ export const SearchPanel = {
     const privacyNote = computed(() => !!(appState && appState.privacyDirs && appState.privacyDirs.length))
 
     // ── ① tag 选择器行（spec 2026-11-13 §3-①）────────────────────────────
-    // /api/tags 全量（doc_count 降序）；失败/空 → 行隐藏（v-if），搜索照常
-    const tagOptions = ref([])
+    // /api/tags 全量（doc_count 降序）；失败/空 → 行隐藏（v-if），搜索照常。
+    // 单一源 = app.js state.tagOptions（P1 修复 2026-12-23：曾为组件局部 ref——桌面/移动
+    // 两实例各自独立缓存，tag 变更后零失效点；现 app.js refreshTags() 唯一取数：boot 首取 /
+    // 激活重取 / 写点 bump）。失败静默保留旧值，语义同旧 onMounted 自取。
+    const tagOptions = computed(() => (appState && appState.tagOptions) || [])
     const tagsExpanded = ref(false)
-    onMounted(() => {
-      api.getTags()
-        .then(t => { tagOptions.value = t || [] })
-        .catch(() => { /* 端点失败（如 legacy 无 graph 表）→ 选择器行不渲染 */ })
-    })
     // 芯片选中态 = 输入框解析派生（手输 #foo 也点亮；单一事实源，零新状态机）
     const selectedTags = computed(() => parseTagQuery(searchQuery.value).tags)
     const visibleTags = computed(() => tagsExpanded.value ? tagOptions.value : tagOptions.value.slice(0, 5))
