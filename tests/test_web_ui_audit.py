@@ -1835,8 +1835,8 @@ def test_home_study_grid_spec_pins():
     # C 账龄走服务端 age_days（S.ageDay），不借 fmtRel；B 行迹走 fmtRel，不借 age_days
     assert "S.ageDay(ageDays)" in home, "C 账龄须走服务端 ageDay（age_days 单一源）"
 
-    # ⑤ §10 语料单位「篇」（非「文件」）；活跃零态「近 7 天没有动静」+ 今日柱条件铜色
-    assert "篇 · " in home and "文件 · " not in home, "语料行单位须「篇」（spec §10）"
+    # ⑤ §10 语料单位「文件」（2026-12-25 §13 修订，原「篇」作废）；活跃零态「近 7 天没有动静」+ 今日柱条件铜色
+    assert "文件 · " in home and "篇 · " not in home, "语料行单位须「文件」（spec §10/§13）"
     assert "近 7 天没有动静" in voice, "活跃零态文案缺失"
     assert 'v-if="eTotal > 0">近 7 天' in home and "HOME_COPY.sg.e.noActivity" in home, \
         "活跃行须 total>0 显计数、否则零态文案"

@@ -332,15 +332,9 @@ export const Home = {
       <div class="sg-home">
         <div class="sg-grid">
 
-          <!-- M 报头【文档头】栏 1–12 行 1：报名 + 日期行；纯报头无入口 -->
-          <header class="sg-mast sg-stage1">
-            <span class="sg-mast-word">{{ HOME_COPY.sg.mastWord }}</span>
-            <span class="sg-mast-date">{{ mastDate }}</span>
-          </header>
-
-          <!-- ① G1 头条 / 管家声音【文档头】栏 1–12 行 2；数量短语 = f(cCount) 禁写死 -->
+          <!-- ① G1 头条 / 管家声音【文档头】通栏行 1（报头双线并入 G1 顶）；数量短语 = f(cCount) 禁写死 -->
           <section class="sg-g1 sg-stage1">
-            <p class="sg-over">{{ HOME_COPY.sg.over }}</p>
+            <p class="sg-over">{{ HOME_COPY.sg.over }}<span class="sg-over-date">{{ mastDate }}</span></p>
             <h1 class="sg-h1"><span v-for="(seg, i) in g1.hi" :key="i" :class="{ 'sg-absent': seg.a }">{{ seg.t }}<span v-if="seg.anch" class="sg-anch" :title="r1Title">R1</span></span></h1>
             <p v-for="(s, i) in g1.said" :key="i" class="sg-stand">{{ s.t }}<span v-if="s.anch" class="sg-anch" :title="r1Title">R1</span></p>
             <div class="sg-g1-act">
@@ -448,21 +442,21 @@ export const Home = {
             <section class="sg-e sg-stage2">
               <h2 class="sg-zone-h">{{ HOME_COPY.sg.e.title }}</h2>
               <div class="sg-row">
-                <span class="sg-m"></span><span class="sg-it">{{ HOME_COPY.sg.e.itemCorpus }}</span>
-                <span class="sg-ob"><b>{{ eFiles }}</b> 篇 · <b>{{ eDirs }}</b> 目录</span><span class="sg-ag"></span><span></span>
+                <span class="sg-it">{{ HOME_COPY.sg.e.itemCorpus }}</span>
+                <span class="sg-ob"><b>{{ eFiles }}</b> 文件 · <b>{{ eDirs }}</b> 目录</span><span class="sg-ag"></span><span></span>
               </div>
               <div class="sg-row">
-                <span class="sg-m"></span><span class="sg-it">{{ HOME_COPY.sg.e.itemTags }}</span>
+                <span class="sg-it">{{ HOME_COPY.sg.e.itemTags }}</span>
                 <span class="sg-ob"><span class="sg-tags" v-if="eTags.length"><span class="sg-leader" v-for="t in eTags" :key="t.name"><span class="sg-tag">{{ t.name }}</span><span class="sg-dots"></span><span class="sg-tag-c">{{ t.count }}</span></span></span><span v-else class="sg-dim">{{ HOME_COPY.sg.e.tagsEmpty }}</span></span><span class="sg-ag"></span><span></span>
               </div>
               <div class="sg-row">
-                <span class="sg-m"></span><span class="sg-it">{{ HOME_COPY.sg.e.itemActivity }}</span>
-                <span class="sg-ob">
+                <span class="sg-it">{{ HOME_COPY.sg.e.itemActivity }}</span>
+                <span class="sg-ob sg-actrow">
+                  <span v-if="eTotal > 0">近 7 天 <b>{{ eTotal }}</b> 处</span>
+                  <span v-else class="sg-dim">{{ HOME_COPY.sg.e.noActivity }}</span>
                   <span class="sg-bars" :title="HOME_COPY.sg.e.barsTitle">
                     <span class="sg-bar-u" v-for="(b, i) in eBars" :key="i"><span class="sg-bar" :class="{ 'today': b.today }" :style="'height:' + b.h + 'px'"></span><span class="sg-bar-l">{{ b.label }}</span></span>
                   </span>
-                  <span v-if="eTotal > 0">近 7 天 <b>{{ eTotal }}</b> 处</span>
-                  <span v-else class="sg-dim">{{ HOME_COPY.sg.e.noActivity }}</span>
                 </span><span class="sg-ag"></span>
                 <a class="sg-link sg-en" href="#" @click.prevent="goLedger">{{ HOME_COPY.sg.e.ledger }}</a>
               </div>

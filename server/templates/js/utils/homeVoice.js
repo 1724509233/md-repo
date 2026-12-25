@@ -113,7 +113,7 @@ export const HOME_COPY = {
     trash: (n) => `回收站里还有 ${n} 个批次`,
     trashLink: '去回收站 →',
   },
-  foot: '打开网站我就在这张桌前 · 点左上角字样随时回来',
+  foot: '打开网站我就在这张桌前 · 点左下角的 M 随时回来',
   loadFail: '没打听到消息',
   retry: '重试',
 
@@ -124,7 +124,6 @@ export const HOME_COPY = {
      跳转(brass 实字) / 原地动作(ink + brass 虚线底边) / 正文(ink-soft 无下划线)。
      占位行诚实标注（不放假数据，同设计稿收藏占位先例）。 */
   sg: {
-    mastWord: '书房记事',
     over: '管家日报',
     weekdays: ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'],
     c: {

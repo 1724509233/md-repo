@@ -2024,8 +2024,7 @@ details.d-sec .body { padding: 8px 12px 14px; }
 
 /* ── 十二栏网格（唯一骨架；区吸附栏界，C/E 左栏定长叠放、B 右栏通高）── */
 .sg-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
-.sg-mast { grid-column: 1 / -1; grid-row: 1; }
-.sg-g1   { grid-column: 1 / -1; grid-row: 2; }
+.sg-g1   { grid-column: 1 / -1; grid-row: 1; }
 .sg-c    { grid-column: 1 / 6;  grid-row: 3; }       /* 栏 1–5 · 行 3 · 焦点（承接 G1 左上视线） */
 .sg-e    { grid-column: 1 / 6;  grid-row: 4; }       /* 栏 1–5 · 行 4 · 左下角 */
 .sg-b    { grid-column: 6 / -1; grid-row: 3 / 5; }   /* 栏 6–12 · 纵贯行 3–4 · 右侧通高 */
@@ -2033,19 +2032,10 @@ details.d-sec .body { padding: 8px 12px 14px; }
 .sg-skel, .sg-loadfail { grid-column: 1 / -1; }      /* 骨架/降级行通栏（行自动落报头+头条后） */
 
 /* ── M 报头【文档头】：报名 + 日期行；粗细双线；纯报头无入口 ── */
-.sg-mast {
-  border-top: 3px solid var(--ink); border-bottom: 1px solid var(--line);
-  padding: 12px 0 10px;
-  display: flex; justify-content: space-between; align-items: baseline; gap: 14px;
-}
-.sg-mast-word { font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: .26em; color: var(--ink); display: flex; align-items: center; }
-/* 古铜落点①：报头方点 */
-.sg-mast-word::before { content: ""; width: 9px; height: 9px; background: var(--brass); margin-right: 12px; flex-shrink: 0; }
-.sg-mast-date { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* ── ① G1 头条 / 管家声音【文档头】：通栏行 2 ── */
-.sg-g1 { padding: 26px 0 24px; border-bottom: 1px solid var(--line); }
-.sg-over { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 10.5px; letter-spacing: .34em; color: var(--ink-soft); margin: 0 0 12px; }
+/* ── ① G1 头条 / 管家声音【文档头】：通栏行 1；报头双线（3px 顶）并入此处 ── */
+.sg-g1 { padding: 10px 0 24px; border-bottom: 1px solid var(--line); }
+.sg-over { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 10.5px; letter-spacing: .34em; color: var(--ink-soft); margin: 0 0 12px; display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.sg-over-date { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; letter-spacing: 0; color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sg-h1 { font-size: 33px; line-height: 1.34; font-weight: 600; letter-spacing: .01em; margin: 0; }
 /* 古铜落点③：头条缺席时长 */
 .sg-absent { font-style: normal; color: var(--brass); }
@@ -2125,10 +2115,13 @@ details.d-sec .body { padding: 8px 12px 14px; }
 
 /* ── ④ E「您的书房」栏 1–5 行 4：左下角（定长短块）；顶一道细线与 C 分隔 ── */
 .sg-e { padding: 20px 22px 0 0; border-top: 1px solid var(--line); align-self: start; }
-.sg-e .sg-row { padding: 5px 0; }
+.sg-e .sg-row { grid-template-columns: 46px minmax(0, 1fr) auto auto; padding: 5px 0; }
 .sg-e .sg-it { font-size: 11.5px; }
 .sg-e .sg-ob { font-size: 12px; color: var(--ink-soft); }
 .sg-e .sg-ob b { font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* 活跃行：值列 flex，统计文字居左、直方图推右缘（margin-left:auto 拉开间距） */
+.sg-e .sg-ob.sg-actrow { display: flex; align-items: baseline; gap: 12px; }
+.sg-e .sg-actrow .sg-bars { margin-left: auto; margin-right: 0; }
 /* 点线目录（leader lines） */
 .sg-tags { margin-top: 2px; display: block; }
 .sg-leader { display: flex; align-items: baseline; gap: 7px; padding: 2px 0; font-size: 11.5px; }
@@ -2170,7 +2163,7 @@ a.sg-anch { cursor: pointer; }   /* R2 双向锚可点（滚动落位 + 高亮�
 /* ── 窄屏：<1024 十二栏折六栏，C 落通栏自占一行（焦点不坍）── */
 @media (max-width: 1023px) {
   .sg-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .sg-mast, .sg-g1, .sg-c, .sg-b, .sg-e { grid-column: 1 / -1; grid-row: auto; }
+  .sg-g1, .sg-c, .sg-b, .sg-e { grid-column: 1 / -1; grid-row: auto; }
   .sg-c { padding: 22px 0; border-bottom: 1px solid var(--line); }
   .sg-b { padding: 22px 0; border-left: 0; }   /* 底距补足：B 末行不贴 E 的 border-top */
   .sg-e { padding: 20px 0 0; }
