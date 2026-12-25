@@ -844,3 +844,40 @@ def test_context_inject_frame_line_boundary_exclusive():
             "boundary ≥ 帧 seq → 帧不回放（与①互斥，双条不可达）"
 
     asyncio.run(go())
+
+
+# ── pending_confirms：home C 区「确认」队列读面（书房网格 2026-12-25）──────
+
+
+def test_pending_confirms_lists_live_running_entries():
+    """只数 running run 的活条目 {session_id, tool_call_id}；终态 run 不计、
+    不可解析 agent 跳过不炸（fail-open）——home 路由经 ctx.confirm_queue 消费。"""
+    from server.agent.runhub import RunHub, Run
+
+    class FakeA:
+        def __init__(self, pc):
+            self.pending_confirms = pc
+
+    agents = {
+        "s1": FakeA({"t1": {"event": None, "approved": None},
+                     "t2": {"event": None, "approved": None}}),
+        "s2": FakeA({}),                        # running 但无确认
+        "s3": FakeA({"t9": {"event": None}}),   # 终态 → 不计
+    }
+
+    def get_agent(sid):
+        if sid == "boom":
+            raise KeyError(sid)
+        return agents[sid]
+
+    hub = RunHub(get_agent=get_agent, get_lock=lambda sid: asyncio.Lock(),
+                 persist=lambda sid: None, load_messages=lambda sid: [],
+                 prepare_doc=lambda raw: {})
+    hub._runs["s1"] = Run(run_id="r1", state="running")
+    hub._runs["s2"] = Run(run_id="r2", state="running")
+    hub._runs["s3"] = Run(run_id="r3", state="finished", finished_at=None)
+    hub._runs["boom"] = Run(run_id="r4", state="running")  # agent 不可解析
+
+    out = hub.pending_confirms()
+    assert out == [{"session_id": "s1", "tool_call_id": "t1"},
+                   {"session_id": "s1", "tool_call_id": "t2"}]

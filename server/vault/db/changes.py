@@ -175,6 +175,24 @@ def count_changes_sources(
     return conn.execute(sql, params).fetchone()[0]
 
 
+def daily_change_counts(conn: sqlite3.Connection, since: float = 0.0) -> dict[str, int]:
+    """``change_log`` rows per server-local calendar day after ``since``.
+
+    Home E-zone「活跃」bar (书房网格 2026-12-25). Grouped by server-local day
+    (single-machine LAN single timezone — the same convention as the my_days
+    grouping in routes/home.py); returns a ``{"YYYY-MM-DD": count}`` map. Days
+    with zero rows are simply absent — the caller fills the series. Counts ALL
+    sources and ALL ops (the study's whole pulse, not a user-only footprint).
+    SQL-side grouping so a busy vault never truncates the counts (no LIMIT).
+    """
+    rows = conn.execute(
+        "SELECT strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') AS day, "
+        "count(*) AS n FROM change_log WHERE ts > ? GROUP BY day",
+        (since,),
+    ).fetchall()
+    return {r[0]: r[1] for r in rows}
+
+
 def clear_changes(conn: sqlite3.Connection) -> None:
     """Remove all change events (called on server startup)."""
     conn.execute("DELETE FROM change_log")

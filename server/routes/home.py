@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi.responses import JSONResponse
 from openai import AsyncOpenAI
@@ -24,6 +27,7 @@ from ..vault.db.file_index import get_all_files
 
 SYSTEM_WINDOW_DAYS = 7   # 系统活动窗下界（§5.1 钳制）
 MY_WINDOW_DAYS = 3       # 足迹窗固定值（§3-G3，与缺席窗解耦）
+ACTIVITY_WINDOW_DAYS = 7  # E 区「活跃」条窗（书房网格 2026-12-25，与系统窗同值）
 
 _OP_KEYS = ("seq", "ts", "action", "path", "from_path")  # ops 行形（seq 只做同 ts 平手稳定序）
 
@@ -51,9 +55,79 @@ def _ops_of(rows: list[dict]) -> list[dict]:
     return [{k: r[k] for k in _OP_KEYS} for r in rows]
 
 
+def _iso_age(iso, now: float) -> tuple[int | None, str | None]:
+    """回收站批次 ``deleted_at`` → (账龄天数, 服务器本地删除日)。
+
+    形态 ``YYYY-MM-DDTHH:MM:SS[Z]``（trash ``_now_iso`` 为 UTC；测试/历史形态
+    可无 Z——一律按 UTC 解）。账龄 = floor 日差（与 proposals age_days 同口径）；
+    日期转服务器本地日（与 my_days 分组同约定，「含 MM-DD 删的」展示用）。
+    None/不可解析 → (None, None)（宁缺勿错，前端账龄槽留空）。
+    """
+    if not iso:
+        return None, None
+    try:
+        dt = datetime.strptime(str(iso)[:19], "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=timezone.utc)
+    except ValueError:
+        return None, None
+    ts = dt.timestamp()
+    return max(0, int((now - ts) // 86400)), time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def _study_payload(db_conn, vault_dir: Path, now: float,
+                   all_files: list[dict]) -> dict:
+    """E 区「您的书房」数据（书房网格 2026-12-25）：语料规模 + 标签 top5 +
+    近 7 天活跃。三面全部复用既有端点同口径聚合（/api/docs 可见面、/api/tags、
+    change_log 按日），不新增端点、不新增 SQL 面（按日聚合在 vault/db/changes）。
+    """
+    from ..vault.fs.vault_ops import EXCLUDED_INDEX_DIRS, is_hidden_content
+    from ..vault.db.graph_sql import graph_tag_counts
+    from ..vault.db.changes import daily_change_counts
+
+    # 语料规模——与 /api/docs 同一可见面（is_hidden_content 段级点前缀 + 顶层
+    # index/ 机器区排除；口径源 = routes/console.py list_docs，漂移即改两处）。
+    # dirs = os.walk 同剪枝（点目录不 descend + 机器区根不 descend）。
+    files = 0
+    for f in all_files:
+        parts = f["path"].split("/")
+        if is_hidden_content(parts):
+            continue
+        if len(parts) > 1 and parts[0].lower() in EXCLUDED_INDEX_DIRS:
+            continue
+        files += 1
+    dirs = 0
+    for root, dirnames, _ in os.walk(vault_dir):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        rel_root = Path(root).relative_to(vault_dir)
+        if rel_root == Path("."):
+            dirnames[:] = [d for d in dirnames if d.lower() not in EXCLUDED_INDEX_DIRS]
+        dirs += len(dirnames)
+
+    # 标签 top5——与 /api/tags 同一 SQL（graph_tag_counts：doc_count 降序、name
+    # 升序）；legacy vault 无 graph 表 → []（优雅降级，不 500）。
+    try:
+        tags = [{"name": n, "count": c} for n, c in graph_tag_counts(db_conn)[:5]]
+    except Exception:
+        logger.warning("home study tag probe failed", exc_info=True)
+        tags = []
+
+    # 活跃——change_log 按服务器本地日聚合（全 source 全 op = 书房整体脉搏）。
+    # SQL 分组无 limit 截断；since 取窗下界超集，只读 7 个展示日的计数（窗外
+    # 日行自然弃——「近 7 天」= 7 根柱之和，展示即事实）。
+    counts = daily_change_counts(db_conn, now - ACTIVITY_WINDOW_DAYS * 86400)
+    days = []
+    for i in range(ACTIVITY_WINDOW_DAYS - 1, -1, -1):
+        date = time.strftime("%Y-%m-%d", time.localtime(now - i * 86400))
+        days.append({"date": date, "count": counts.get(date, 0)})
+    total = sum(d["count"] for d in days)
+    return {"corpus": {"files": files, "dirs": dirs}, "tags": tags,
+            "activity": {"days": days, "total": total}}
+
+
 def build_home_payload(db_conn, *, vault_dir, aliases: frozenset[str],
                        since: float | None, seen_ts: float | None,
-                       ledger_conn=None, now: float | None = None) -> dict:
+                       ledger_conn=None, now: float | None = None,
+                       confirm_queue=None) -> dict:
     now = time.time() if now is None else now
     eff = _effective_since(since, now)
 
@@ -90,19 +164,45 @@ def build_home_payload(db_conn, *, vault_dir, aliases: frozenset[str],
     # 直接复用上面 system_groups 的窗内行集，不再另查 seq 游标）——
     # watchdog（含用户自己的 Obsidian 编辑与 MCP 直写）恒不计，违者即违
     # §4.1 真账铁律（oracle 送审 B2）。计数单位 = distinct path「篇」。
+    # 书房网格扩面（2026-12-25，C 区）：账龄（最老待审提案 / 最老回收批）+
+    # confirm 队列——全部增量键，旧前端忽略未知键即向后兼容。
     actions = {"pending_proposals": 0, "unseen_agent_docs": 0,
-               "conflicts": 0, "conflict_path": None, "trash_batches": 0}
+               "conflicts": 0, "conflict_path": None, "trash_batches": 0,
+               "proposal_oldest_age_days": None,
+               "trash_oldest_age_days": None, "trash_oldest_deleted": None,
+               "confirms": []}
     if ledger_conn is not None:
         from ..services.proposals import status_summary
-        actions["pending_proposals"] = status_summary(
-            ledger_conn)["by_status"]["awaiting_review"]
+        # now 注入（可测性）：age_days 基准与 payload.window.until 同时钟。
+        summ = status_summary(ledger_conn, now)
+        actions["pending_proposals"] = summ["by_status"]["awaiting_review"]
+        # awaiting_review 已按 age_days 降序 → 首元素即最老（账龄槽用）。
+        awaiting = summ["awaiting_review"]
+        actions["proposal_oldest_age_days"] = (
+            awaiting[0]["age_days"] if awaiting else None)
     # conflict_path：计数同一次扫描里取第一个冲突路径——前端点击只扫 /api/docs
     # 可见面，机器区（如 index/）被树排除会永远找不到，故由服务端给出可开路径。
-    conflict_paths = [f["path"] for f in get_all_files(db_conn) if ".conflict-" in f["path"]]
+    # all_files 一次扫描两用：冲突路径 + E 区语料规模（_study_payload）。
+    all_files = get_all_files(db_conn)
+    conflict_paths = [f["path"] for f in all_files if ".conflict-" in f["path"]]
     actions["conflicts"] = len(conflict_paths)
     actions["conflict_path"] = conflict_paths[0] if conflict_paths else None
     from ..services.trash import list_trash
-    actions["trash_batches"] = len(list_trash(vault_dir))
+    batches = list_trash(vault_dir)
+    actions["trash_batches"] = len(batches)
+    if batches:
+        # list_trash 按 deleted_at 降序 → 末元素即最老批次（账龄 + 删除日）。
+        age, date = _iso_age(batches[-1].get("deleted_at"), now)
+        actions["trash_oldest_age_days"] = age
+        actions["trash_oldest_deleted"] = date
+    # confirm 队列（C 区行 02）：ctx 槽注入的 runhub.pending_confirms 句柄；
+    # 未接线 / 探测失败 → 空列表（降级不拖垮整页，fail-open + 日志）。
+    if confirm_queue is not None:
+        try:
+            actions["confirms"] = list(confirm_queue())
+        except Exception:
+            logger.warning("home confirm queue probe failed", exc_info=True)
+            actions["confirms"] = []
     # seen_ts 缺席（旧 seq 游标键退役的迁移态）→ 恒 0：本次全不算未看，
     # 前端渲染后游标即落 window.until，下次起正常计。
     if seen_ts is not None:
@@ -115,7 +215,8 @@ def build_home_payload(db_conn, *, vault_dir, aliases: frozenset[str],
     return {"window": {"since": eff, "until": now},
             "system_groups": system_groups,
             "my_days": my_days,
-            "actions": actions}
+            "actions": actions,
+            "study": _study_payload(db_conn, vault_dir, now, all_files)}
 
 
 # ── POST /api/home/summary（§5.2）：按需一句话 + 成本面防护 + 行级出域台账 ──
@@ -244,7 +345,8 @@ def register(app, ctx) -> None:
         aliases = frozenset((ctx.bg_targets or {}).keys())
         return build_home_payload(
             ctx.db_conn, vault_dir=ctx.vault_dir, aliases=aliases,
-            since=since, seen_ts=seen_ts, ledger_conn=ctx.ledger_conn)
+            since=since, seen_ts=seen_ts, ledger_conn=ctx.ledger_conn,
+            confirm_queue=ctx.confirm_queue)
 
     @app.post("/api/home/summary")
     async def home_summary():

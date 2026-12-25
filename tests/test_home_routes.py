@@ -173,6 +173,122 @@ def test_actions_no_bg_targets(vault_dir, db_conn, ledger_conn):
         assert r.json()["actions"]["conflict_path"] is None
 
 
+# ── 书房网格扩面（2026-12-25）：C 区账龄/confirm 队列 + E 区 study 段 ──────
+
+def test_actions_ages_and_confirm_queue(home_client, db_conn, ledger_conn, vault_dir):
+    """C 区扩面：提案/回收账龄（floor 日差，epoch 算术免疫 DST）+ 回收本地删除日
+    + confirm 队列（路由侧无活跃 Run 恒空；注入句柄非空；探测失败 fail-open）。"""
+    import json
+
+    from server.routes.home import build_home_payload
+    from server.services import proposals
+
+    now = time.time()
+    # 待审提案 ×1，created_at 推回 3 天 → 账龄 3
+    r = proposals.create(ledger_conn, vault_dir, "summary", actor="t",
+                         run_id="r1", source_refs=["notes/test.md"],
+                         justification="j", payload={"form": "cache", "body": "b"})
+    proposals.advance(ledger_conn, vault_dir, r["id"], "processing", actor="t")
+    proposals.advance(ledger_conn, vault_dir, r["id"], "awaiting_review", actor="t")
+    ledger_conn.execute("UPDATE proposals SET created_at = ? WHERE id = ?",
+                        (now - 3 * 86400 - 3600, r["id"]))
+    ledger_conn.commit()
+
+    # 回收站批次 ×1，deleted_at 推回 4 天（UTC ISO）→ 账龄 4 + 本地删除日
+    batch = vault_dir / ".trash" / "b1"
+    batch.mkdir(parents=True)
+    (batch / "x.md").write_bytes(b"gone")
+    old_epoch = now - 4 * 86400 - 60
+    old_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(old_epoch))
+    (batch / "meta.json").write_text(json.dumps(
+        {"batch": "b1", "deleted_at": old_iso, "source": "web",
+         "files": [{"path": "x.md", "size": 4}]}), encoding="utf-8")
+
+    actions = home_client.get("/api/home").json()["actions"]
+    assert actions["proposal_oldest_age_days"] == 3
+    assert actions["trash_oldest_age_days"] == 4
+    assert actions["trash_oldest_deleted"] == time.strftime(
+        "%Y-%m-%d", time.localtime(old_epoch))
+    # 路由侧无活跃 Run → confirm 队列恒空（降级形态，不 500）
+    assert actions["confirms"] == []
+
+    # confirm 队列非空形态：build_home_payload 直接注入假句柄（单元面）
+    payload = build_home_payload(
+        db_conn, vault_dir=vault_dir, aliases=frozenset(), since=None,
+        seen_ts=None, ledger_conn=ledger_conn,
+        confirm_queue=lambda: [{"session_id": "s1", "tool_call_id": "t1"}])
+    assert payload["actions"]["confirms"] == [
+        {"session_id": "s1", "tool_call_id": "t1"}]
+
+    # 探测失败 fail-open：句柄抛异常 → 空列表，不拖垮整页
+    def boom():
+        raise RuntimeError("runhub gone")
+
+    payload2 = build_home_payload(
+        db_conn, vault_dir=vault_dir, aliases=frozenset(), since=None,
+        seen_ts=None, ledger_conn=ledger_conn, confirm_queue=boom)
+    assert payload2["actions"]["confirms"] == []
+
+
+def test_study_corpus_and_activity(home_client, db_conn, vault_dir):
+    """E 区：语料规模与 /api/docs 同可见面（index/ 机器区 + 点目录段排除）；
+    活跃 = change_log 按服务器本地日聚合（全 source 全 op），7 根柱 + 总和。"""
+    import hashlib
+
+    from server.vault.db.file_index import upsert_file
+
+    now = time.time()
+    # index/ 机器区 1 篇（排除）+ .private 点目录 1 篇（排除）→ 可见仅 notes/test.md
+    (vault_dir / "index").mkdir()
+    (vault_dir / "index" / "machine.md").write_bytes(b"x")
+    upsert_file(db_conn, "index/machine.md",
+                hashlib.sha256(b"x").hexdigest(), 0.0)
+    (vault_dir / ".private").mkdir()
+    (vault_dir / ".private" / "secret.md").write_bytes(b"y")
+    upsert_file(db_conn, ".private/secret.md",
+                hashlib.sha256(b"y").hexdigest(), 0.0)
+
+    # 活跃：今天 ×2 + 昨天 ×1 + 3 天前 ×1 → 总 4
+    log_change(db_conn, "a.md", "update", source="web", ts=now - 10)
+    log_change(db_conn, "b.md", "create", source="web", ts=now - 20)
+    log_change(db_conn, "c.md", "update", source="agent", ts=now - 86400)
+    log_change(db_conn, "d.md", "update", source="watchdog", ts=now - 3 * 86400)
+
+    study = home_client.get("/api/home").json()["study"]
+    assert study["corpus"] == {"files": 1, "dirs": 1}   # notes/ 唯一可见目录
+    act = study["activity"]
+    assert len(act["days"]) == 7                        # 近 7 天恒 7 根柱
+    assert act["total"] == 4
+    assert act["days"][-1]["count"] == 2               # 末柱 = 今天
+    # 柱序旧→新，末位 = 本地今天
+    assert act["days"][-1]["date"] == time.strftime(
+        "%Y-%m-%d", time.localtime(now))
+
+
+def test_study_tags_top5(home_client, db_conn, vault_dir):
+    """E 区标签 top5：与 /api/tags 同一 SQL（doc_count 降序），截断在第 5。"""
+    from server.vault.orchestration.indexer import graph_extract_file, index_segments
+
+    def _index(rel: str, tags: list) -> None:
+        fm = "---\ntags: [" + ", ".join(tags) + "]\n---\n\n# T\n"
+        (vault_dir / rel).write_bytes(fm.encode("utf-8"))
+        index_segments(db_conn, vault_dir, rel)
+        graph_extract_file(db_conn, vault_dir, rel)
+
+    # 6 标签计数 6,5,4,3,2,1 → top5 截掉 count=1 的 t6
+    _index("f1.md", ["t1"])
+    _index("f2.md", ["t1", "t2"])
+    _index("f3.md", ["t1", "t2", "t3"])
+    _index("f4.md", ["t1", "t2", "t3", "t4"])
+    _index("f5.md", ["t1", "t2", "t3", "t4", "t5"])
+    _index("f6.md", ["t1", "t2", "t3", "t4", "t5", "t6"])
+
+    tags = home_client.get("/api/home").json()["study"]["tags"]
+    assert len(tags) == 5
+    assert [t["name"] for t in tags] == ["t1", "t2", "t3", "t4", "t5"]
+    assert [t["count"] for t in tags] == [6, 5, 4, 3, 2]
+
+
 # ── POST /api/home/summary（§5.2：缓存/单飞/退避 + egress 行级台账）──────
 
 import asyncio  # noqa: E402

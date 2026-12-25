@@ -1,12 +1,21 @@
-/* Home 组件（首页·管家日报，spec 2026-11-22-home-butler-landing §6）：
-   G1 分级一句话（可被 ✨一句话整句替换）/ G2 缺席窗信笺分组 / G3 固定 3d 足迹 /
-   G4 规则行动清单。铁律：G2/G3/G4 全结构化渲染、LLM 无渲染权（G1 的 LLM 文本
-   也只走 Vue 插值转义，全程不碰内 HTML）；数字不经模型。文案单点 = utils/homeVoice.js。 */
-const { ref, computed, inject, onMounted, watch } = Vue
+/* Home 组件（首页·书房网格，冻结稿 2026-12-23-home-study-grid-preview.html；
+   实施法源 docs/superpowers/specs/2026-12-25-home-study-grid-design.md）：
+   十二栏网格五区——M 报头通栏 / G1 头条通栏（管家声音）/ C「我做不了主的事」栏1-5行3 /
+   E「您的书房」栏1-5行4 / B「您的行迹」栏6-12纵贯行3-4。行语法全页唯一（编号·条目·
+   对象·账龄·入口，子行缩进一档）；三档颜色（跳转=brass 实字 / 原地动作=ink+brass 虚线
+   底边 / 正文=ink-soft）；锚点 R1/R2 古铜微标。铁律：全结构化渲染、LLM 无渲染权
+   （G1 的 LLM 文本只走 Vue 插值转义，全程不碰内 HTML）；数字不经模型。文案单点 =
+   utils/homeVoice.js。旧 G2 缺席窗信笺族出页（承接位 = E「流水账 ›」→ 监控工作台）；
+   my_days / 折叠 / 死行划线 + 行级恢复 / homeVoice 文案全继承（2026-12-23 第一批）。
+   时间换算两区不互借（§11）：C 账龄 = 服务端 age_days（ageDay：0→今天 / ≥1→N 天）；
+   B 行迹 = 客户端 fmtRel（format.js，≥2 天回退 fmtMD）。活性（§12）：当日纸报快照，
+   无轮询无心跳；刷新仅 首页进入/重激活（v-if 重挂 onMounted）+ 原地动作 homeRefreshSeq。 */
+const { ref, computed, inject, onMounted, watch, nextTick } = Vue
 import {
   LS_KEYS, HOME_COPY, tierOf, greetingOf, absentPhrase, cnCount,
-  groupHead, OP_VERB, OP_SUM, OP_ORDER,
+  OP_VERB, OP_SUM, OP_ORDER,
 } from '../utils/homeVoice.js'
+import { fmtRel, fmtMD } from '../utils/format.js'
 import { useSkeletonGate } from '../utils/skel.js'
 
 /* S0 判据：运行时标志（spec §6.1）——本会话首次 mount 后置真；「离开」的定义
@@ -15,7 +24,7 @@ let bootedOnce = false
 
 export const Home = {
   name: 'Home',
-  emits: ['open-doc', 'open-proposals', 'open-trash'],
+  emits: ['open-doc', 'open-proposals', 'open-trash', 'open-chat', 'open-monitor'],
   setup(props, { emit }) {
     const state = inject('state')
     const api = inject('api')
@@ -23,23 +32,19 @@ export const Home = {
 
     const data = ref(null)
     const loadFailed = ref(false)
-    // 骨架屏阈值门（backlog #20）：G2–G4 等 fetchHome（最重聚合查询）——按真实行刻度铺灰条；
-    // G1 纯前端合成恒真身不骨架化。取数失败即收（降级行接管），骨架不常驻。
+    // 骨架屏阈值门（backlog #20）：fetchHome 在途按真实行刻度铺灰条；G1 纯前端合成恒真身
+    // 不骨架化。取数失败即收（降级行接管），骨架不常驻。
     const skelOn = useSkeletonGate(() => !data.value && !loadFailed.value)
-    const expanded = ref(new Set())
+    const expanded = ref(new Set())      // B 区 my_days 日展开态（默认展开最近一天）
     const summary = ref('')
     const summing = ref(false)
     const sumNote = ref('')
     /* 游标 ts 化（2026-11-23）：renderSeenTs = 本次渲染的未看对比基准（请求携带的
-       旧 seen_ts，epoch 秒；null=本次全不算未看）。localStorage 已先推进，未看标记
-       用这个旧值判——同次渲染内保持，下次自然消失。baseSinceMs = 缺席窗起点（ms），
-       回看「收起」要回它；lookback = 回看窗开着。 */
+       旧 seen_ts，epoch 秒；null=本次全不算未看）。G2 出页后游标逻辑保留（服务端
+       unseen 计数仍算，向后兼容）。 */
     const renderSeenTs = ref(null)
-    const baseSinceMs = ref(0)
-    const lookback = ref(false)
 
-    /* ── 分级（进首页算一次；spec §6.3）──
-       lastPresence: undefined=存储不可读 / null=键不存在（真首次）/ number=上次在场 ms */
+    /* ── 分级（进首页算一次；spec §6.3）── */
     const boot = (() => {
       const now = Date.now()
       let presence
@@ -54,25 +59,42 @@ export const Home = {
 
     const shortStay = computed(() => boot.tier === 'S0' || boot.tier === 'S1')
     const actions = computed(() => (data.value && data.value.actions) || null)
-    const groups = computed(() => (data.value && data.value.system_groups) || [])
     const myDays = computed(() => (data.value && data.value.my_days) || [])
-    const over7d = computed(() => !!data.value &&
-      (data.value.window.until - data.value.window.since) >= 7 * 86400)
+    const study = computed(() => (data.value && data.value.study) || null)
 
-    /* ── G1 组装（hi = 段落数组，a=true 段落黄铜；LLM 摘要整句替换）── */
+    /* ── 报头日期行（M）：boot 钟 → YYYY-MM-DD · 星期X（文档头，非数据）── */
+    const mastDate = (() => {
+      const d = new Date(boot.now)
+      const p = (n) => String(n).padStart(2, '0')
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+        + ' · ' + HOME_COPY.sg.weekdays[d.getDay()]
+    })()
+
+    /* ── C 待批总数（§2 渲染函数 f 的输入）：四类计数和，前端求和（服务端不加 total 键）。
+       R1 锚与 G1 数量短语同以此为输入；total=0 → G1 无数量短语 + C 零态行（§10）。── */
+    const cCount = computed(() => {
+      const a = actions.value
+      if (!a) return 0
+      return a.pending_proposals + (a.confirms ? a.confirms.length : 0)
+        + a.conflicts + a.trash_batches
+    })
+    /* f(total)：「N 件」——一–十汉字、>10 阿拉伯（cnCount 唯一渲染函数；G1 按语与
+       C 区头共用，禁写死样稿数量词）。total=0 时模板不渲数量短语（v-if cCount>0）。 */
+    const cCountText = computed(() => cnCount(cCount.value) + HOME_COPY.sg.c.countUnit)
+
+    /* ── G1 组装（hi = 头条分段，a=true 黄铜缺席、anch=R1 计数锚；said = 按语段落）。
+       数量短语一律走 cnCount（f），与 C 区头同一函数；LLM 摘要整句替换（无锚）。── */
     const g1 = computed(() => {
       if (summary.value) return { hi: [{ t: summary.value }], said: [] }
       const g = greetingOf(boot.now)
       const C = HOME_COPY.g1
-      const n = actions.value ? actions.value.unseen_agent_docs
-                             + actions.value.pending_proposals
-                             + actions.value.conflicts
-                             + actions.value.trash_batches : 0
+      const n = cCount.value
+      const R1 = { anch: 'R1' }   // 计数段锚（仅当段内含数，即 n>0）
       switch (boot.tier) {
         case 'S0': return { hi: [{ t: n ? C.s0Has : C.s0Quiet }], said: [] }
         case 'S1': return { hi: [{ t: `${g}。${C.s1}` }], said: [] }
-        case 'nostorage': return { hi: [{ t: `${g}。` }], said: [C.nostorageSaid] }
-        case 'first': return { hi: [{ t: `${g}。` }], said: [C.firstSaid] }
+        case 'nostorage': return { hi: [{ t: `${g}。` }], said: [{ t: C.nostorageSaid }] }
+        case 'first': return { hi: [{ t: `${g}。` }], said: [{ t: C.firstSaid }] }
       }
       // S2–S4：缺席叙事（数字只在 ≥15min 出现）
       const absentSec = boot.presence ? (boot.now - boot.presence) / 1000 : 0
@@ -81,99 +103,106 @@ export const Home = {
         if (!n) return { hi: [{ t: `${g}。您离开的` }, { t: phrase, a: true }, { t: C.s2QuietTail }], said: [] }
         const h = Math.max(1, Math.floor(absentSec / 3600))
         return { hi: [{ t: `${g}。${C.s2HasHead}` }, { t: `${h} 个小时`, a: true },
-                      { t: `${C.s2HasTail}${n}${C.s2HasTail2}` }], said: [] }
+                      { t: `${C.s2HasTail}${cnCount(n)}${C.s2HasTail2}`, ...R1 }], said: [] }
       }
-      if (phrase) return { hi: [{ t: `${g}。${C.longHead}` }, { t: phrase, a: true }, { t: C.longTail }],
-        said: n ? [`${C.longSaid}${C.longSaidHasHead}${cnCount(n)}${C.longSaidHasTail}`] : [C.longSaid] }
-      return { hi: [{ t: `${g}。` }], said: [C.nostorageSaid] }   // 理论不可达兜底
+      if (phrase) return {
+        hi: [{ t: `${g}。${C.longHead}` }, { t: phrase, a: true }, { t: C.longTail }],
+        said: n ? [{ t: `${C.longSaid}${C.longSaidHasHead}${cnCount(n)}${C.longSaidHasTail}`, ...R1 }]
+                : [{ t: C.longSaid }],
+      }
+      return { hi: [{ t: `${g}。` }], said: [{ t: C.nostorageSaid }] }   // 理论不可达兜底
     })
 
-    /* ── G2/G3/G4 展示层 ── */
-    const g2Title = computed(() => over7d.value ? HOME_COPY.g2.title7d : HOME_COPY.g2.title)
-    const g3Title = computed(() => shortStay.value ? HOME_COPY.g3.titleShort : HOME_COPY.g3.title)
-
-    /* 回看开关渲染条件：缺席窗比 3 天窄才出现。「现在」用 payload.window.until
-       （服务端时钟），缺席窗 since 用 baseSinceMs——扩窗重取后数据里的 since 已是
-       扩窗值，条件仍按缺席窗判，钮才恒可达「收起」态。 */
-    const canLookback = computed(() => !!data.value &&
-      baseSinceMs.value / 1000 > data.value.window.until - 3 * 86400)
-
-    /* ── G2 渲染结构：actor 桶 → 日段 → 文件行（2026-11-23 重构波）──
-       日段 = 服务器本地日期（单机 LAN 单时区，前端 Date 与服务端 localtime 同区）
-       降序；段内按 path 归并（ops 已 ts 降序 → 日段与行天然新在前）。 */
-    function localDay(tsSec) {
-      const d = new Date(tsSec * 1000)
-      const p = (n) => String(n).padStart(2, '0')
-      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
-    }
-    const CHIP_ORDER = ['新建', '编辑', '移动', '删除', '恢复']
-    const isDel = (a) => a === 'deleted' || a === 'delete'
-    const g2Groups = computed(() => {
-      if (!data.value) return []
-      const until = data.value.window ? data.value.window.until : Date.now() / 1000
-      const seen = renderSeenTs.value   // 旧游标：未看点用推进前基准，别用推进后的值
-      const today = localDay(until)
-      const yest = localDay(until - 86400)
-      return groups.value.map((g) => {
-        const byDay = new Map()
-        for (const op of g.ops) {
-          const date = localDay(op.ts)
-          let day = byDay.get(date)
-          if (!day) { day = { date, rows: new Map() }; byDay.set(date, day) }
-          let row = day.rows.get(op.path)
-          if (!row) {
-            const i = op.path.lastIndexOf('/')
-            row = { path: op.path, name: i < 0 ? op.path : op.path.slice(i + 1),
-                    dir: i < 0 ? '' : op.path.slice(0, i), ops: [] }
-            day.rows.set(op.path, row)
-          }
-          row.ops.push(op)
-        }
-        const days = [...byDay.values()].map((day) => ({
-          date: day.date,
-          title: day.date === today ? '今天' : day.date === yest ? '昨天' : md(day.date),
-          rows: [...day.rows.values()].map((r) => {
-            const cnt = {}
-            for (const op of r.ops) {
-              const label = OP_SUM[op.action] || op.action
-              cnt[label] = (cnt[label] || 0) + 1
-            }
-            return {
-              path: r.path, name: r.name, dir: r.dir,
-              chips: CHIP_ORDER.filter((c) => cnt[c]).map((c) => `${c}×${cnt[c]}`),
-              lastTs: r.ops[0].ts,   // ops ts 降序 → 首元素即末次
-              unseen: seen !== null && r.ops.some((op) => op.ts > seen),
-              dead: r.ops.every((op) => isDel(op.action)),   // 全删行点了只撞 404 幽灵态
-            }
-          }).sort((a, b) => (b.unseen ? 1 : 0) - (a.unseen ? 1 : 0)),   // 未看优先置顶（稳定序，段内仍新在前）——折叠封顶下未读点绝不藏进「还有 N 篇」
-        }))
-        return { actor: g.actor, alias: g.alias, days }
+    /* ── C 区行（§7：四类固定序 01 提案 / 02 确认 / 03 冲突 / 04 回收站——编号 = C 行号，
+       固定不变，非文档 id 非分页号）。total>0 时四行恒渲染（计数 0 也有行，R2 锚的
+       稳定靶）；total=0 → 模板渲零态行（§10，无编号无箭）。账龄 §11：服务端 age_days
+       （0→今天 / ≥1→N 天），仅计数>0 且有 age 字段时显；confirm 行账龄槽恒空。── */
+    const cRows = computed(() => {
+      const a = actions.value
+      if (!a) return []
+      const S = HOME_COPY.sg.c
+      const conf = a.confirms || []
+      const del = a.trash_oldest_deleted ? String(a.trash_oldest_deleted).slice(5) : ''
+      // 冲突优先服务端 conflict_path（计数口径=全 files 表，含机器区）；可见面兜底仅防旧 payload
+      const cp = a.conflict_path || (state.files || []).find((f) => f.path && f.path.includes('.conflict-'))
+      const mk = (num, k, item, count, obj, ageDays, go, act) => ({
+        num, k, item, count, obj,
+        age: (count > 0 && ageDays != null) ? S.ageDay(ageDays) : '',
+        go, act,
       })
+      return [
+        mk('01', 'p', S.itemProposal, a.pending_proposals, S.objProposal(a.pending_proposals),
+           a.proposal_oldest_age_days, S.goProposals, () => emit('open-proposals')),
+        mk('02', 'f', S.itemConfirm, conf.length, S.objConfirm(conf.length),
+           null, S.goConfirm, () => { const c0 = conf[0]; if (c0) emit('open-chat', c0.session_id) }),
+        mk('03', 'c', S.itemConflict, a.conflicts, S.objConflict(a.conflicts),
+           null, S.goConflict, () => { const p = cp && (cp.path || cp); if (p) emit('open-doc', p) }),
+        mk('04', 't', S.itemTrash, a.trash_batches, S.objTrash(a.trash_batches, del),
+           a.trash_oldest_age_days, S.goTrash, () => emit('open-trash')),
+      ]
     })
-    /* 日段行数封顶折叠（2026-11-23 噪声治理，同 my_days「紧凑+展开」语法）：
-       超 G2_DAY_CAP 显前 8（未看已置顶）+「还有 N 篇……展开›」。只折展示，
-       计数/未看/G4 谓词全不动；展开态仅存内存，重取（load/回看）回默认。 */
-    const G2_DAY_CAP = 8
-    const expandedG2 = ref(new Set())
-    function g2DayKey(g, d) { return g.actor + '/' + (g.alias || '') + '@' + d.date }
-    function g2Base(d) { return d.rows.length <= G2_DAY_CAP ? d.rows : d.rows.slice(0, G2_DAY_CAP) }
-    function g2Fold(d) { return d.rows.slice(G2_DAY_CAP) }   // 折叠区内容（恒在 DOM，靠 0fr 收高度）
-    function toggleG2Day(key) {
-      const s = new Set(expandedG2.value)
-      if (s.has(key)) s.delete(key); else s.add(key)
-      expandedG2.value = s
-    }
-    function openRow(r) {
-      if (r.dead) return   // openPath 守卫精神：组内全 delete 不可点
-      emit('open-doc', r.path)
-    }
+    /* 回收站行编号（固定 '04'）——R2 双向锚的「#04」源。 */
+    const trashNum = computed(() => {
+      const r = cRows.value.find((x) => x.k === 't')
+      return r ? r.num : null
+    })
+    const r1Title = computed(() => HOME_COPY.sg.anchR1(cnCount(cCount.value)))
+    const r2cTitle = computed(() => (trashNum.value ? HOME_COPY.sg.anchR2c(trashNum.value) : ''))
+    const r2bTitle = computed(() => (trashNum.value ? HOME_COPY.sg.anchR2b(trashNum.value) : ''))
 
-    function hm(ts) {
-      const d = new Date(ts * 1000)
-      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
-    }
+    /* ── R2 双向命中（§7）：显示 ⟺ C 行04 存在（total>0）∧ B 窗有删除行。
+       B 窗无删除行 → 锚隐藏（不做半截锚）。── */
+    const hasBDeletions = computed(() =>
+      myDays.value.some((d) => d.ops.some((op) => isDel(op.action))))
+    const r2Visible = computed(() => cCount.value > 0 && hasBDeletions.value)
+    const latestDeletedDate = computed(() => {
+      for (const d of myDays.value) {
+        for (const op of d.ops) {
+          if (isDel(op.action)) return d.date
+        }
+      }
+      return null
+    })
+
+    /* ── B 区汇总行：近三天 my_days 计数归并（OP_ORDER 序、「、」连、句尾句号）── */
+    const bSum = computed(() => {
+      const totals = {}
+      for (const d of myDays.value) {
+        for (const op in d.counts) totals[op] = (totals[op] || 0) + d.counts[op]
+      }
+      const parts = OP_ORDER.filter((op) => totals[op])
+        .map((op) => `${OP_SUM[op]} ${totals[op]}`)
+      return parts.length ? HOME_COPY.sg.b.sum(parts.join('、')) : ''
+    })
+
+    /* ── E 区展示层：语料规模 / 标签 top5 / 活跃 7 天柱 ── */
+    const fmtNum = (n) => Number(n || 0).toLocaleString('en-US')
+    const eFiles = computed(() => (study.value ? fmtNum(study.value.corpus.files) : '0'))
+    const eDirs = computed(() => (study.value ? fmtNum(study.value.corpus.dirs) : '0'))
+    const eTags = computed(() => (study.value ? study.value.tags : []))
+    const eTotal = computed(() => (study.value ? study.value.activity.total : 0))
+    /* 柱高（§10）：count=0 → 零高柱（日期轴标签保留）；count>0 → max 归一到 34px（min 3px）。
+       今日柱古铜标记仅 count>0 出现（今日无变更就不出现铜色块）。 */
+    const eBars = computed(() => {
+      const days = study.value ? study.value.activity.days : []
+      const max = Math.max(1, ...days.map((d) => d.count))
+      return days.map((d, i) => ({
+        label: String(d.date).slice(8, 10),
+        h: d.count === 0 ? 0 : Math.max(3, Math.round((d.count / max) * 34)),
+        today: i === days.length - 1 && d.count > 0,
+      }))
+    })
+
+    /* ── 行工具（B 区 my_days 继承）── */
     function md(dateStr) { return String(dateStr).slice(5) }   // YYYY-MM-DD → MM-DD
     function verb(a) { return OP_VERB[a] || a }
+    const isDel = (a) => a === 'deleted' || a === 'delete'
+    /* §11 B 单一源 = 客户端 fmtRel：<1h/1-24h → Nm/Nh 前；今天/昨天 → 今天/昨天 HH:mm；
+       ≥2 天（fmtRel null）→ fmtMD（MM-DD）。C 不用 fmtRel、B 不用 age_days（两区不互借）。 */
+    function relTime(ts) {
+      const r = fmtRel(ts)
+      return r === null ? fmtMD(ts) : r
+    }
     function daySummary(d) {
       const parts = OP_ORDER.filter((op) => d.counts[op])
         .map((op) => `${OP_SUM[op]} ${d.counts[op]}`)
@@ -185,16 +214,15 @@ export const Home = {
       expanded.value = s
     }
     function openPath(op) {
-      if (isDel(op.action)) return   // 已删路径点了只会撞 404 幽灵态——G3 行 action 为归一形 'deleted'，isDel 双词形（与 openRow/G3 is-dead 类同谓词）
+      if (isDel(op.action)) return   // 已删路径点了只会撞 404 幽灵态——isDel 双词形
       emit('open-doc', op.path)
     }
 
     /* ── 行级恢复入口（2026-12-23 第一批）：dead/删除行按路径匹配回收站批次 ──
-       state.trashItems = GET /api/trash（deleted_at 降序，boot 取一次 + 删除/恢复
-       写点刷新），同路径多批次取最新——列表已降序，首中即最新；匹配不到（已彻底
-       删除/从未入回收站）→ v-if 假，按钮不渲（宁缺勿错）。恢复复用
-       trashAct('restore') 链路，payload 形态照抄 TrashPanel doRestore 的
-       {batch, path} = 单文件恢复；成功后 app.js bump homeRefreshSeq 重取首页。 */
+       state.trashItems = GET /api/trash（deleted_at 降序），同路径多批次取最新——
+       列表已降序，首中即最新；匹配不到 → v-if 假，按钮不渲（宁缺勿错）。恢复复用
+       trashAct('restore') 链路，payload 形态照抄 TrashPanel doRestore 的 {batch, path}；
+       成功后 app.js bump homeRefreshSeq 重取首页。 */
     function restoreTarget(path) {
       const items = state.trashItems || []
       for (const b of items) {
@@ -207,93 +235,37 @@ export const Home = {
       if (t) trashAct('restore', t)
     }
 
-    const g4Rows = computed(() => {
-      const a = actions.value
-      if (!a) return []
-      const C = HOME_COPY.g4
-      const rows = []
-      if (a.pending_proposals > 0) rows.push({ k: 'p', text: C.proposals(a.pending_proposals), link: C.proposalsLink, act: () => emit('open-proposals') })
-      if (a.unseen_agent_docs > 0) rows.push({ k: 'u', text: C.unseen(a.unseen_agent_docs), link: C.unseenLink, act: scrollToUnseen })
-      if (a.conflicts > 0) {
-        // 优先服务端 conflict_path（计数口径=全 files 表，含机器区）；可见面兜底仅防旧 payload
-        const cp = a.conflict_path || (state.files || []).find((f) => f.path && f.path.includes('.conflict-'))
-        rows.push({ k: 'c', text: C.conflicts(a.conflicts), link: C.conflictsLink, act: () => { const p = cp && (cp.path || cp); if (p) emit('open-doc', p) } })
-      }
-      if (a.trash_batches > 0) rows.push({ k: 't', text: C.trash(a.trash_batches), link: C.trashLink, act: () => emit('open-trash') })
-      return rows
-    })
-
-    function scrollToG2() {
-      // 显式容器滚动（2026-11-23 修复落不了位）：消 scrollIntoView 多滚动祖先歧义
-      const el = document.querySelector('#hb-g2')
-      const shell = el && el.closest('.hb-shell')
-      if (!el || !shell) return
+    /* ── R2 滚动落位 + 高亮（§7）：显式容器滚动（沿 scrollToG2 先例，禁裸 scrollIntoView），
+       黄铜 8% 底 flash ~1.2s 淡出（reduced-motion 无动画不加类）。── */
+    function scrollToRow(el) {
+      if (!el) return
+      const shell = el.closest('.hb-shell')
+      if (!shell) return
       const rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const top = shell.scrollTop + el.getBoundingClientRect().top - shell.getBoundingClientRect().top
       shell.scrollTo({ top: Math.max(0, top), behavior: rm ? 'auto' : 'smooth' })
+      if (!rm) {
+        el.classList.add('sg-r2-hit')
+        window.setTimeout(() => el.classList.remove('sg-r2-hit'), 1300)
+      }
     }
-
-    function scrollToUnseen() {
-      // 「看我改了什么」= 首条未看文件行（同族显式容器滚动，禁裸 scrollIntoView）；
-      // 找不到目标退回段头滚动。落位后黄铜 8% 底 flash ~1.2s 淡出；
-      // prefers-reduced-motion 下无动画、类都不加（等于直接清）。
-      const dot = document.querySelector('#hb-g2 .hb-unseen-dot')
-      const row = dot ? dot.closest('.hb-file-row') : null
-      const g2 = document.querySelector('#hb-g2')
-      const shell = g2 && g2.closest('.hb-shell')
-      if (!row || !shell) { scrollToG2(); return }
-      const rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      const top = shell.scrollTop + row.getBoundingClientRect().top - shell.getBoundingClientRect().top
-      shell.scrollTo({ top: Math.max(0, top), behavior: rm ? 'auto' : 'smooth' })
-      if (rm) return
-      row.classList.add('hb-flash')
-      window.setTimeout(() => row.classList.remove('hb-flash'), 1300)
+    /* B 删除行 → C 行04（C 恒可见，直接滚）。 */
+    function gotoCTrash() {
+      scrollToRow(document.querySelector('#sg-row-trash'))
     }
-
-    /* ── 拉数（每次进入首页；监控退场经 homeRefreshSeq；无轮询，spec §6.2）── */
-    function fetchHome(sinceMs, seenTs) {
-      renderSeenTs.value = seenTs   // 本次渲染未看基准 = 请求携带的旧游标
-      return api.getHome(sinceMs, seenTs).then((d) => {
-        data.value = d
-        loadFailed.value = false
-        expanded.value = d.my_days.length ? new Set([d.my_days[0].date]) : new Set()
-        expandedG2.value = new Set()   // 重取（含回看切换）→ 日段折叠回默认
-        // 已读游标（§6.3，2026-11-23 换尺 ts）：G2 渲出非空内容才落笔——「看过」即
-        // 看过，免疫窗钳制。推进值取 payload.window.until（服务端时钟，绝不用本地钟）。
-        // S0/S1 收束态列表根本没露脸，「看过」不成立，绝不推进（终审 M2）。
-        if (d.system_groups.length && !shortStay.value) {
-          try { localStorage.setItem(LS_KEYS.seenTs, String(d.window.until)) } catch (e) { /* 无存储：下次重报，设计内 */ }
-        }
-      })
+    /* C 行04 反向锚 → B 窗最近一条删除行：先展开其日折叠（nextTick 后滚），再落位高亮。 */
+    async function gotoBDeleted() {
+      const date = latestDeletedDate.value
+      if (date && !expanded.value.has(date)) {
+        toggleDay(date)
+        await nextTick()
+      }
+      scrollToRow(document.querySelector('.sg-b [data-r2="trash"]'))
     }
-    function load() {
-      let presence = boot.presence
-      try {
-        const raw = localStorage.getItem(LS_KEYS.lastPresence)
-        if (raw !== null) presence = Number(raw) || null
-      } catch (e) { /* 保持 boot 读数 */ }
-      const since = Math.max(presence || 0, Date.now() - 7 * 86400e3)
-      baseSinceMs.value = since
-      lookback.value = false
-      let seenTs = null
-      try {
-        const raw = localStorage.getItem(LS_KEYS.seenTs)
-        const v = raw === null ? NaN : Number(raw)
-        seenTs = Number.isFinite(v) ? v : null   // 读不到 → 不带 seen_ts，服务端视为 null
-      } catch (e) { seenTs = null }
-      fetchHome(since, seenTs).catch(() => { loadFailed.value = true })
-    }
-
-    /* 回看开关：点开把窗扩到「缺席窗与前三天取早者」，seen_ts 沿用本次请求旧值
-       （G4 计数不受扩窗影响：扩窗行天然 ts ≤ seenTs，服务端谓词自然排除）；
-       收起回缺席窗 since。游标推进规则不变（fetchHome 内同一守卫）。 */
-    function toggleLookback() {
-      if (!data.value || !data.value.window) return
-      const target = lookback.value
-        ? baseSinceMs.value
-        : Math.min(baseSinceMs.value, (data.value.window.until - 3 * 86400) * 1000)
-      lookback.value = !lookback.value
-      fetchHome(target, renderSeenTs.value).catch(() => { loadFailed.value = true })
+    /* B 子行路径点击：删除行 → R2 滚动至 C 行04；其余 → 开文档（openPath 自守卫）。 */
+    function onSubRowClick(op) {
+      if (isDel(op.action)) { gotoCTrash(); return }
+      openPath(op)
     }
 
     /* ── ✨按需一句话（成功后整句替换；失败保分级文案）── */
@@ -309,167 +281,196 @@ export const Home = {
       }).catch(() => { sumNote.value = HOME_COPY.g1.noteFailed })
         .finally(() => { summing.value = false })
     }
+    function goLedger() { emit('open-monitor') }   // E「流水账 ›」→ 监控工作台（G2 承接位）
+
+    /* ── 拉数（§12 活性：当日纸报快照——无轮询无心跳；触发点 = 首页进入/重激活
+       （v-if 重挂 onMounted）+ 原地动作 homeRefreshSeq++（下方 watch）。── */
+    function fetchHome(sinceMs, seenTs) {
+      renderSeenTs.value = seenTs   // 本次渲染未看基准 = 请求携带的旧游标
+      return api.getHome(sinceMs, seenTs).then((d) => {
+        data.value = d
+        loadFailed.value = false
+        expanded.value = d.my_days.length ? new Set([d.my_days[0].date]) : new Set()
+        // 已读游标（§6.3）：G2 出页但游标逻辑保留（服务端 unseen 计数仍算）。推进值取
+        // payload.window.until（服务端时钟，绝不用本地钟）；S0/S1 收束态不推进（终审 M2）。
+        if (d.system_groups.length && !shortStay.value) {
+          try { localStorage.setItem(LS_KEYS.seenTs, String(d.window.until)) } catch (e) { /* 无存储：下次重报，设计内 */ }
+        }
+      })
+    }
+    function load() {
+      let presence = boot.presence
+      try {
+        const raw = localStorage.getItem(LS_KEYS.lastPresence)
+        if (raw !== null) presence = Number(raw) || null
+      } catch (e) { /* 保持 boot 读数 */ }
+      const since = Math.max(presence || 0, Date.now() - 7 * 86400e3)
+      let seenTs = null
+      try {
+        const raw = localStorage.getItem(LS_KEYS.seenTs)
+        const v = raw === null ? NaN : Number(raw)
+        seenTs = Number.isFinite(v) ? v : null   // 读不到 → 不带 seen_ts，服务端视为 null
+      } catch (e) { seenTs = null }
+      fetchHome(since, seenTs).catch(() => { loadFailed.value = true })
+    }
 
     onMounted(load)
-    watch(() => state.homeRefreshSeq, load)   // 监控页退场 → 重取（§6.3）
+    watch(() => state.homeRefreshSeq, load)   // 原地动作（恢复等）→ 重取（§12 触发点③）
 
     return {
-      state, HOME_COPY, groupHead, data, loadFailed, skelOn, groups, g2Groups, myDays, g4Rows, expanded,
-      shortStay, g1, g2Title, g3Title, summary, summing, sumNote,
-      canLookback, lookback, toggleLookback,
-      G2_DAY_CAP, expandedG2, g2Base, g2Fold, g2DayKey, toggleG2Day,
-      hm, md, verb, daySummary, toggleDay, openPath, openRow, genSummary, load,
-      scrollToG2, scrollToUnseen,
-      restoreTarget, doRestoreRow, isDel,   // 行级恢复入口（第一批）+ G3 删除行死类谓词
+      state, HOME_COPY, data, loadFailed, skelOn, myDays, expanded,
+      shortStay, g1, mastDate, cCount, cCountText, cRows, trashNum,
+      r1Title, r2cTitle, r2bTitle, r2Visible, bSum,
+      eFiles, eDirs, eTags, eTotal, eBars, goLedger,
+      md, verb, isDel, relTime, daySummary, toggleDay, openPath, onSubRowClick,
+      restoreTarget, doRestoreRow, gotoCTrash, gotoBDeleted, genSummary, load,
+      summing, sumNote,
     }
   },
   template: `
     <div class="hb-shell">
-      <div class="hb-home">
+      <div class="sg-home">
+        <div class="sg-grid">
 
-        <!-- G1 管家一句话 -->
-        <section class="hb-g1">
-          <h1 class="hb-g1-hi"><span v-for="(seg, i) in g1.hi" :key="i" :class="{ 'hb-absent': seg.a }">{{ seg.t }}</span></h1>
-          <p v-for="(s, i) in g1.said" :key="i" class="hb-g1-said">{{ s }}</p>
-          <div class="hb-g1-act">
-            <button class="hb-g1-btn" :disabled="summing" @click="genSummary">
-              <span class="hb-star">✦</span>{{ HOME_COPY.g1.btn }}
-            </button>
-            <span v-if="sumNote" class="hb-g1-note">{{ sumNote }}</span>
-          </div>
-        </section>
+          <!-- M 报头【文档头】栏 1–12 行 1：报名 + 日期行；纯报头无入口 -->
+          <header class="sg-mast sg-stage1">
+            <span class="sg-mast-word">{{ HOME_COPY.sg.mastWord }}</span>
+            <span class="sg-mast-date">{{ mastDate }}</span>
+          </header>
 
-        <!-- 骨架屏（backlog #20）：fetchHome 在途时 G2–G4 按真实行刻度铺灰条——段容器复用
-             .hb-sec（段距 46/38px 免费继承，零新增 @media），G4 盒复用 .hb-g4 卡面；
-             黄铜淡染链接条 = 全骨架唯一 brass 点缀（呼应 hb-g4-link 链接色） -->
-        <div v-if="skelOn" class="hb-skel" aria-hidden="true">
-          <section class="hb-sec">
-            <span class="sk-bar sk-head" style="width:34%"></span>
-            <span class="sk-bar sk-faint sk-thin hb-skel-grphead" style="width:24%"></span>
-            <div class="hb-skel-frow"><span class="sk-bar" style="width:30%"></span><span class="sk-bar sk-faint sk-thin" style="width:15%"></span><span class="sk-bar sk-faint sk-thin hb-skel-tm" style="width:34px"></span></div>
-            <div class="hb-skel-frow"><span class="sk-bar" style="width:38%"></span><span class="sk-bar sk-faint sk-thin" style="width:20%"></span><span class="sk-bar sk-faint sk-thin hb-skel-tm" style="width:34px"></span></div>
-            <div class="hb-skel-frow"><span class="sk-bar" style="width:26%"></span><span class="sk-bar sk-faint sk-thin" style="width:13%"></span><span class="sk-bar sk-faint sk-thin hb-skel-tm" style="width:34px"></span></div>
-          </section>
-          <section class="hb-sec">
-            <span class="sk-bar sk-head" style="width:30%; margin-bottom:14px"></span>
-            <div class="hb-skel-dayrow"><span class="sk-bar sk-faint sk-thin" style="width:34px"></span><span class="sk-bar sk-thin" style="width:46%"></span></div>
-            <div class="hb-skel-dayrow"><span class="sk-bar sk-faint sk-thin" style="width:34px"></span><span class="sk-bar sk-thin" style="width:38%"></span></div>
-          </section>
-          <section class="hb-sec">
-            <span class="sk-bar sk-head" style="width:26%; margin-bottom:14px"></span>
-            <div class="hb-g4">
-              <div class="hb-skel-g4row"><span class="sk-bar" style="width:42%"></span><span class="sk-bar sk-brass sk-thin hb-skel-g4lk" style="width:44px"></span></div>
-              <div class="hb-skel-g4row"><span class="sk-bar" style="width:36%"></span><span class="sk-bar sk-brass sk-thin hb-skel-g4lk" style="width:44px"></span></div>
-              <div class="hb-skel-g4row"><span class="sk-bar" style="width:46%"></span><span class="sk-bar sk-brass sk-thin hb-skel-g4lk" style="width:44px"></span></div>
+          <!-- ① G1 头条 / 管家声音【文档头】栏 1–12 行 2；数量短语 = f(cCount) 禁写死 -->
+          <section class="sg-g1 sg-stage1">
+            <p class="sg-over">{{ HOME_COPY.sg.over }}</p>
+            <h1 class="sg-h1"><span v-for="(seg, i) in g1.hi" :key="i" :class="{ 'sg-absent': seg.a }">{{ seg.t }}<span v-if="seg.anch" class="sg-anch" :title="r1Title">R1</span></span></h1>
+            <p v-for="(s, i) in g1.said" :key="i" class="sg-stand">{{ s.t }}<span v-if="s.anch" class="sg-anch" :title="r1Title">R1</span></p>
+            <div class="sg-g1-act">
+              <button class="sg-btn" type="button" :disabled="summing" @click="genSummary">
+                <span class="sg-star">✦</span>{{ HOME_COPY.g1.btn }}
+              </button>
+              <span v-if="sumNote" class="sg-g1-note">{{ sumNote }}</span>
             </div>
           </section>
-        </div>
 
-        <!-- 取数失败：G1 照常（纯前端合成），G2–G4 收进降级行（§6.2） -->
-        <p v-if="loadFailed" class="hb-quiet">{{ HOME_COPY.loadFail }}
-          <a class="hb-g4-link" href="#" @click.prevent="load">{{ HOME_COPY.retry }} ›</a></p>
-
-        <template v-else-if="data">
-          <!-- G2 您不在时，我做了什么（S0/S1 短窗收束：不渲段题与卡片，§G2；
-               收束态句尾同挂回看钮——回看不分离开时长；点开即展开完整结构。
-               非收束态：actor 桶 → 日段（今天/昨天/MM-DD 降序）→ 文件行（path 归并） -->
-          <section class="hb-sec" id="hb-g2">
-            <p v-if="shortStay && !lookback" class="hb-quiet">{{ HOME_COPY.g2.short }}<button
-               v-if="canLookback" class="hb-lookback" @click="toggleLookback">{{ HOME_COPY.g2.lookback }}</button></p>
-            <!-- 换窗入场（2026-11-23）：回看展开/收起整段 key 变化重建，段题+列表一体淡入上浮；
-                 同窗周期刷新 key 不变 → 不重播 -->
-            <div v-else class="hb-win" :key="lookback ? 'lb' : 'base'">
-              <div class="hb-sec-head">
-                <h2 class="hb-sec-title">{{ lookback ? HOME_COPY.g2.lookbackTitle : g2Title }}</h2>
-                <button v-if="canLookback" class="hb-lookback" @click="toggleLookback">
-                  {{ lookback ? HOME_COPY.g2.lookbackOff : HOME_COPY.g2.lookback }}
-                </button>
+          <!-- 骨架屏（backlog #20）：fetchHome 在途时按真实行刻度铺灰条（共享基元 sk-*） -->
+          <div v-if="skelOn" class="sg-skel" aria-hidden="true">
+            <span class="sk-bar sk-head" style="width:30%"></span>
+            <span class="sk-bar sk-faint sk-thin" style="width:52%; margin:12px 0 18px"></span>
+            <div class="sg-skel-cols">
+              <div class="sg-skel-col">
+                <span class="sk-bar sk-faint sk-thin" style="width:44%; margin-bottom:12px"></span>
+                <span class="sk-bar" style="width:70%; margin-bottom:9px"></span>
+                <span class="sk-bar" style="width:58%; margin-bottom:9px"></span>
+                <span class="sk-bar sk-faint sk-thin" style="width:64%"></span>
               </div>
-              <p v-if="!g2Groups.length" class="hb-quiet">{{ HOME_COPY.g2.quiet }}</p>
-              <div v-else class="hb-grp" v-for="g in g2Groups" :key="g.actor + '/' + (g.alias || '')">
-                <p class="hb-grp-head">{{ groupHead(g) }}</p>
-                <div class="hb-g2-day" v-for="d in g.days" :key="d.date">
-                  <p class="hb-g2-day-head">{{ d.title }}</p>
-                  <div class="hb-file-row" :class="{ 'is-dead': r.dead }" v-for="r in g2Base(d)" :key="r.path"
-                       :title="r.path" @click="openRow(r)">
-                    <span v-if="r.unseen" class="hb-unseen-dot"></span>
-                    <span class="fname">{{ r.name }}</span>
-                    <span v-if="r.dir" class="fdir">{{ r.dir }}/</span>
-                    <span class="hb-chip" v-for="c in r.chips" :key="c">{{ c }}</span>
-                    <span class="t">{{ hm(r.lastTs) }}</span>
-                    <button v-if="r.dead && restoreTarget(r.path)" class="hb-row-restore"
-                      @click.stop="doRestoreRow(r.path)">恢复</button>
+              <div class="sg-skel-col">
+                <span class="sk-bar sk-faint sk-thin" style="width:38%; margin-bottom:12px"></span>
+                <span class="sk-bar sk-faint sk-thin" style="width:82%; margin-bottom:9px"></span>
+                <span class="sk-bar sk-faint sk-thin" style="width:74%; margin-bottom:9px"></span>
+                <span class="sk-bar sk-faint sk-thin" style="width:80%"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 取数失败：G1 照常（纯前端合成），其余区收进降级行（§6.2） -->
+          <p v-if="loadFailed" class="hb-quiet sg-loadfail">{{ HOME_COPY.loadFail }}
+            <a class="sg-link" href="#" @click.prevent="load">{{ HOME_COPY.retry }} ›</a></p>
+
+          <template v-else-if="data">
+            <!-- ② C「我做不了主的事」【主区·焦点】栏 1–5 行 3：定长短块。
+                 total>0 → 四类固定序 01-04 恒渲染（计数 0 也有行）；total=0 → 零态行（§10） -->
+            <section class="sg-c sg-stage2">
+              <h2 class="sg-zone-h">{{ HOME_COPY.g4.title }}<span v-if="cCount > 0" class="sg-zone-count">{{ cCountText }}<span class="sg-anch" :title="r1Title">R1</span></span></h2>
+              <p v-if="cCount === 0" class="hb-quiet">{{ HOME_COPY.sg.c.zero }}</p>
+              <template v-else>
+                <div class="sg-rows">
+                  <div class="sg-row" v-for="r in cRows" :key="r.k" :id="r.k === 't' ? 'sg-row-trash' : null">
+                    <span class="sg-m">{{ r.num }}</span><span class="sg-it">{{ r.item }}</span>
+                    <span class="sg-ob" :title="r.obj">{{ r.obj }}<a v-if="r.k === 't' && r2Visible" class="sg-anch" href="#" :title="r2cTitle" @click.prevent="gotoBDeleted()">R2</a></span>
+                    <span class="sg-ag">{{ r.age }}</span>
+                    <!-- 计数 0 行无入口箭（无物可跳）；回收站行经 openTrashFace 开抽屉（恒开）：
+                         入口级豁免标记登记进 app.js 抽屉外点守卫链（G4 时代红线沿续）。 -->
+                    <a v-if="r.count > 0" class="sg-arrow" href="#" :title="r.go" :data-drawer-entry="r.k === 't' ? '1' : null"
+                       @click.prevent="r.act()">→</a>
+                    <span v-else></span>
                   </div>
-                  <!-- 折叠区（2026-11-23 动画）：grid 0fr⇄1fr 纯 CSS 高度过渡，零 JS 测高；
-                       行淡入+3px 上浮；reduced-motion 全关。折叠行恒在 DOM，0fr 高度即 0 命中区 -->
-                  <div v-if="d.rows.length > G2_DAY_CAP" class="hb-g2-fold"
-                       :class="{ 'is-open': expandedG2.has(g2DayKey(g, d)) }">
-                    <div class="hb-g2-fold-inner">
-                      <div class="hb-file-row" :class="{ 'is-dead': r.dead }" v-for="r in g2Fold(d)" :key="r.path"
-                           :title="r.path" @click="openRow(r)">
-                        <span v-if="r.unseen" class="hb-unseen-dot"></span>
-                        <span class="fname">{{ r.name }}</span>
-                        <span v-if="r.dir" class="fdir">{{ r.dir }}/</span>
-                        <span class="hb-chip" v-for="c in r.chips" :key="c">{{ c }}</span>
-                        <span class="t">{{ hm(r.lastTs) }}</span>
-                        <button v-if="r.dead && restoreTarget(r.path)" class="hb-row-restore"
-                          @click.stop="doRestoreRow(r.path)">恢复</button>
+                </div>
+                <p class="sg-c-foot">{{ HOME_COPY.sg.c.foot }}</p>
+              </template>
+            </section>
+
+            <!-- ③ B「您的行迹」栏 6–12 纵贯行 3–4：右侧通高（不定长）；左缘一道栏线 -->
+            <section class="sg-b sg-stage2">
+              <h2 class="sg-zone-h">{{ HOME_COPY.sg.b.title }}</h2>
+              <p v-if="!myDays.length" class="hb-quiet">{{ HOME_COPY.g3.quiet }}</p>
+              <template v-else>
+                <p class="sg-sum">{{ bSum }}</p>
+                <template v-for="d in myDays" :key="d.date">
+                  <div class="sg-row">
+                    <span class="sg-m">{{ md(d.date) }}</span><span class="sg-it"></span>
+                    <span class="sg-ob">{{ daySummary(d) }}</span><span class="sg-ag"></span>
+                    <a v-if="d.ops.length" class="sg-act sg-en" href="#" @click.prevent="toggleDay(d.date)">
+                      {{ expanded.has(d.date) ? HOME_COPY.g3.collapse : HOME_COPY.g3.expand }}
+                    </a>
+                    <span v-else></span>
+                  </div>
+                  <!-- B 区日展开同语法折叠（grid 0fr⇄1fr，继承 .hb-day-fold 机制）；默认展开最近一天 -->
+                  <div v-if="d.ops.length" class="hb-day-fold" :class="{ 'is-open': expanded.has(d.date) }">
+                    <div class="hb-day-fold-inner">
+                      <div class="hb-day-ops">
+                        <div class="sg-row sub" :class="{ 'is-dead': isDel(op.action) }"
+                             :data-r2="isDel(op.action) && r2Visible ? 'trash' : null"
+                             v-for="op in d.ops" :key="op.seq">
+                          <span class="sg-m">{{ relTime(op.ts) }}</span><span class="sg-it">{{ verb(op.action) }}</span>
+                          <a class="sg-ob" href="#" :title="op.path" @click.prevent="onSubRowClick(op)">{{ op.path }}<span v-if="isDel(op.action) && r2Visible" class="sg-anch" :title="r2bTitle">#{{ trashNum }}</span></a>
+                          <span class="sg-ag"></span>
+                          <button v-if="isDel(op.action) && restoreTarget(op.path)" class="sg-restore sg-en" type="button"
+                            @click.stop="doRestoreRow(op.path)">恢复</button>
+                          <span v-else></span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                  <p v-if="d.rows.length > G2_DAY_CAP" class="hb-g2-more">
-                    <a href="#" @click.prevent="toggleG2Day(g2DayKey(g, d))">{{
-                      expandedG2.has(g2DayKey(g, d)) ? HOME_COPY.g2.collapseMore
-                        : HOME_COPY.g2.more(d.rows.length - G2_DAY_CAP) }}</a>
-                  </p>
+                </template>
+                <p class="sg-sub-h">{{ HOME_COPY.sg.b.subTrace }}</p>
+                <div class="sg-row sub">
+                  <span class="sg-m"></span><span class="sg-it"></span>
+                  <span class="sg-ob sg-dim">{{ HOME_COPY.sg.b.tracePlaceholder }}</span><span class="sg-ag"></span><span></span>
                 </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- G3 您上次离开前做到哪（固定 3d 窗，与缺席窗解耦；只展开最近一天） -->
-          <section class="hb-sec">
-            <h2 class="hb-sec-title">{{ g3Title }}</h2>
-            <p v-if="!myDays.length" class="hb-quiet">{{ HOME_COPY.g3.quiet }}</p>
-            <div v-else class="hb-day" v-for="d in myDays" :key="d.date">
-              <span class="d">{{ md(d.date) }}</span>
-              <span class="sum">{{ daySummary(d) }}</span>
-              <a v-if="d.ops.length" class="expand" href="#" @click.prevent="toggleDay(d.date)">
-                {{ expanded.has(d.date) ? HOME_COPY.g3.collapse : HOME_COPY.g3.expand }}
-              </a>
-              <!-- G3 同语法折叠（2026-11-23）：grid 0fr⇄1fr，行淡入；默认展开最近一天（类恒挂不重播动画） -->
-              <div v-if="d.ops.length" class="hb-day-fold" :class="{ 'is-open': expanded.has(d.date) }">
-                <div class="hb-day-fold-inner">
-                  <div class="hb-day-ops">
-                    <div class="hb-grp-row" :class="{ 'is-dead': isDel(op.action) }" v-for="op in d.ops" :key="op.seq">
-                      <span class="t">{{ hm(op.ts) }}</span><span class="act">{{ verb(op.action) }}</span><span class="mid">·</span>
-                      <a class="path" href="#" @click.prevent="openPath(op)" :title="op.path">{{ op.path }}</a>
-                      <button v-if="isDel(op.action) && restoreTarget(op.path)" class="hb-row-restore"
-                        @click.stop="doRestoreRow(op.path)">恢复</button>
-                    </div>
-                  </div>
+                <div class="sg-row sg-fav">
+                  <span class="sg-m"><span class="sg-fav-mark"></span></span><span class="sg-it">{{ HOME_COPY.sg.b.itemFav }}</span>
+                  <span class="sg-ob sg-dim">{{ HOME_COPY.sg.b.favPlaceholder }}</span><span class="sg-ag"></span><span></span>
                 </div>
-              </div>
-            </div>
-          </section>
+              </template>
+            </section>
 
-          <!-- G4 我做不了主的事（整页唯一盒子区；数字全结构化，不经 LLM） -->
-          <section class="hb-sec">
-            <h2 class="hb-sec-title">{{ HOME_COPY.g4.title }}</h2>
-            <p v-if="!g4Rows.length" class="hb-quiet">{{ HOME_COPY.g4.quiet }}</p>
-            <div v-else class="hb-g4">
-              <div class="hb-g4-row" v-for="r in g4Rows" :key="r.k">
-                <span class="hb-g4-txt">{{ r.text }}</span>
-                <!-- 回收站行经 openTrashFace 开抽屉（恒开）：入口级豁免标记登记进 app.js
-                     抽屉外点守卫链，同点外点链不得吞开（data-notif-toggle 先例）。 -->
-                <a class="hb-g4-link" href="#" :data-drawer-entry="r.k === 't' ? '1' : null"
-                   @click.prevent="r.act()">{{ r.link }}</a>
+            <!-- ④ E「您的书房」栏 1–5 行 4：左下角（定长短块）；顶一道细线与 C 分隔。
+                 三行真数据，各行零态诚实（§10）：不隐藏 E、不造新建引导。 -->
+            <section class="sg-e sg-stage2">
+              <h2 class="sg-zone-h">{{ HOME_COPY.sg.e.title }}</h2>
+              <div class="sg-row">
+                <span class="sg-m"></span><span class="sg-it">{{ HOME_COPY.sg.e.itemCorpus }}</span>
+                <span class="sg-ob"><b>{{ eFiles }}</b> 篇 · <b>{{ eDirs }}</b> 目录</span><span class="sg-ag"></span><span></span>
               </div>
-            </div>
-          </section>
-        </template>
+              <div class="sg-row">
+                <span class="sg-m"></span><span class="sg-it">{{ HOME_COPY.sg.e.itemTags }}</span>
+                <span class="sg-ob"><span class="sg-tags" v-if="eTags.length"><span class="sg-leader" v-for="t in eTags" :key="t.name"><span class="sg-tag">{{ t.name }}</span><span class="sg-dots"></span><span class="sg-tag-c">{{ t.count }}</span></span></span><span v-else class="sg-dim">{{ HOME_COPY.sg.e.tagsEmpty }}</span></span><span class="sg-ag"></span><span></span>
+              </div>
+              <div class="sg-row">
+                <span class="sg-m"></span><span class="sg-it">{{ HOME_COPY.sg.e.itemActivity }}</span>
+                <span class="sg-ob">
+                  <span class="sg-bars" :title="HOME_COPY.sg.e.barsTitle">
+                    <span class="sg-bar-u" v-for="(b, i) in eBars" :key="i"><span class="sg-bar" :class="{ 'today': b.today }" :style="'height:' + b.h + 'px'"></span><span class="sg-bar-l">{{ b.label }}</span></span>
+                  </span>
+                  <span v-if="eTotal > 0">近 7 天 <b>{{ eTotal }}</b> 处</span>
+                  <span v-else class="sg-dim">{{ HOME_COPY.sg.e.noActivity }}</span>
+                </span><span class="sg-ag"></span>
+                <a class="sg-link sg-en" href="#" @click.prevent="goLedger">{{ HOME_COPY.sg.e.ledger }}</a>
+              </div>
+            </section>
+          </template>
 
-        <p class="hb-foot">{{ HOME_COPY.foot }}</p>
+        </div>
+        <p class="sg-foot">{{ HOME_COPY.foot }}</p>
       </div>
     </div>
   `,

@@ -780,6 +780,15 @@ function toggleAI(open) {
   state.aiOpen = open
 }
 
+// ─── 首页 C 区「确认」行 → 去处理（书房网格 2026-12-25）───
+// 活确认挂在某个活跃 Run 的会话上；跳过去 = 切到该会话（onSwitchSession 落存储，
+// 同历史切换路）+ 开 AI 面板——面板 watch(sessionId) 自开快照订阅，replay 会把
+// confirm_request 帧带回（RunHub 恢复契约），确认块就地可裁决。sid 缺失 → 只开面板。
+function onHomeOpenChat(sid) {
+  if (sid) onSwitchSession(sid)
+  toggleAI(true)
+}
+
 // ─── 关面统一出口（container-transform spec 2026-11-26 §7.1）───
 // 「用户主动 vs 程序触发」的信息只存在于调用点，state watcher 里拿不到 via（倒推来源=脆弱启发式，
 // 弃 watcher 判据）。判据链全真才反向 morph：aiOpen 在场 · 桌面 · 非图钉（拍板①图钉双向直切）·
@@ -1555,7 +1564,7 @@ export function createApp() {
         goHome, openTrashFace, openProposals, onProposalsPick, onProposalAsk, ppAskCtx, ppAskLabel,
         searchDrawerTouchStart, searchDrawerTouchMove, searchDrawerTouchEnd,
         loadDocs, openDoc, saveWithRetry, downloadDoc, setMode,
-        handleToolResult, startNewSession, toggleAI, requestAIClose, renderMarkdown, onSwitchSession, onSessionActive,
+        handleToolResult, startNewSession, toggleAI, requestAIClose, renderMarkdown, onSwitchSession, onSessionActive, onHomeOpenChat,
         toggleNotifDropdown, markAllRead, openNotif, relativeTime,
         onEditorInput, acceptConflict, skipToMain,
         tocItems, toggleToc, onTocClickItem
@@ -1686,7 +1695,7 @@ export function createApp() {
             <div v-show="!state.monitoring" class="doc-enter flex-1 flex overflow-hidden">
               <!-- 首页·管家日报（spec 2026-11-22）：未选文档即首页；与文档滚动列互斥占位
                    （Home 自带 hb-scroll 滚动层，样式层见 style.css hb- 分节；Task 4 = 挂载骨架） -->
-              <Home v-if="!state.currentPath && state.view !== 'search' && state.view !== 'proposals'" @open-doc="openDoc" @open-proposals="openProposals()" @open-trash="openTrashFace()" />
+              <Home v-if="!state.currentPath && state.view !== 'search' && state.view !== 'proposals'" @open-doc="openDoc" @open-proposals="openProposals()" @open-trash="openTrashFace()" @open-chat="onHomeOpenChat" @open-monitor="openMonitorPage()" />
               <!-- 文档列（T4）：桌面文档头行 + 滚动正文（doc-head 在 .doc-enter 内，随入场转场；
                    ≤1023px doc-head v-if 恒 false——顶栏原样承载，红线零触达） -->
               <div v-show="!!state.currentPath && state.view !== 'search' && state.view !== 'proposals'" class="doc-enter flex-1 flex flex-col min-w-0 overflow-hidden">

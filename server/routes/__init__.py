@@ -69,6 +69,11 @@ class WebContext:
     # 装载值；空 = /api/archive/* 三端点一律 404（面不存在）。常数时间比对在
     # routes/archive.py；先例防火墙（r4-P2-7）：不得援引为其他面加鉴权先例。
     archive_token: str = ""
+    # confirm 队列读面（home 书房网格 2026-12-25）：agent 路由装配点注入
+    # runhub.pending_confirms（绑定方法句柄）——可变槽（settings.runtime /
+    # search_cfg 同套先例）；None = 未接线 → home C 区「确认」行恒空（无
+    # RunHub 形态降级，不拖垮整页）。
+    confirm_queue: object | None = None
 
 
 from . import agent, archive, console, egress, home, memory, notifications, recall, settings, sync, trash

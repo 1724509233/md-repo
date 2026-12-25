@@ -116,6 +116,53 @@ export const HOME_COPY = {
   foot: '打开网站我就在这张桌前 · 点左上角字样随时回来',
   loadFail: '没打听到消息',
   retry: '重试',
+
+  /* ── 书房网格（study-grid，冻结稿 2026-12-23-home-study-grid-preview.html）──
+     五区文案：M 报头 / G1 头条（沿用 g1 分级语料，此处只补报头眉题）/
+     C 我做不了主的事（标题/安静句沿用 g4，此处补行语法与结语）/ B 您的行迹 /
+     E 您的书房。行语法 = 编号·条目·对象·账龄·入口（子行缩进一档）；三档颜色 =
+     跳转(brass 实字) / 原地动作(ink + brass 虚线底边) / 正文(ink-soft 无下划线)。
+     占位行诚实标注（不放假数据，同设计稿收藏占位先例）。 */
+  sg: {
+    mastWord: '书房记事',
+    over: '管家日报',
+    weekdays: ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'],
+    c: {
+      foot: '我都留着，只等您一句话。',
+      zero: '没有待决的事。有新的我会给您留在桌上。',   // §10 零态行（无编号无箭）
+      countUnit: '件',
+      itemProposal: '提案', itemConfirm: '确认', itemConflict: '冲突', itemTrash: '回收站',
+      objProposal: (n) => `${n} 件，等您拿主意`,
+      objConfirm: (n) => `${n} 个，等您点头`,
+      objConflict: (n) => `${n} 处，两版都留着`,
+      objTrash: (n, del) => `${n} 批` + (del ? ` · 含 ${del} 删的` : ''),
+      /* §11 时间换算（C 单一源 = 服务端 age_days，floor 滚动 24h）：0 → 「今天」；
+         ≥1 → 「N 天」；无月档（>30 天仍显天数，保持裸时长）。与 B 的 fmtRel 不得互借。 */
+      ageDay: (d) => (d === 0 ? '今天' : `${d} 天`),
+      goProposals: '去提案页', goConfirm: '去处理', goConflict: '帮我看看', goTrash: '去回收站',
+    },
+    b: {
+      title: '您的行迹',
+      sum: (parts) => `近三天，您${parts}。`,
+      subTrace: '阅读与处理痕迹',
+      tracePlaceholder: '打开与搜索痕迹 —— 未开通，数据源落地后在此承载',
+      itemFav: '收藏',
+      favPlaceholder: '未开通 —— 占位，数据源落地后在此承载',
+    },
+    e: {
+      title: '您的书房',
+      itemCorpus: '语料', itemTags: '标签', itemActivity: '活跃',
+      tagsEmpty: '暂无标签',
+      noActivity: '近 7 天没有动静',   // §10 零态（activity.total=0，7 根零高柱 + 此文案）
+      barsTitle: '近 7 天变更量',
+      ledger: '流水账 ›',
+    },
+    /* 锚点微标 title（前端组装，LLM 无渲染权）：R1 头条计数 ↔ C 待批计数；
+       R2 = C 回收站行 ↔ B 死行「#编号」双向互引（编号 = C 区回收站行动态序号）。 */
+    anchR1: (n) => `R1 · 头条「${n}件事」= C 待批计数`,
+    anchR2c: (num) => `R2 · 与 B 删除行「#${num}」双向互引`,
+    anchR2b: (num) => `R2 · 在 C 待批第 ${num} 行（回收站批次）`,
+  },
 }
 
 /* op → 人读动词。词表双形态都收：G2 行读 action 列（legacy：created/modified/…，

@@ -2012,6 +2012,189 @@ details.d-sec .body { padding: 8px 12px 14px; }
   .hb-flash { animation: none; }
 }
 
+/* ============ 首页 · 书房网格（study-grid，冻结稿 2026-12-23-home-study-grid-preview.html）============
+   十二栏网格五区：M 报头通栏 / G1 头条通栏 / C「我做不了主的事」栏1–5行3 / E「您的书房」
+   栏1–5行4 / B「您的行迹」栏6–12纵贯行3–4。行语法全页唯一（编号·条目·对象·账龄·入口，
+   子行缩进一档）；三档颜色 = 跳转(brass 实字) / 原地动作(ink+brass 虚线底边) / 正文
+   (ink-soft 无下划线)；古铜恰 5 落点（报头方点/账目编号/头条缺席时长/活跃条今日柱/锚点
+   微标），余一律墨色-灰阶。token 全走 :root（brass 同值 #9A6B32），不新增色相；CJK 衬线
+   沿 §9.7 不加回退（body 栈落雅黑）。旧 hb- 族随 G2 出页退役（CSS 保留不删——他处/审计钉
+   仍引用）。壳滚动容器复用 .hb-shell（flex/overflow/scrollbar-gutter/paper 背景免费继承）。 */
+.sg-home { max-width: 1000px; margin: 0 auto; padding: 38px 36px 32px; }
+
+/* ── 十二栏网格（唯一骨架；区吸附栏界，C/E 左栏定长叠放、B 右栏通高）── */
+.sg-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.sg-mast { grid-column: 1 / -1; grid-row: 1; }
+.sg-g1   { grid-column: 1 / -1; grid-row: 2; }
+.sg-c    { grid-column: 1 / 6;  grid-row: 3; }       /* 栏 1–5 · 行 3 · 焦点（承接 G1 左上视线） */
+.sg-e    { grid-column: 1 / 6;  grid-row: 4; }       /* 栏 1–5 · 行 4 · 左下角 */
+.sg-b    { grid-column: 6 / -1; grid-row: 3 / 5; }   /* 栏 6–12 · 纵贯行 3–4 · 右侧通高 */
+.sg-c, .sg-e, .sg-b { min-width: 0; }                /* 网格项 min-width:auto 会撑破 minmax(0,1fr) 轨 */
+.sg-skel, .sg-loadfail { grid-column: 1 / -1; }      /* 骨架/降级行通栏（行自动落报头+头条后） */
+
+/* ── M 报头【文档头】：报名 + 日期行；粗细双线；纯报头无入口 ── */
+.sg-mast {
+  border-top: 3px solid var(--ink); border-bottom: 1px solid var(--line);
+  padding: 12px 0 10px;
+  display: flex; justify-content: space-between; align-items: baseline; gap: 14px;
+}
+.sg-mast-word { font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: .26em; color: var(--ink); display: flex; align-items: center; }
+/* 古铜落点①：报头方点 */
+.sg-mast-word::before { content: ""; width: 9px; height: 9px; background: var(--brass); margin-right: 12px; flex-shrink: 0; }
+.sg-mast-date { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ── ① G1 头条 / 管家声音【文档头】：通栏行 2 ── */
+.sg-g1 { padding: 26px 0 24px; border-bottom: 1px solid var(--line); }
+.sg-over { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 10.5px; letter-spacing: .34em; color: var(--ink-soft); margin: 0 0 12px; }
+.sg-h1 { font-size: 33px; line-height: 1.34; font-weight: 600; letter-spacing: .01em; margin: 0; }
+/* 古铜落点③：头条缺席时长 */
+.sg-absent { font-style: normal; color: var(--brass); }
+.sg-stand { font-size: 15px; line-height: 1.85; color: var(--ink-soft); margin: 12px 0 0; max-width: 40em; }
+.sg-g1-act { margin-top: 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sg-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 15px; background: transparent;
+  border: 1px solid var(--ink); border-radius: 2px;
+  font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 12.5px; color: var(--ink);
+  cursor: pointer; transition: background-color .15s ease;
+}
+.sg-btn:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.sg-btn:disabled { opacity: .55; cursor: default; }
+.sg-star { color: var(--ink); }
+.sg-g1-note { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 12.5px; color: var(--ink-soft); }
+
+/* ── 区头（C/B/E 同形）：衬线 ≥18px + 一道细线 ── */
+.sg-zone-h {
+  font-size: 18px; font-weight: 600; line-height: 1.45; margin: 0;
+  padding-bottom: 8px; border-bottom: 1px solid var(--ink);
+  display: flex; align-items: baseline; gap: 10px;
+}
+.sg-zone-count { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 11px; font-weight: 400; color: var(--ink-soft); margin-left: auto; white-space: nowrap; }
+
+/* ── 行语法（全页唯一）：编号 · 条目 · 对象 · 账龄 · 入口 ── */
+.sg-row {
+  display: grid; grid-template-columns: 46px 54px minmax(0, 1fr) auto auto;
+  gap: 2px 10px; align-items: baseline; padding: 6px 0;
+}
+.sg-row + .sg-row { border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent); }
+.sg-row.sub { padding: 3px 0 3px 20px; border-top: 0; }   /* 子行缩进一档、不划线 */
+.sg-m { font-family: 'JetBrains Mono', ui-monospace, monospace; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; }
+.sg-it { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 11.5px; color: var(--ink-soft); white-space: nowrap; }
+.sg-ob { font-size: 13px; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-dim { color: var(--ink-soft); }   /* 诚实占位/空态（不放假数据） */
+.sg-ag { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 10.5px; color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sg-en { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 11.5px; white-space: nowrap; }
+/* 三档色 · 跳转档（brass 实字）：流水账 / 箭头 / 重试 */
+.sg-link { color: var(--brass); text-decoration: none; transition: color .15s ease; cursor: pointer; }
+.sg-link:hover { color: color-mix(in srgb, var(--brass) 75%, var(--ink)); text-decoration: underline; text-underline-offset: 3px; }
+/* 三档色 · 原地动作档（ink + brass 虚线底边 → hover 变实）：恢复 / 收起 / 展开 */
+.sg-act, .sg-restore { color: var(--ink); text-decoration: none; cursor: pointer; background: none; border: 0; border-bottom: 1px dashed color-mix(in srgb, var(--brass) 45%, transparent); padding: 0 1px; transition: border-color .15s ease; }
+.sg-act:hover, .sg-restore:hover { border-bottom-style: solid; border-bottom-color: var(--brass); }
+
+/* ── ② C「我做不了主的事」【主区·焦点】栏 1–5 行 3：定长短块，窄栏紧凑行 ── */
+.sg-c { padding: 24px 22px 0 0; display: flex; flex-direction: column; align-self: start; }
+.sg-c-foot { margin-top: 12px; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 11.5px; color: var(--ink-soft); }
+.sg-rows { min-width: 0; }
+.sg-c .sg-row { grid-template-columns: 24px 44px minmax(0, 1fr) auto 16px; gap: 2px 8px; padding: 11px 0; }
+/* 古铜落点②：账目编号 */
+.sg-c .sg-m { color: var(--brass); font-size: 12.5px; font-weight: 600; }
+.sg-c .sg-it { color: var(--ink); font-size: 12px; }
+.sg-c .sg-ob { font-size: 13.5px; }
+.sg-c .sg-en { font-size: 12px; }
+.sg-c .sg-arrow { color: var(--brass); text-decoration: none; font-family: 'JetBrains Mono', ui-monospace, monospace; cursor: pointer; }
+.sg-c .sg-arrow:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ── ③ B「您的行迹」栏 6–12 纵贯行 3–4：右侧通高；左缘一道栏线分左/右 ── */
+.sg-b { padding: 24px 0 0 22px; border-left: 1px solid var(--line); }
+.sg-b .sg-sum { font-size: 13px; color: var(--ink); margin: 12px 0 4px; font-variant-numeric: tabular-nums; }
+.sg-b .sg-row.sub .sg-ob { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: var(--ink-soft); }
+.sg-b .sg-row.sub .sg-it { color: var(--ink-soft); }
+/* 删除行终态：划线 + 灰调 + 行尾恢复钮（小字 sans）——只划对象文本（同 12-23 裁决口径） */
+.sg-row.is-dead .sg-ob { text-decoration: line-through; color: color-mix(in srgb, var(--ink-soft) 72%, transparent); }
+.sg-row.is-dead .sg-it { color: color-mix(in srgb, var(--ink-soft) 72%, transparent); }
+.sg-row.is-dead a.sg-ob { cursor: default; }
+.sg-restore { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 11px; white-space: nowrap; }
+/* 收藏诚实占位：空心虚线标记行（不放假数据） */
+.sg-fav { margin-top: 12px; }
+.sg-fav-mark { width: 9px; height: 9px; border: 1px dashed var(--ink-soft); border-radius: 1px; display: inline-block; }
+/* B 区内小标题（阅读与处理痕迹）：sans 小标签 + 前导细线 */
+.sg-sub-h { font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 11px; letter-spacing: .1em; color: var(--ink-soft); margin: 16px 0 4px; display: flex; align-items: center; gap: 8px; }
+.sg-sub-h::before { content: ""; width: 14px; height: 1px; background: var(--line); flex-shrink: 0; }
+/* B 区日展开子行淡入（继承 hb-fold-in 机制；.sg-row.sub 非 .hb-grp-row，单独接线） */
+.hb-day-fold.is-open .sg-row { animation: hb-fold-in 260ms ease-out both; }
+
+/* ── ④ E「您的书房」栏 1–5 行 4：左下角（定长短块）；顶一道细线与 C 分隔 ── */
+.sg-e { padding: 20px 22px 0 0; border-top: 1px solid var(--line); align-self: start; }
+.sg-e .sg-row { padding: 5px 0; }
+.sg-e .sg-it { font-size: 11.5px; }
+.sg-e .sg-ob { font-size: 12px; color: var(--ink-soft); }
+.sg-e .sg-ob b { font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* 点线目录（leader lines） */
+.sg-tags { margin-top: 2px; display: block; }
+.sg-leader { display: flex; align-items: baseline; gap: 7px; padding: 2px 0; font-size: 11.5px; }
+.sg-leader .sg-tag { font-family: 'JetBrains Mono', ui-monospace, monospace; color: var(--ink); }
+.sg-leader .sg-dots { flex: 1; border-bottom: 1px dotted var(--line); height: .68em; }
+.sg-leader .sg-tag-c { font-family: 'JetBrains Mono', ui-monospace, monospace; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+/* 7 天活跃度 mini bar */
+.sg-bars { display: inline-flex; gap: 5px; align-items: flex-end; vertical-align: -3px; margin: 0 4px; }
+.sg-bar-u { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; }
+.sg-bar { width: 8px; background: color-mix(in srgb, var(--ink-soft) 48%, transparent); }
+/* 古铜落点④：活跃条今日柱 */
+.sg-bar.today { background: var(--brass); }
+.sg-bar-l { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 8px; color: var(--ink-soft); }
+
+/* ── 锚点微标 R1/R2（古铜落点⑤ · Quiet 可见；前端组装，LLM 无渲染权）── */
+.sg-anch {
+  font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 9px; line-height: 1;
+  color: var(--brass); border: 1px solid color-mix(in srgb, var(--brass) 42%, transparent);
+  border-radius: 2px; padding: 1px 3px; margin-left: 5px;
+  white-space: nowrap; cursor: help; vertical-align: 1px; text-decoration: none;
+}
+a.sg-anch { cursor: pointer; }   /* R2 双向锚可点（滚动落位 + 高亮）；非锚保持 help 光标 */
+/* R2 滚动落位高亮：黄铜 8% 底 ~1.2s 淡出（复用 hb-flash-fade 关键帧；reduced-motion 前端不加类） */
+.sg-r2-hit { animation: hb-flash-fade 1.2s ease-out; }
+
+/* ── 页脚（承 hb-foot 语义）── */
+.sg-foot { margin-top: 40px; text-align: center; font-family: 'Inter', -apple-system, 'PingFang SC', sans-serif; font-size: 12px; color: var(--ink-soft); }
+
+/* ── 骨架屏（sg- 几何排布；共享基元 sk-* 已在位，此处只补列排布）── */
+.sg-skel { padding: 8px 0 20px; }
+.sg-skel-cols { display: grid; grid-template-columns: 5fr 7fr; gap: 22px; }
+.sg-skel-col { display: flex; flex-direction: column; }
+
+/* ── 动效：两段入场（报头+头条 / 其余区）；reduced-motion 全关 ── */
+@keyframes sg-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.sg-stage1 { animation: sg-rise .4s ease-out both; }
+.sg-stage2 { animation: sg-rise .4s .12s ease-out both; }
+
+/* ── 窄屏：<1024 十二栏折六栏，C 落通栏自占一行（焦点不坍）── */
+@media (max-width: 1023px) {
+  .sg-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .sg-mast, .sg-g1, .sg-c, .sg-b, .sg-e { grid-column: 1 / -1; grid-row: auto; }
+  .sg-c { padding: 22px 0; border-bottom: 1px solid var(--line); }
+  .sg-b { padding: 22px 0; border-left: 0; }   /* 底距补足：B 末行不贴 E 的 border-top */
+  .sg-e { padding: 20px 0 0; }
+  .sg-skel-cols { grid-template-columns: 1fr; }
+}
+/* <640 全单栏：区序与行语法不变，仅收字阶/内距 */
+@media (max-width: 639px) {
+  .sg-home { padding: 28px 20px 26px; }
+  .sg-h1 { font-size: 27px; }
+  .sg-grid { grid-template-columns: 1fr; }
+  .sg-row { grid-template-columns: 40px 48px minmax(0, 1fr) auto auto; gap: 2px 8px; }
+  .sg-row.sub { padding-left: 16px; }
+  .sg-c .sg-row { grid-template-columns: 22px 40px minmax(0, 1fr) auto 14px; }
+  /* E 对象列换行兜底：活跃行（柱+文字）在窄单栏放不下时折行，不被 overflow 裁掉 */
+  .sg-e .sg-ob { white-space: normal; overflow: visible; }
+  .sg-e .sg-bars { display: flex; margin: 0 0 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg-stage1, .sg-stage2 { animation: none; }
+  .sg-btn, .sg-link, .sg-act, .sg-restore { transition: none; }
+  .hb-day-fold.is-open .sg-row { animation: none; }
+  .sg-r2-hit { animation: none; }   /* R2 高亮双保险（前端 RM 下亦不加类） */
+}
+
 /* ============ 设置浮层（spec 2026-11-22 §6 modal 改版 · st- 族）============
    壳 = backdrop + 居中 dialog（st-modal 族在下方「浮层壳」分节；折叠态 visibility 家族照
    MobileSheet/panel-shell 纪律）。复用面 = .mcard/.mc-h 卡族、.zline 零态、.mp-back 小钮

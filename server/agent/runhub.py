@@ -250,6 +250,33 @@ class RunHub:
         route calls this so a deleted session cannot resurrect from replay."""
         self._runs.pop(sid, None)
 
+    def pending_confirms(self) -> list[dict]:
+        """Live pending tool-call confirms across active runs — the read face
+        for the home C-zone「确认」queue (书房网格 2026-12-25).
+
+        One entry per pending confirm: ``{"session_id", "tool_call_id"}``. The
+        runtime books each entry with ``event``/``approved``/``timed_out`` only
+        (the tool name lives on the ``confirm_request`` frame, not the entry),
+        so this face reports session + call id — the count and the「去处理」
+        jump target are what the home queue renders. Only ``running`` runs can
+        hold a pending confirm (the run task awaits the entry's event);
+        terminal runs within retain were already drained by the runtime's
+        finally-pop. Fail-open per session: an unresolvable agent is skipped,
+        never bites the whole probe.
+        """
+        self._evict_expired()
+        out: list[dict] = []
+        for sid, run in self._runs.items():
+            if run.state != "running":
+                continue
+            try:
+                agent = self._get_agent(sid)
+            except Exception:
+                continue
+            for tcid in getattr(agent, "pending_confirms", {}):
+                out.append({"session_id": sid, "tool_call_id": tcid})
+        return out
+
     # ── internals ────────────────────────────────────────────────────────────
 
     def _make_msg(self, sid: str, text: str, doc_path: Optional[str],

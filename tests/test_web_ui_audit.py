@@ -1674,10 +1674,11 @@ def test_home_render_pins():
 
 
 def test_home_g4_trash_entry_drawer_guard_exemption():
-    # Home G4「去回收站」行经 openTrashFace 开抽屉（恒开语义），同一 click 冒泡进
-    # app.js 抽屉外点监听秒关（外点病族第 3 犯，AGENTS 红线）。双层断言（同
-    # test_fab_notif_toggle_guard_exemption 风格）：① 入口标记只挂回收站行（k==='t'，
-    # 禁整盒豁免）；② 守卫链登记 [data-drawer-entry]。
+    # Home 回收站入口经 openTrashFace 开抽屉（恒开语义），同一 click 冒泡进
+    # app.js 抽屉外点监听秒关（外点病族第 3 犯，AGENTS 红线）。书房网格重排后
+    # 承接位 = C 区回收站行箭头（r.k==='t'）。双层断言（同
+    # test_fab_notif_toggle_guard_exemption 风格）：① 入口标记只挂回收站行（禁整盒豁免）；
+    # ② 守卫链登记 [data-drawer-entry]。
     home = _templates()["Home.js"]
     app = _templates()["app.js"]
     assert """:data-drawer-entry="r.k === 't' ? '1' : null\"""" in home, \
@@ -1686,24 +1687,13 @@ def test_home_g4_trash_entry_drawer_guard_exemption():
     assert m, "app.js 抽屉外点守卫链缺 [data-tree-menu] 豁免登记"
 
 
-def test_home_g2_scroll_explicit_container():
-    # scrollToG2 显式容器滚动钉（2026-11-23 落不了位修复）：锚 .hb-shell 用
-    # shell.scrollTo，禁回退裸 scrollIntoView（多滚动祖先歧义）。
-    home = _templates()["Home.js"]
-    i = home.index("function scrollToG2")
-    fn = home[i:i + home[i:].index("\n    }")]
-    assert ".closest('.hb-shell')" in fn, "scrollToG2 缺 .closest('.hb-shell') 容器锚定"
-    assert "shell.scrollTo" in fn, "scrollToG2 缺 shell.scrollTo 显式容器滚动"
-    assert "scrollIntoView(" not in fn, "scrollToG2 回退裸 scrollIntoView 调用"
-
-
-def test_home_g2_ts_cursor_day_rows_pins():
-    # G2 重构波（2026-11-23）钉：游标 seq→ts（推进源=服务端 clock window.until）、
-    # 日段×文件行渲染、未看黄铜点 + flash、回看开关（3 天窗）、滚动显式容器同族。
+def test_home_cursor_advance_pins():
+    # 游标 ts 化（2026-11-23）+ 书房网格出页（2026-12-25）：G2 信笺族出页后游标
+    # 推进逻辑保留（服务端 unseen 计数仍算、向后兼容）。钉：推进源 = payload.window.until
+    # （服务端时钟）、fetchHome 内禁 Date.now()；旧 seq 游标键全线退役。
     home = _templates()["Home.js"]
     api = (TPL / "js/api.js").read_text(encoding="utf-8")
     voice = (TPL / "js/utils/homeVoice.js").read_text(encoding="utf-8")
-    css = (TPL / "style.css").read_text(encoding="utf-8")
     # ① 新键在位；旧 seq 游标键全线退役（禁写入；读侧兼容亦未保留——迁移零成本）
     assert "mdvault.seenTs" in voice
     assert "seenSeq" not in voice and "seenSeq" not in home
@@ -1714,85 +1704,55 @@ def test_home_g2_ts_cursor_day_rows_pins():
     assert "localStorage.setItem(LS_KEYS.seenTs, String(d.window.until))" in fn, \
         "游标推进源必须是 payload.window.until（服务端时钟）"
     assert "Date.now()" not in fn
-    # ③ G2 渲染结构：actor 桶 → 日段 → 文件行（类名 Home 模板与 style.css 两处一致）
-    assert "g2Groups" in home
-    for cls in ("hb-g2-day", "hb-file-row"):
-        assert cls in home and "." + cls in css, cls
-    # ④ 未看黄铜点与 flash：模板 + CSS 双在，且 reduced-motion 下 CSS 关动画
-    for cls in ("hb-unseen-dot", "hb-flash"):
-        assert cls in home and "." + cls in css, cls
-    rm_i = css.index(".hb-g1-btn { transition: none")
-    assert "  .hb-flash { animation: none; }" in css[rm_i:rm_i + 200], \
-        "hb reduced-motion 块缺 .hb-flash 关动画"
-    # ⑤ 回看开关：3 天窗条件渲染（「现在」用 window.until，缺席窗 since 用 baseSinceMs）
-    assert 'v-if="canLookback"' in home and "toggleLookback" in home
-    assert "3 * 86400" in home and "window.until" in home
-    assert "lookback: '看看前三天'" in voice and "lookbackOff: '收起'" in voice
-    # ⑤b 收束态回看入口（2026-11-23 补）：短留收束句尾同挂回看钮，点开展开结构
-    # （回看不分离开时长）；收束段守卫必须是 shortStay && !lookback。
-    assert 'v-if="shortStay && !lookback"' in home, "收束句守卫未挂回看联动"
-    assert "lookbackTitle" in voice and "回看前三天" in voice, "回看态段题文案缺失"
+    # ③ S0/S1 收束态列表未渲，游标绝不推进（终审 M2）：守卫 = system_groups.length && !shortStay
+    assert "system_groups.length && !shortStay" in fn, "收束态游标推进守卫缺失"
 
 
-def test_home_g2_day_overflow_collapse_pins():
-    # 日段行数封顶折叠（2026-11-23 噪声治理 + 动画）：超 8 行折前 8 +「还有 N 篇……展开›」；
-    # 未看行必须置顶（折叠不得藏未读点）；只折展示不动谓词；重取回默认；
-    # 动画 = grid 0fr⇄1fr 纯 CSS（禁 JS 测高），reduced-motion 全关。
+def test_home_b_day_fold_pins():
+    # B 区（my_days）日展开折叠：继承 2026-11-23 grid 0fr⇄1fr 纯 CSS 机制（零 JS 测高）；
+    # 默认展开最近一天；书房网格出页后该机制为 B 区保留（G2 折叠族/回看换窗已出页）。
     home = _templates()["Home.js"]
     voice = (TPL / "js/utils/homeVoice.js").read_text(encoding="utf-8")
     css = (TPL / "style.css").read_text(encoding="utf-8")
-    assert "G2_DAY_CAP = 8" in home, "缺日段封顶常量"
-    i = home.index(".sort((a, b) => (b.unseen ? 1 : 0) - (a.unseen ? 1 : 0))")
-    assert "rows:" in home[:i][-1200:], "未看置顶 sort 必须挂在日段 rows 构造上"
-    for fn in ("function g2Base", "function g2Fold", "function toggleG2Day", "function g2DayKey"):
-        assert fn in home, fn
-    assert "d.rows.slice(0, G2_DAY_CAP)" in home and "d.rows.slice(G2_DAY_CAP)" in home
+    # ① 折叠容器 + is-open 绑定（B 区子行挂 .hb-day-fold 下；旧 v-if 整块开关退役）
+    assert 'v-if="d.ops.length" class="hb-day-fold"' in home, "B 区日折叠容器缺失"
+    assert "{ 'is-open': expanded.has(d.date) }" in home, "折叠 is-open 绑定缺失"
+    assert 'v-if="expanded.has(d.date)" class="hb-day-ops"' not in home, "旧 v-if 整块开关回潮"
+    # ② 默认展开最近一天（fetchHome 内）；重取即重置
+    i = home.index("function fetchHome")
+    fn = home[i:i + home[i:].index("\n    }")]
+    assert "expanded.value = d.my_days.length ? new Set([d.my_days[0].date]) : new Set()" in fn, \
+        "默认未展开最近一天"
+    # ③ 动画机制钉：grid 0fr⇄1fr 过渡 + 折叠行淡入上浮 + reduced-motion 双关；禁 JS 测高
+    assert "grid-template-rows: 0fr" in css and "grid-template-rows: 1fr" in css, "折叠动画须 grid 0fr⇄1fr"
+    assert "hb-day-fold-inner { overflow: hidden; min-height: 0; }" in css, "grid 折叠须 overflow 内衬"
+    assert "@keyframes hb-fold-in" in css and ".hb-day-fold.is-open .sg-row" in css, \
+        "B 区折叠子行未接淡入（.sg-row）"
     assert "offsetHeight" not in home and "getBoundingClientRect().height" not in home, \
         "折叠动画禁 JS 测高"
-    assert 'v-for="r in g2Base(d)"' in home and 'v-for="r in g2Fold(d)"' in home, "模板未接折叠视图"
-    assert 'class="hb-g2-fold"' in home and "'is-open'" in home
-    # G3 日展开同语法：折叠容器 + is-open 绑定，旧 v-if 整块开关必须退役
-    assert 'class="hb-day-fold"' in home and "{ 'is-open': expanded.has(d.date) }" in home
-    assert 'v-if="expanded.has(d.date)" class="hb-day-ops"' not in home
-    assert "还有 ${n} 篇…… 展开 ›" in voice and "collapseMore: '收起 ›'" in voice
-    assert "expandedG2.value = new Set()" in home, "重取须回折叠默认态"
-    # 动画机制钉：grid 0fr⇄1fr 过渡 + 折叠行淡入上浮 + reduced-motion 双关
-    assert "grid-template-rows: 0fr" in css and "grid-template-rows: 1fr" in css, "折叠动画须 grid 0fr⇄1fr"
-    assert "hb-g2-fold-inner, .hb-day-fold-inner { overflow: hidden; min-height: 0; }" in css, "grid 折叠须 overflow 内衬"
-    assert "@keyframes hb-fold-in" in css and "hb-g2-fold.is-open .hb-file-row" in css
-    assert ".hb-day-fold.is-open .hb-grp-row" in css, "G3 折叠行未接淡入"
-    rm2 = css.index("@media (prefers-reduced-motion: reduce)", css.index(".hb-g2-fold"))
-    rmblk = css[rm2:rm2 + 300]
+    rm2 = css.index("@media (prefers-reduced-motion: reduce)", css.index(".hb-day-fold"))
+    rmblk = css[rm2:rm2 + 400]
     assert ".hb-g2-fold, .hb-day-fold { transition: none; }" in rmblk and "animation: none" in rmblk, \
         "reduced-motion 未关折叠动画"
-    # 回看换窗入场：整段 key 重建 + 一次性淡入上浮，reduced-motion 同关
-    assert 'class="hb-win"' in home and ':key="lookback ? \'lb\' : \'base\'"' in home, "回看段缺重建键"
-    assert "@keyframes hb-win-in" in css and ".hb-win { animation: hb-win-in" in css
-    assert ".hb-win { animation: none; }" in rmblk, "reduced-motion 未关换窗入场"
-    # 滚动条槽预占：内容跨滚动阈值（G3/G2 展开）不得挤动居中的 .hb-home
+    # ④ 滚动条槽预占：内容跨滚动阈值（日展开）不得挤动居中列
     assert "scrollbar-gutter: stable" in css, ".hb-shell 须预占滚动条槽防展开左移"
-    # ⑥ 未看行滚动：显式容器（.closest('.hb-shell') + shell.scrollTo），禁裸 scrollIntoView
-    i = home.index("function scrollToUnseen")
-    fn = home[i:i + home[i:].index("\n    }")]
-    assert ".closest('.hb-shell')" in fn and "shell.scrollTo" in fn
-    assert "scrollIntoView(" not in fn, "scrollToUnseen 回退裸 scrollIntoView"
-    assert "hb-unseen-dot" in fn and "hb-file-row" in fn, "滚动目标须是首条未看文件行"
+    # ⑤ 展开/收起文案单点（g3.collapse/expand 沿用）
+    assert "collapse: '收起 ›'" in voice and "expand: '展开 ›'" in voice
 
 
 def test_home_restore_row_entry_strike_pins():
-    # 首页返工第一批（2026-12-23 用户裁决）：restore 词表 + 行级恢复入口 +
-    # restore 成功首页重取 + 死行划线（裁决口径：只划文件名，目录前缀不划）。
-    # G2 SQL 不动（restore 是 web 动作，足迹语义归 G3）；入口仅在 state.trashItems
-    # 命中批次时显（宁缺勿错），复用 trashAct('restore') 链路，不另开写面。
+    # 首页返工第一批（2026-12-23 用户裁决）+ 书房网格重排（2026-12-25）：restore 词表 +
+    # 行级恢复入口 + restore 成功首页重取 + 死行划线。G2 出页后恢复入口唯一承接位 = B 区
+    # 删除行（my_days）；入口仅在 state.trashItems 命中批次时显（宁缺勿错），复用
+    # trashAct('restore') 链路，不另开写面。
     home = _templates()["Home.js"]
     voice = (TPL / "js/utils/homeVoice.js").read_text(encoding="utf-8")
     app = _templates()["app.js"]
     css = (TPL / "style.css").read_text(encoding="utf-8")
-    # ① 词表：restore 进动词表与摘要表（OP_VERB/OP_SUM 各一条）+ 日序 + chip 序
+    # ① 词表：restore 进动词表与摘要表（OP_VERB/OP_SUM 各一条）+ 日序
     assert voice.count("restore: '恢复'") == 2, "OP_VERB/OP_SUM 各需一条 restore: '恢复'"
     assert "OP_ORDER = ['create', 'update', 'move', 'delete', 'restore']" in voice, \
-        "日摘要序缺 restore（G3 restore 行不进计数）"
-    assert "CHIP_ORDER = ['新建', '编辑', '移动', '删除', '恢复']" in home, "chip 序缺恢复"
+        "日摘要序缺 restore（B 区 restore 行不进计数）"
     # ② 行级入口：inject trashAct + restoreTarget 按路径精确匹配回收站批次
     #    （items 已 deleted_at 降序，首中即最新批次）+ doRestoreRow 复用
     #    trashAct('restore')（payload 形态照抄 TrashPanel doRestore 的 {batch, path} 单文件恢复）
@@ -1805,34 +1765,89 @@ def test_home_restore_row_entry_strike_pins():
     j = home.index("function doRestoreRow(")
     fn2 = home[j:j + home[j:].index("\n    }")]
     assert "trashAct('restore', t)" in fn2, "恢复须复用 trashAct('restore') 链路（不另开写面）"
-    # ③ 宁缺勿错：按钮 v-if 须同时挂行死删谓词与 restoreTarget 命中条件
-    #    （G2 dead 行 base+折叠 = 2 处，G3 删除行 = 1 处；批次已清除 → null → 不渲按钮）
-    assert home.count('v-if="r.dead && restoreTarget(r.path)"') == 2, \
-        "G2 dead 行（base+折叠）恢复按钮须各挂一处"
-    assert home.count('v-if="isDel(op.action) && restoreTarget(op.path)"') == 1, "G3 删除行恢复按钮缺失"
-    assert home.count(">恢复</button>") == 3, "恢复按钮应恰 3 处（G2×2 + G3×1）"
+    # ③ 宁缺勿错：B 区删除行恢复按钮 v-if 须同时挂死删谓词与 restoreTarget 命中
+    #    （G2 出页后唯一承接位 = B 区 1 处；批次已清除 → null → 不渲按钮）
+    assert home.count('v-if="isDel(op.action) && restoreTarget(op.path)"') == 1, "B 区删除行恢复按钮缺失"
+    assert home.count(">恢复</button>") == 1, "恢复按钮应恰 1 处（B 区删除行）"
     # ④ 刷新修复：trashAct('restore') 成功后 homeRefreshSeq++（叠加 tags 修复的
     #    refreshTags() bump 之上，不还原——tags 钉同族在案）
     body = _fn_body(app, "async function trashAct(")
     k = body.index("action === 'restore'")
     assert "state.homeRefreshSeq++" in body[k:], "restore 成功后首页不重取（死行/计数不随恢复更新）"
     assert "refreshTags()" in body, "tags 修复的 refreshTags() bump 须在位（不还原）"
-    # ⑤ 划线裁决口径：G2 dead 行 fname 与 G3 删除行 path 各一条划线规则；
-    #    目录前缀 .fdir 不划（负钉）
-    assert ".hb-file-row.is-dead .fname { color: var(--ink-soft); text-decoration: line-through; }" in css, \
-        "G2 dead 行划线规则缺失"
-    assert ".hb-grp-row.is-dead .path { text-decoration: line-through; }" in css, "G3 删除行划线规则缺失"
-    assert ".hb-file-row.is-dead .fdir" not in css, "裁决口径：目录前缀不划线"
-    # G3 删除行 is-dead 类接线（G3 行原本无死类，模板侧补）
-    assert 'class="hb-grp-row" :class="{ \'is-dead\': isDel(op.action) }"' in home, \
-        "G3 删除行 is-dead 类未接线"
-    # ⑥ 模板引用标识符须进 setup return（模板绑定钉同族）；按钮样式走 hb- 体系
-    #    文本钮（.hb-row-restore），勿引新组件
+    # ⑤ 划线裁决口径（书房网格）：B 区死行只划对象文本 .sg-ob（sg- 体系）；
+    #    R2 双向锚（§7）：显示 ⟺ 双向命中（r2Visible = C 行04 存在 ∧ B 窗有删除行）；
+    #    B 删除行载荷 = 类键 trash，点击滚动至 C 行04 并高亮（gotoCTrash/gotoBDeleted）。
+    assert ".sg-row.is-dead .sg-ob { text-decoration: line-through;" in css, \
+        "B 区死行划线规则缺失（sg- 体系）"
+    assert "'is-dead': isDel(op.action)" in home, "B 区删除行 is-dead 类未接线"
+    assert 'v-if="isDel(op.action) && r2Visible"' in home, \
+        "R2 双向锚（B 死行 #编号）未挂双向命中守卫"
+    assert "r.k === 't' && r2Visible" in home, "R2 双向锚（C 回收站行）未挂"
+    assert ':data-r2="isDel(op.action) && r2Visible' in home, "R2 B 死行载荷（类键 trash）缺失"
+    assert "function gotoCTrash(" in home and "async function gotoBDeleted(" in home, \
+        "R2 滚动落位函数缺失（B→C 行04 / C→B 最近删除行）"
+    assert ".sg-r2-hit" in css, "R2 滚动高亮类缺失"
+    # ⑥ 模板引用标识符须进 setup return（模板绑定钉同族）；按钮样式走 sg- 体系
+    #    原地动作档文本钮（.sg-restore），勿引新组件
     ret = home.rsplit("return {", 1)[1].split("}", 1)[0]
     for name in ("restoreTarget", "doRestoreRow", "isDel"):
         assert name in ret, f"{name} 模板已引用但 setup return 未登记"
-    assert ".hb-row-restore" in css and home.count('class="hb-row-restore"') == 3, \
-        "恢复按钮样式须走 hb- 体系（.hb-row-restore）"
+    assert ".sg-restore" in css and home.count('class="sg-restore sg-en"') == 1, \
+        "恢复按钮样式须走 sg- 体系（.sg-restore 原地动作档）"
+
+
+def test_home_study_grid_spec_pins():
+    # 书房网格 spec 补严六条对齐（2026-12-25-home-study-grid-design.md §2/§7/§10/§11/§12）：
+    # G1 数量短语渲染函数 / C 固定编号恒渲染 + 零态 / 账龄「今天」/ B fmtRel 不互借 /
+    # 语料「篇」/ 活跃零态 + 今日柱条件铜色 / 活性无轮询。
+    home = _templates()["Home.js"]
+    voice = (TPL / "js/utils/homeVoice.js").read_text(encoding="utf-8")
+    css = (TPL / "style.css").read_text(encoding="utf-8")
+
+    # ① §2 G1 数量短语 = f(total) 渲染函数，禁写死「五件」：g1 计数段一律 cnCount(n)
+    assert "五件" not in home and "五件事" not in home, "G1/C 写死了样稿数量（须走 f/cnCount）"
+    i = home.index("const g1 = computed(")
+    g1src = home[i:home.index("const cRows = computed(")]
+    assert g1src.count("cnCount(n)") >= 2, "G1 计数段须用 cnCount（S2-has + S3/S4 按语）"
+    assert "${n}${C.s2HasTail2}" not in g1src, "S2-has 计数段禁裸数字（须 cnCount）"
+    # C 区头与 G1 共用同一函数：cCountText = cnCount + countUnit
+    assert "cnCount(cCount.value) + HOME_COPY.sg.c.countUnit" in home, "C 区头计数须走 f(cCount)"
+    # R1 锚仅 total>0 显示（C 区头 v-if cCount>0；G1 计数段仅 n>0 携 anch）
+    assert 'v-if="cCount > 0" class="sg-zone-count"' in home, "C 区头计数须 total>0 才渲（R1 同条件）"
+
+    # ② §7 C 四类固定序 01-04 恒渲染（计数 0 也有行，R2 稳定靶）
+    for num in ("'01'", "'02'", "'03'", "'04'"):
+        assert num in home, f"C 区固定编号缺 {num}"
+    assert "mk('01', 'p'" in home and "mk('04', 't'" in home, "C 行构造缺固定序（提案 01 / 回收站 04）"
+    # 计数 0 行无入口箭（无物可跳）
+    assert 'v-if="r.count > 0" class="sg-arrow"' in home, "计数 0 行须无入口箭"
+
+    # ③ §10 C 零态行文案（无编号无箭）
+    assert "没有待决的事。有新的我会给您留在桌上。" in voice, "C 零态文案缺失"
+    assert 'v-if="cCount === 0" class="hb-quiet">{{ HOME_COPY.sg.c.zero }}' in home, \
+        "C 零态行未接（total=0 → 零态文案）"
+
+    # ④ §11 时间换算两区不互借：C 账龄 ageDay（0→今天 / ≥1→N 天，无月档）；B fmtRel
+    assert "ageDay: (d) => (d === 0 ? '今天' : `${d} 天`)" in voice, "C 账龄换算缺「今天」档"
+    assert "from '../utils/format.js'" in home, "B 区未引入 format.js（fmtRel 单一源）"
+    assert "fmtRel(ts)" in home and "fmtMD(ts)" in home, "B 区 relTime 须 fmtRel ?? fmtMD"
+    # C 账龄走服务端 age_days（S.ageDay），不借 fmtRel；B 行迹走 fmtRel，不借 age_days
+    assert "S.ageDay(ageDays)" in home, "C 账龄须走服务端 ageDay（age_days 单一源）"
+
+    # ⑤ §10 语料单位「篇」（非「文件」）；活跃零态「近 7 天没有动静」+ 今日柱条件铜色
+    assert "篇 · " in home and "文件 · " not in home, "语料行单位须「篇」（spec §10）"
+    assert "近 7 天没有动静" in voice, "活跃零态文案缺失"
+    assert 'v-if="eTotal > 0">近 7 天' in home and "HOME_COPY.sg.e.noActivity" in home, \
+        "活跃行须 total>0 显计数、否则零态文案"
+    assert "i === days.length - 1 && d.count > 0" in home, "今日柱古铜标记须仅 count>0 出现"
+    assert "d.count === 0 ? 0 :" in home, "零计数柱须零高（§10）"
+
+    # ⑥ §12 活性：当日纸报快照——无轮询无心跳（setInterval 禁）；刷新仅 onMounted +
+    #    homeRefreshSeq watch（R2 高亮淡出的一次性 setTimeout 非轮询，不在此列）
+    assert "setInterval" not in home, "Home 不得轮询/心跳（§12）"
+    assert "onMounted(load)" in home and "watch(() => state.homeRefreshSeq, load)" in home, \
+        "刷新触发点缺（首页进入 onMounted / 原地动作 homeRefreshSeq）"
 
 
 def test_home_open_path_guard_dual_wordform():

@@ -297,6 +297,9 @@ def register(app, ctx) -> None:
                         + [{"role": "user", "content": text}]))
     # 测试 seam（T3）：路由专项测试直驱 runhub 取确定性（生产代码不读此键）
     app.state.runhub = runhub
+    # confirm 队列读面接线（home 书房网格 2026-12-25）：home 路由经 ctx 槽拿
+    # pending_confirms（WebContext 可变槽先例）——本闭包握 runhub 诞生处，就近注入。
+    ctx.confirm_queue = runhub.pending_confirms
 
     # TTS tee 装配（spec 2026-11-29 §1，config-gated spawn）：tee 的反向
     # interrupt 帧要回调 runhub.stop，故必须挂在 runhub 诞生处；enabled=false
