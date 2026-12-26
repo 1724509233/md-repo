@@ -224,6 +224,10 @@ def test_diff_css_pins():
     i = css.index(".pp-diff-src")
     seg = css[i:css.index("}", i)]
     assert "pre-wrap" in seg and "anywhere" in seg
+    # 窄宽加固（移动目检 420px 裁切族）：cmp-head 可 wrap——标题+toggle 超宽时
+    # toggle 落次行完整可点（fit 时行为不变；headless 截图自验归目检轮）
+    i = css.index(".pp-cmp-head")
+    assert "flex-wrap: wrap" in css[i:css.index("}", i)]
     # 等宽源文本（diff = 源文本，执行器逐字应用）
     i = css.index(".pp-diff {")
     assert "var(--mono)" in css[i:css.index("}", i)]
