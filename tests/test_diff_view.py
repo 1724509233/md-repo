@@ -1,12 +1,12 @@
 """勘误修订对比（diff 视图）钉家族——用户拍板 2026-12-26：unified diff 默认 +
-渲染 toggle + 词级高亮 + 蓝琥珀配色（弃红绿）。
+渲染 toggle + 词级高亮 + 铜印校对配色（灰墨删/黄铜增，弃红绿）。
 
 覆盖三面：
   ① diff.js —— node 直载行为钉（homeVoice/chatEvents 先例，零依赖纯函数）：
      行级 LCS（未变/纯删/纯增/混合 + 守恒不变量）、词级（行内部分改 63.0→61.8、
      CJK 逐字、无公共 token）、变更行对配对、边界（空/单行/特殊字符转义/超限退化）；
   ② 模块纯净度 —— 零依赖钉（无框架/无浏览器 API 字样，node 可直载）；
-  ③ style.css —— pp-cmp-*/pp-diff-* 在场 + 蓝琥珀参考值 + 长行折行策略。
+  ③ style.css —— pp-cmp-*/pp-diff-* 在场 + 铜印 wash（color-mix token）+ 长行折行策略。
 
 ProposalsPage.js 消费面静态钉在 test_proposals_page.py
 （test_detail_payload_five_type_templates_exist：修订对比块/toggle/diff 默认/
@@ -204,16 +204,22 @@ def test_diff_module_purity():
 
 
 def test_diff_css_pins():
-    """样式在场 + 蓝琥珀配色（用户裁，弃红绿）+ 长行折行策略（pre-wrap，不横滚）。"""
+    """样式在场 + 铜印校对配色（用户裁 2026-12-26，替蓝琥珀；弃红绿）+ 长行折行策略（pre-wrap，不横滚）。"""
     css = (TPL / "style.css").read_text(encoding="utf-8")
     for sel in (".pp-cmp-head", ".pp-cmp-toggle", ".pp-cmp-sub", ".pp-diff",
                 ".pp-diff-row", ".pp-diff-sign", ".pp-diff-src",
                 ".pp-diff-ctx", ".pp-diff-del", ".pp-diff-ins",
                 ".pp-d-wdel", ".pp-d-wins"):
         assert sel in css, f"style.css 缺 {sel}"
-    # 蓝琥珀参考值（与纸调协调）：删 = 柔琥珀 / 增 = 柔蓝
-    assert "rgba(193, 132, 46" in css and "rgba(64, 108, 158" in css
-    assert "#7a5217" in css and "#2c4a6e" in css
+    # 铜印校对（用户裁 2026-12-26，替蓝琥珀）：删 = 灰墨 wash（ink-soft token）/
+    # 增 = 黄铜 wash（brass token）——wash 走 color-mix token 单源（rgba 字面量
+    # 会撞既有高亮/渐变色值，勿回退）；ins 字 = 墨、符号 = 黄铜粗
+    i = css.index(".pp-diff-del {")
+    seg = css[i:css.index("}", i)]
+    assert "color-mix(in srgb, var(--ink-soft)" in seg, "删行底缺灰墨 wash"
+    i = css.index(".pp-diff-ins {")
+    seg = css[i:css.index("}", i)]
+    assert "color-mix(in srgb, var(--brass)" in seg, "增行底缺黄铜 wash"
     # 词级双标记：del 删除线 / ins 粗下划线
     i = css.index(".pp-d-wdel")
     assert "line-through" in css[i:css.index("}", i)]

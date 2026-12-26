@@ -1,8 +1,9 @@
 /* diff.js — 勘误「修订对比」：行级 LCS diff + 变更行内词级 diff。
  *
  * 用户拍板 2026-12-26：unified diff 默认（单栏、源文本）+ 渲染 toggle + 词级高亮 +
- * 蓝琥珀配色（弃红绿）。消费方 = ProposalsPage.js 勘误详情「修订对比」块；
- * 样式落 style.css pp-cmp-* / pp-diff-*（蓝琥珀参考值见该分节）。
+ * 铜印校对配色（灰墨删/黄铜增，弃红绿）。消费方 = ProposalsPage.js 勘误详情
+ * 「修订对比」块 + AIChatPanel.js edit_doc 详情；
+ * 样式落 style.css pp-cmp-* / pp-diff-*（铜印 wash 参考值见该分节）。
  *
  * 零依赖纯函数（无框架、无浏览器 API，node 可直载跑行为测试，仿 homeVoice 先例）。
  *

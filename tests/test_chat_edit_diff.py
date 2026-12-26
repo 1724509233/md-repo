@@ -8,7 +8,7 @@ diff 能力（diff.js renderDiffHtml）复用到聊天窗 edit_doc 工具调用�
   ② CSS 去作用域 —— pp-diff-* diff 本体规则须为顶层类选择器（全局可达，聊天
      气泡 #ai-panel 上下文直用；pp- 前缀是命名非作用域）；聊天侧仅加内滚上限
      覆盖（400px 浮窗气泡收窄，提案侧 460px 不动）；
-  ③ 单一源 —— 聊天侧不复制 diff 色值/类族（蓝琥珀参考值计数钉）；
+  ③ 单一源 —— 聊天侧不复制 diff 色值/类族（铜印 wash 计数钉）；
   ④ 语法门 —— node --check（ES Module 解析，test_proposals_page 先例）。
 
 diff.js 模块行为钉在 test_diff_view.py（本轮零改动该文件）；ProposalsPage 消费面
@@ -100,13 +100,16 @@ def test_chat_diff_height_cap_override():
 # ────────────────────────── ③ 单一源 ──────────────────────────
 
 def test_no_second_diff_style_family():
-    """单一源：蓝琥珀参考值只存在于 pp-diff/pp-d 分节（del 行底 + wdel 词级、
-    ins 行底 + wins 词级各一）；聊天侧 JS 不得内联复制色值。"""
+    """单一源：铜印 wash 参考值只存在于 pp-diff/pp-d 分节（del/ins 行底 +
+    wdel/wins 词级四级各一值）；聊天侧 JS 不得内联复制色值。"""
     css = _css()
-    assert css.count("rgba(193, 132, 46") == 2, "琥珀族出现第二处（第二套 diff 样式苗头）"
-    assert css.count("rgba(64, 108, 158") == 2, "蓝族出现第二处（第二套 diff 样式苗头）"
+    for wash in ("var(--ink-soft) 12%", "var(--brass) 15%",
+                 "var(--ink-soft) 28%", "var(--brass) 24%"):
+        assert css.count(f"color-mix(in srgb, {wash}") == 1, \
+            f"{wash} wash 出现第二处（第二套 diff 样式苗头）"
     ai = _ai()
-    assert "rgba(193" not in ai and "rgba(64, 108" not in ai
+    for wash in ("var(--ink-soft) 12%", "var(--brass) 15%"):
+        assert wash not in ai, f"聊天侧 JS 内联复制 {wash}（第二套 diff 样式苗头）"
 
 
 # ────────────────────────── ④ 语法门 ──────────────────────────

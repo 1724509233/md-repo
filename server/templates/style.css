@@ -3206,10 +3206,12 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
   white-space: pre-wrap; word-break: break-word; }
 
 /* ── 勘误修订对比（用户拍板 2026-12-26：unified diff 默认 + 渲染 toggle + 词级高亮，
-   蓝琥珀配色弃红绿）──
+   铜印校对配色弃红绿——蓝琥珀初版同日经用户改裁替换）──
    「现行文/修订后全文」两块合并为「修订对比」：默认单栏 unified diff（源文本等宽 =
-   执行器将逐字落地），角上 toggle 切回两块渲染。配色：增 = 柔蓝、删 = 柔琥珀
-   （色盲友好）；词级 del = 琥珀删除线、ins = 蓝粗下划线。长行折行（pre-wrap +
+   执行器将逐字落地），角上 toggle 切回两块渲染。配色：增 = 黄铜 wash + 墨字
+   （唯一强调色承载重点）、删 = 灰墨 wash + 划除（安静让页）；词级 del = 灰墨
+   删除线、ins = 黄铜粗下划线。wash 走 color-mix token（--ink-soft/--brass 单源，
+   勿回退 rgba 字面量——会撞既有高亮/渐变色值）。长行折行（pre-wrap +
    anywhere，不横向滚动）；盒 max-height + 内滚（循 .pp-payload 先例）。零影纪律不变。 */
 .pp-cmp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }  /* wrap = 窄宽加固：标题+toggle 超宽时 toggle 落次行（margin-left:auto 保右对齐），不裁切——移动目检 420px 裁切族成因加固 */
 .pp-cmp-head .pp-block-t { margin: 16px 0 0; }
@@ -3231,19 +3233,19 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 .pp-diff-src { flex: 1; min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 上下文（未变行）= ink-soft 中性，让变更行出彩 */
 .pp-diff-ctx .pp-diff-src { color: var(--ink-soft); }
-/* 删 = 柔琥珀 */
-.pp-diff-del { background: rgba(193, 132, 46, .15); }
-.pp-diff-del .pp-diff-src, .pp-diff-del .pp-diff-sign { color: #7a5217; }
-/* 增 = 柔蓝 */
-.pp-diff-ins { background: rgba(64, 108, 158, .15); }
-.pp-diff-ins .pp-diff-src, .pp-diff-ins .pp-diff-sign { color: #2c4a6e; }
-/* 词级：del = 琥珀删除线、ins = 蓝粗下划线（比行底深一档，弃红绿）。
-   del 侧加深（移动目检 minor：琥珀底上删除线偏淡、不如 ins 侧蓝清楚）——
-   底色 .3→.35、字色加深、删除线 2px 深琥珀（视觉重量对齐 ins 侧粗下划线）。 */
-.pp-d-wdel { background: rgba(193, 132, 46, .35); color: #5f3d10; border-radius: 3px;
-  text-decoration: line-through; text-decoration-color: rgba(122, 82, 23, .9);
+/* 删 = 灰墨 wash（校对划除、安静让页）+ ink-soft 字 */
+.pp-diff-del { background: color-mix(in srgb, var(--ink-soft) 12%, transparent); }
+.pp-diff-del .pp-diff-src, .pp-diff-del .pp-diff-sign { color: var(--ink-soft); }
+/* 增 = 黄铜 wash（唯一强调色承载重点）+ 墨字 + 黄铜符号 */
+.pp-diff-ins { background: color-mix(in srgb, var(--brass) 15%, transparent); }
+.pp-diff-ins .pp-diff-src { color: var(--ink); }
+.pp-diff-ins .pp-diff-sign { color: var(--brass); font-weight: 700; }
+/* 词级：del = 灰墨删除线（比行底深一档）、ins = 黄铜粗下划线（视觉重量对齐）。
+   del 侧加深是移动目检先例（行底上标记偏淡）——字色加深、删除线 2px。 */
+.pp-d-wdel { background: color-mix(in srgb, var(--ink-soft) 28%, transparent); color: #4a4238; border-radius: 3px;
+  text-decoration: line-through; text-decoration-color: rgba(74, 66, 56, .9);
   text-decoration-thickness: 2px; }
-.pp-d-wins { background: rgba(64, 108, 158, .3); color: #24405f; border-radius: 3px; font-weight: 600;
+.pp-d-wins { background: color-mix(in srgb, var(--brass) 24%, transparent); color: #7a5217; border-radius: 3px; font-weight: 600;
   text-decoration: underline; text-underline-offset: 2px; }
 /* 聊天气泡上下文（2026-12-26 复用勘误「修订对比」到聊天窗 edit_doc 详情）：
    diff 本体样式单一源 = 上方 .pp-diff 家族（顶层类选择器、全局可达——pp- 前缀是

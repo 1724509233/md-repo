@@ -607,7 +607,7 @@ export const ProposalsPage = {
        stripHeadingLine——判据同后端 revised_carries_heading——剥去与「目标节」重复的
        首标题行）→ 矛盾 → 摘录（字母位 A/B… + 路径 + 引文 + label）→ 理由。
        剥后正文两出口（用户拍板 2026-12-26 合并为「修订对比」块）：
-       ① diffHtml = unified diff（diff.js 行级 LCS + 变更行词级高亮，蓝琥珀配色；
+       ① diffHtml = unified diff（diff.js 行级 LCS + 变更行词级高亮，铜印校对配色；
           默认视图，源文本 = 执行器将逐字落地）；
        ② section_current_html / section_revised_html = renderMarkdown 渲染值
           （marked + DOMPurify 净化 + pp-md 样式；toggle 切回视图，保散文/表格质量）。
@@ -933,7 +933,7 @@ export const ProposalsPage = {
               <p class="pp-para" v-if="errataView.section">{{ errataView.section }}</p>
               <p class="pp-para pp-dim" v-else>（缺节标识）</p>
               <!-- 修订对比（用户拍板 2026-12-26）：现行文/修订后全文两块合并。默认 unified diff
-                   （diff.js 行级 LCS + 词级高亮，蓝琥珀配色；源文本 = 执行器将逐字落地），
+                   （diff.js 行级 LCS + 词级高亮，铜印校对配色；源文本 = 执行器将逐字落地），
                    角上 toggle 切回两块渲染（保散文/表格质量阅读）。对比对象 = curBody/revBody
                    （剥标题正文——诚实的「将落地」视图）。任一侧缺 → diffHtml='' → toggle 隐、
                    落回渲染视图（三态占位随渲染视图原样保留）。 -->

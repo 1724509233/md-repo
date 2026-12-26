@@ -196,7 +196,7 @@ export const AIChatPanel = {
     // edit_doc 详情 diff（2026-12-26 用户拍板：复用勘误「修订对比」diff.js 单一源）：
     // args = {path, old_string, new_string}——old/new 为替换对（old_string 文件内唯一
     // 匹配；new_string 空串 = 删除）。renderDiffHtml(old, new) → unified diff HTML
-    // （词级高亮、蓝琥珀配色）；path 已在摘要行、JSON 内容就是 path+old+new → diff
+    // （词级高亮、铜印校对配色）；path 已在摘要行、JSON 内容就是 path+old+new → diff
     // 取代 args JSON pre（模板 v-if 守，'' 落回 JSON）。双空 → ''（不出空 diff 框）。
     // 缓存：args 随 tool_call 块一次性装配不可变，按源文键缓存——重渲染（uiTick/
     // blocksLen 变更）不重算（renderedHtml 的 _htmlSrc 同纪律；块为原始对象，
