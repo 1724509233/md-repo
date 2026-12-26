@@ -80,6 +80,7 @@ from enum import Enum
 from ..core import events
 from ..core.constants import VALID_TYPES
 from ..vault.db import proposal_records
+from ..vault.orchestration.errata_span import norm_heading_text
 from .proposal_schema import normalize_title
 
 # Spec §四: regenerable machine-zone writes = auto; LLM-unique output and
@@ -136,6 +137,19 @@ TRANSITIONS: dict[str, frozenset[str]] = {
 
 # Awaiting-review proposals older than this are expired (待审队列也要遗忘).
 EXPIRE_AFTER_S = 14 * 86400
+
+# Errata 活跃态查重闸（2026-12-26 修订记录，spec 2026-12-09 §3.1）：既有
+# errata 处于这些**非终态**状态时，同 (target, section) 的新 errata 提案被
+# create() 拦截（ValueError，双通道经既有 ValueError→Error 路径透传）。
+# 终态集（merged/rejected/expired/failed/malformed，不在本集）一律不拦——
+# 驳回/终态化后再提放行（否则 vault 侧修正永远进不来）。单源：create() 的
+# 闸与 bgagent readback 的「未决勘误」清单共用本集（生成侧预防同口径）。
+# 注：expired 有 revive 出边（→ awaiting_review），但查重语义按终态对待
+# （revive 是人审动作；过期件不锁同节新提案）。
+ERRATA_DEDUP_BLOCKING_STATUSES = frozenset({
+    "pending", "processing", "adopted", "awaiting_review", "conflict",
+    "repo_pending",
+})
 
 
 # ── Record access ─────────────────────────────────────────────────────────
@@ -214,6 +228,47 @@ def authorization(type_: str) -> str:
 
 # ── Creation ──────────────────────────────────────────────────────────────
 
+def _errata_duplicate(conn, payload) -> dict | None:
+    """The ACTIVE errata proposal revising the same (target, section), or None.
+
+    查重判据（spec 2026-12-09 §3.1 修订记录 2026-12-26，实例 = #141/#143
+    近似重复双驳回）：``target`` 精确字符串匹配（路径已规范）；``section``
+    经 ``errata_span.norm_heading_text`` 归一后比对——与命中校验同一单一
+    源（「## 五、X」vs「五、X」判同节；级别前缀剥除，查重按文本不按
+    级别）。仅 ``ERRATA_DEDUP_BLOCKING_STATUSES`` 内的记录参与比对（终态
+    不拦）。防御形态：任一侧 payload 非 dict / target/section 非串或空白
+    / 归一后空串 → 无定位符，跳过（直调 create 的 legacy 形态不误拦不
+    崩溃）。scan 全量 + Python 过滤（ledger 小；「具名函数不裸 SQL」
+    纪律——不加裸查询）。并发窗口（scan→insert 非原子）为已知边界：
+    跨进程双写同节由命中校验/人审兜底，本闸是事前预防不是并发锁。
+    """
+    if not isinstance(payload, dict):
+        return None
+    target = payload.get("target")
+    section = payload.get("section")
+    if not isinstance(target, str) or not isinstance(section, str):
+        return None
+    if not target.strip() or not section.strip():
+        return None
+    want = norm_heading_text(section)
+    if not want:
+        return None
+    for rec in scan(conn):
+        if rec["type"] != "errata":
+            continue
+        if rec["status"] not in ERRATA_DEDUP_BLOCKING_STATUSES:
+            continue
+        p = rec["payload"]
+        if not isinstance(p, dict):
+            continue
+        t, s = p.get("target"), p.get("section")
+        if not isinstance(t, str) or not isinstance(s, str):
+            continue
+        if t == target and norm_heading_text(s) == want:
+            return rec
+    return None
+
+
 def create(
     conn,
     vault_dir,
@@ -239,11 +294,29 @@ def create(
     layer this is the single choke point covering both channels); the
     default keeps direct callers/tests working, '' marks a legacy/absent
     title for the read-side fallback chain.
+
+    Errata dedup gate (spec 2026-12-09 §3.1 修订记录 2026-12-26): an
+    ``errata`` whose (target, section) matches an ACTIVE proposal
+    (``ERRATA_DEDUP_BLOCKING_STATUSES``) raises ``ValueError`` naming the
+    existing record — the sole write choke point, both channels pass the
+    error through; terminal records never block.
     """
     if type not in VALID_TYPES:
         raise ValueError(f"unknown proposal type: {type!r}")
     if not isinstance(source_refs, list):
         raise ValueError("source_refs must be a list")
+    # Errata 活跃态查重闸（单点，spec 2026-12-09 §3.1 修订记录 2026-12-26）：
+    # 同 (target, section) 的活跃提案存在 → 拒（错误串含既有 #id + status，
+    # MCP/agent 双通道经既有 ValueError→Error 路径透传——勿逐通道改）。
+    if type == "errata":
+        dup = _errata_duplicate(conn, payload)
+        if dup is not None:
+            dp = dup["payload"]
+            raise ValueError(
+                f"active errata proposal #{dup['id']} ({dup['status']}) "
+                f"already revises {dp['target']} §{dp['section']}; resolve "
+                f"it (adopt/reject) or wait for its verdict — no duplicate "
+                f"proposal for the same section")
     title = normalize_title(title)
 
     now = now if now is not None else time.time()

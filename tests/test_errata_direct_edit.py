@@ -1170,16 +1170,28 @@ def test_console_reject_terminal_state_400(client, vault_dir, ledger_conn):
     assert "merged" in resp.json()["detail"]
 
 
-# ── rebase：人另起新提案（无新代码——旧 conflict 记录不可变，Q5） ──────────
+# ── rebase：人另起新提案（无新代码——旧 conflict 记录不可变，Q5；
+#    2026-12-26 查重闸修订：conflict 在活跃集内——rebase 先关旧件
+#    （conflict→rejected，状态机自带关闭边）再提新案，spec 2026-12-09
+#    §3.1 修订记录）────────────────────────────────────────────────────────
 
 
-def test_rebase_is_new_proposal_old_conflict_untouched(
+def test_rebase_rejects_old_conflict_then_proposes_new(
         vault_dir, ledger_conn):
-    # 裁决 3 钉：rebase = 人经既有 propose 面另起提案（真工具通道）→ 新
-    # 提案 id；旧 conflict 记录不可变（全 dict 对比：status/payload/
-    # updated_at 全不动——不可变原则下旧记录不再有状态迁移）。
+    # 裁决 3 钉（2026-12-26 查重闸修订版）：rebase = 人经既有 propose 面
+    # 另起提案（真工具通道）→ 新提案 id；旧记录不可变（终态化后全 dict
+    # 对比不再有任何迁移）。查重闸把 conflict 列入活跃集——旧件活跃期间
+    # 同节新提案被拒（错误串含既有 #id）；人先 reject 旧件（rebase 的
+    # 前置动作），再提新案即放行。
     (vault_dir / TARGET_REL).write_bytes(_drifted_doc())
     old = _drive_to_conflict(vault_dir, ledger_conn)
+    # 闸前置钉：旧 conflict 件活跃 → 同 (target, section) 新提案被拒。
+    blocked = _tool_call(vault_dir, ledger_conn, _payload())
+    assert blocked.startswith("Error:"), blocked
+    assert f"#{old['id']}" in blocked
+    # 人关旧件（conflict→rejected，关闭边自带理由）——rebase 前置。
+    proposals.advance(ledger_conn, vault_dir, old["id"], "rejected",
+                      actor="human", reject_reason="rebase：修复文档后另起")
     before = proposals.record(ledger_conn, old["id"])
     # 人修复文档后经真 propose 面另起新提案（rebase 的全部动作）。
     _write_target(vault_dir)
@@ -1188,6 +1200,6 @@ def test_rebase_is_new_proposal_old_conflict_untouched(
     new = [p for p in proposals.scan(ledger_conn) if p["id"] != old["id"]]
     assert len(new) == 1
     assert new[0]["status"] == "awaiting_review"  # 新提案走正常审查闸
-    # 旧记录不可变钉（Q5）：全 dict 逐键不变。
+    # 旧记录不可变钉（Q5）：rebase 动作不触碰旧记录——全 dict 逐键不变。
     assert proposals.record(ledger_conn, old["id"]) == before
-    assert before["status"] == "conflict"
+    assert before["status"] == "rejected"

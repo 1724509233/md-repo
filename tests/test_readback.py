@@ -235,6 +235,155 @@ def test_silent_when_no_data(tmp_path, db_conn, ledger_conn):
     assert ReadbackSystemReminder("role-x", _propose_tools(), db_conn=db_conn, ledger_conn=ledger_conn).render() is None
 
 
+# ── 未决勘误逐条列出（2026-12-26 查重闸生成侧预防，spec 2026-12-09 §3.1
+#    修订记录）：本角色开放态 errata 逐条 = #id + status + target + §归一节
+#    +「同节勿重提」；开放集与硬闸同单源（ERRATA_DEDUP_BLOCKING_STATUSES）；
+#    跨 actor 不列（跨 actor 重复由硬闸兜底）；top N + 截断标记仿 failed/
+#    rejected 模式。consolidator 无 errata 动词 → 天然列不出、零噪音。──
+
+def _errata(ledger_conn, vault, alias, *, section="## A",
+            target="notes/a.md", to=None):
+    """建 errata → awaiting_review；``to`` = 追加 (status, actor) 步骤。"""
+    from server.services import proposals
+    rec = proposals.create(
+        ledger_conn, vault, "errata", actor=alias, run_id="r",
+        source_refs=[target], justification="j",
+        payload={"target": target, "section": section,
+                 "section_revised": "the revised section text",
+                 "contradiction": "c", "rationale": "r",
+                 "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                              {"path": "notes/b.md", "quote": "q2", "label": "乙"}]})
+    proposals.process_proposal(ledger_conn, vault, rec["id"], actor=alias)
+    for status, actor in (to or []):
+        proposals.advance(ledger_conn, vault, rec["id"], status, actor=actor)
+    return proposals.record(ledger_conn, rec["id"])
+
+
+def test_open_errata_listed_item_by_item(tmp_path, db_conn, ledger_conn):
+    """本角色开放态 errata 逐条列出（#id + status + target + 归一节）；
+    跨 actor 的同节勘误不进本角色清单。"""
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    rec = _errata(ledger_conn, vault, "role-x", target="notes/a.md",
+                  section="## 五、X")
+    # 跨 actor 隔离钉用不同 section（同 target+section 的第二条会被硬闸
+    # 拦——跨 actor 拦截另有 test_proposals_validation_audit 钉）。
+    other = _errata(ledger_conn, vault, "other-role", target="notes/a.md",
+                    section="## 他角")
+
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is not None
+    assert (f"- 未决勘误 #{rec['id']} [awaiting_review]: "
+            f"notes/a.md §五、X — 同节勿重提") in out
+    assert f"#{other['id']}" not in out      # 跨 actor 不列（硬闸兜底）
+
+
+def test_open_errata_all_open_statuses_listed(tmp_path, db_conn, ledger_conn):
+    """开放集 = 硬闸活跃集（pending/processing/adopted/awaiting_review/
+    conflict/repo_pending）——conflict/repo_pending 也在列（同单源
+    ERRATA_DEDUP_BLOCKING_STATUSES，勿各自为政）。"""
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    _errata(ledger_conn, vault, "role-x", section="## AR")           # awaiting_review
+    c = _errata(ledger_conn, vault, "role-x", section="## C",
+                to=[("adopted", "human"), ("conflict", "executor")])
+    rp = _errata(ledger_conn, vault, "role-x", section="## RP",
+                 to=[("adopted", "human"), ("repo_pending", "executor")])
+
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is not None
+    assert f"- 未决勘误 #{c['id']} [conflict]:" in out
+    assert f"- 未决勘误 #{rp['id']} [repo_pending]:" in out
+    assert "§C" in out and "§RP" in out
+
+
+def test_open_errata_only_repo_pending_still_rendered(tmp_path, db_conn, ledger_conn):
+    """角钉：角色仅有 conflict/repo_pending 勘误（不在 open_counts 四态
+    内）→ 清单照旧渲染（段头条件含 open_errata——「同节勿重提」不因
+    计数口径缺席）。"""
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    rp = _errata(ledger_conn, vault, "role-x", section="## RP",
+                 to=[("adopted", "human"), ("repo_pending", "executor")])
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is not None
+    assert "## 你的提案回读" in out
+    assert f"- 未决勘误 #{rp['id']} [repo_pending]:" in out
+
+
+def test_open_errata_terminal_statuses_not_listed(tmp_path, db_conn, ledger_conn):
+    """终态（merged/rejected/expired/failed/malformed）不列——终态化后
+    同节可重提，回读不再提示（与硬闸终态集同口径）。"""
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    _errata(ledger_conn, vault, "role-x", section="## M",
+            to=[("adopted", "human"), ("merged", "executor")])
+    _errata(ledger_conn, vault, "role-x", section="## R",
+            to=[("rejected", "human")])
+    _errata(ledger_conn, vault, "role-x", section="## E",
+            to=[("expired", "system")])
+    # failed：只能从 processing/adopted 进入——单独摆
+    from server.services import proposals
+    f = proposals.create(ledger_conn, vault, "errata", actor="role-x",
+                         run_id="r", source_refs=["notes/a.md"],
+                         justification="j",
+                         payload={"target": "notes/a.md", "section": "## F",
+                                  "section_revised": "rev",
+                                  "contradiction": "c", "rationale": "r",
+                                  "excerpts": [
+                                      {"path": "notes/a.md", "quote": "q", "label": "甲"},
+                                      {"path": "notes/b.md", "quote": "q2", "label": "乙"}]})
+    proposals.advance(ledger_conn, vault, f["id"], "processing", actor="role-x")
+    proposals.advance(ledger_conn, vault, f["id"], "failed", actor="executor",
+                      reject_reason="boom")
+    # malformed：状态机无入边——直插摆形态
+    import json
+    import time
+    now = time.time()
+    ledger_conn.execute(
+        "INSERT INTO proposals (type, actor, run_id, status, payload, "
+        "source_refs, justification, reject_reason, created_at, updated_at, "
+        "merged_at, title) VALUES ('errata', 'role-x', 'r-mal', 'malformed', "
+        "?, '[]', 'j', '', ?, ?, '', '')",
+        (json.dumps({"target": "notes/a.md", "section": "## MAL"}), now, now))
+    ledger_conn.commit()
+
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is not None          # failed 段仍在（失败清单照旧）
+    assert "未决勘误" not in out     # 终态勘误一律不列
+
+
+def test_no_open_errata_no_lines(tmp_path, db_conn, ledger_conn):
+    """无开放勘误 → 零「未决勘误」行（只有 summary 积压时亦不出现）。"""
+    from server.services import proposals
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    rec = proposals.create(ledger_conn, vault, "summary", actor="role-x",
+                           run_id="r", source_refs=["a.md"], justification="j")
+    proposals.process_proposal(ledger_conn, vault, rec["id"], actor="role-x")
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is not None
+    assert "未决勘误" not in out
+
+
+def test_open_errata_top_n_truncation(tmp_path, db_conn, ledger_conn):
+    """top N=READBACK_TOP_N + 截断标记（仿 failed/rejected 模式）。"""
+    vault = tmp_path / "vault"
+    vault.mkdir(exist_ok=True)
+    for i in range(READBACK_TOP_N + 1):
+        _errata(ledger_conn, vault, "role-x", section=f"## S{i}")
+    out = ReadbackSystemReminder("role-x", _propose_tools(),
+                                 db_conn=db_conn, ledger_conn=ledger_conn).render()
+    assert out is not None
+    assert out.count("- 未决勘误 #") == READBACK_TOP_N
+    assert f"…另有 1 条未决勘误未列出" in out
+
+
 # ── Degraded independence (S4) ───────────────────────────────────────────
 
 def test_degraded_ledger_down_index_up(tmp_path, db_conn, ledger_conn):

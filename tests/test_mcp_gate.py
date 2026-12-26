@@ -165,6 +165,32 @@ def test_mcp_propose_creates_stamped_record(ledger_conn, tmp_path):
     # test_proposals.py::test_propose_result_has_no_path）
 
 
+def test_mcp_propose_duplicate_errata_passthrough(ledger_conn, tmp_path):
+    """查重闸 MCP 通道透传钉（2026-12-26，spec 2026-12-09 §3.1 修订记录）：
+    同 (target, section) 第二条提案 → Error 串含既有 #id（create() 的
+    ValueError 经既有 ValueError→Error 路径透传——勿逐通道改）。"""
+    from server.services import proposals
+    from server.mcp_server import _mcp_propose
+
+    vault = tmp_path / "vault"
+    (vault / "notes").mkdir(parents=True, exist_ok=True)
+    (vault / "notes" / "a.md").write_bytes(b"# A\n\n## A\n\nsection a body.\n")
+    payload = {"target": "notes/a.md", "section": "## A",
+               "section_revised": "the revised section text",
+               "contradiction": "c", "rationale": "r",
+               "excerpts": [{"path": "notes/a.md", "quote": "x", "label": "甲"},
+                            {"path": "notes/b.md", "quote": "y", "label": "乙"}]}
+    out1 = _mcp_propose(vault, "errata", payload, ["notes/a.md"], "t1", "j",
+                        db_conn=None, ledger_conn=ledger_conn)
+    assert out1.startswith("proposal #")
+    first_id = proposals.scan(ledger_conn)[0]["id"]
+    out2 = _mcp_propose(vault, "errata", payload, ["notes/a.md"], "t2", "j",
+                        db_conn=None, ledger_conn=ledger_conn)
+    assert out2.startswith("Error:")
+    assert f"#{first_id}" in out2
+    assert len(proposals.scan(ledger_conn)) == 1  # 被拒零新增行
+
+
 def test_mcp_propose_malformed_is_zero_disk(ledger_conn, tmp_path):
     """The channel entry enforces the same per-verb validation: an errata
     with an unlabeled excerpt → error string, no record, no file

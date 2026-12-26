@@ -67,6 +67,7 @@ from server.agent.tools.propose_tools import (ProposeEntityIndexTool,
                                               ProposeSummaryTool)
 from server.agent.tools.tool import ToolContext
 from server.mcp_server import McpExternalGate
+from server.services import proposals
 from server.services.proposal_schema import check_source_refs, parse_payload
 
 _TOOL_BY_TYPE = {
@@ -657,3 +658,222 @@ def test_channel_surface_mcp_writes_rejected(vault_dir):
 
     # The same policy lets the read through — the gate is write-scoped.
     assert validate_tool_call("read_doc", {"path": "notes/x.md"}, policy) is None
+
+
+# ── errata 活跃态查重闸（2026-12-26 修订，spec 2026-12-09 §3.1 修订记录）──
+#
+# 实例 = vault issue 2026-12-26：proofreader 就同一矛盾先后产出 #141/#143
+# 两条近似重复 errata，双双被驳回——同 (target, section) 无查重拦截。闸落
+# services.proposals.create() 单点：非终态既有 errata 同 (target, section)
+# → ValueError（错误串含既有 #id + status；MCP/agent 双通道经既有
+# ValueError→Error 路径透传，勿逐通道改）。终态集（merged/rejected/
+# expired/failed/malformed）不拦——驳回后再提放行（否则 vault 侧修正永远
+# 进不来）。判据：target 精确字符串匹配 + section 经 errata_span.
+# norm_heading_text 归一（与命中校验同口径——「## 五、X」vs「五、X」判
+# 同节）；跨 actor 也拦（硬闸不看 actor，跨 actor 重复由此兜底）。
+
+def _errata_payload(target="notes/dup.md", section="## A"):
+    """合法 ErrataPayload 形态（过 pydantic L1 + create 直调均可用）。"""
+    return {
+        "target": target,
+        "section": section,
+        "section_revised": "the revised section text",
+        "contradiction": "c",
+        "rationale": "r",
+        "excerpts": [{"path": "notes/a.md", "quote": "q", "label": "甲"},
+                     {"path": "notes/b.md", "quote": "q2", "label": "乙"}],
+    }
+
+
+def _seed_active_errata(vault_dir, ledger_conn, *, actor="proofreader",
+                        target="notes/dup.md", section="## A"):
+    """建一条 errata 并驱动至 awaiting_review（review-tier 开放态）。"""
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor=actor, run_id="r-dup",
+        source_refs=[target], justification="j",
+        payload=_errata_payload(target=target, section=section))
+    proposals.process_proposal(ledger_conn, vault_dir, rec["id"], actor=actor)
+    return proposals.record(ledger_conn, rec["id"])
+
+
+def test_errata_duplicate_active_same_section_rejected(vault_dir, ledger_conn):
+    """重复活跃 errata（同 target+section）→ ValueError 含既有 #id + status
+    + target + section，零新增行。"""
+    first = _seed_active_errata(vault_dir, ledger_conn)
+    before = ledger_conn.execute(
+        "SELECT COUNT(*) FROM proposals").fetchone()[0]
+    with pytest.raises(ValueError) as exc:
+        proposals.create(
+            ledger_conn, vault_dir, "errata", actor="consolidator",
+            run_id="r-dup2", source_refs=["notes/dup.md"], justification="j",
+            payload=_errata_payload())
+    msg = str(exc.value)
+    assert f"#{first['id']}" in msg            # 既有提案 id 在错误串
+    assert first["status"] in msg              # 既有状态在错误串
+    assert "notes/dup.md" in msg and "## A" in msg
+    assert ledger_conn.execute(
+        "SELECT COUNT(*) FROM proposals").fetchone()[0] == before
+
+
+def test_errata_duplicate_after_rejected_allowed(vault_dir, ledger_conn):
+    """终态（rejected）→ 放行：驳回后再提同节勘误必须可进（否则 vault 侧
+    修正永远进不来）。"""
+    first = _seed_active_errata(vault_dir, ledger_conn)
+    proposals.advance(ledger_conn, vault_dir, first["id"], "rejected",
+                      actor="human", reject_reason="not for me")
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup3", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload())
+    assert rec["status"] == "pending"
+
+
+@pytest.mark.parametrize("drive", [
+    pytest.param([("adopted", "human"), ("merged", "executor")], id="merged"),
+    pytest.param([("rejected", "human")], id="rejected"),
+    pytest.param([("expired", "system")], id="expired"),
+])
+def test_errata_terminal_statuses_never_block(vault_dir, ledger_conn, drive):
+    """终态集不拦（状态机可达形态：merged/rejected/expired）——终态化后
+    同节新提案放行。"""
+    first = _seed_active_errata(vault_dir, ledger_conn)
+    for status, actor in drive:
+        proposals.advance(ledger_conn, vault_dir, first["id"], status,
+                          actor=actor)
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup4", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload())
+    assert rec["status"] == "pending"
+
+
+def test_errata_failed_terminal_never_block(vault_dir, ledger_conn):
+    """failed 终态不拦（failed 只能从 processing/adopted 进入——单独摆）。"""
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup5", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload())
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "processing",
+                      actor="proofreader")
+    proposals.advance(ledger_conn, vault_dir, rec["id"], "failed",
+                      actor="executor", reject_reason="boom")
+    again = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup6", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload())
+    assert again["status"] == "pending"
+
+
+def test_errata_malformed_terminal_never_block(vault_dir, ledger_conn):
+    """malformed 终态不拦（状态机无 malformed 入边——直插摆形态）。"""
+    import json
+    import time
+    now = time.time()
+    ledger_conn.execute(
+        "INSERT INTO proposals (type, actor, run_id, status, payload, "
+        "source_refs, justification, reject_reason, created_at, updated_at, "
+        "merged_at, title) VALUES ('errata', 'proofreader', 'r-mal', "
+        "'malformed', ?, '[]', 'j', '', ?, ?, '', '')",
+        (json.dumps(_errata_payload()), now, now))
+    ledger_conn.commit()
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup7", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload())
+    assert rec["status"] == "pending"
+
+
+def test_errata_heading_prefix_normalized_still_blocks(vault_dir, ledger_conn):
+    """节归一钉（norm_heading_text 单一源，与命中校验同口径）：「## 五、X」
+    vs「五、X」判同节仍拦；反向（存量裸文本、新提案带前缀）同拦；级别
+    漂移（## vs ###）归一后同文亦拦（查重按文本，不按级别）。"""
+    first = _seed_active_errata(vault_dir, ledger_conn, section="## 五、X")
+    for bare in ("五、X", "### 五、X"):
+        with pytest.raises(ValueError) as exc:
+            proposals.create(
+                ledger_conn, vault_dir, "errata", actor="proofreader",
+                run_id="r-dup8", source_refs=["notes/dup.md"],
+                justification="j", payload=_errata_payload(section=bare))
+        assert f"#{first['id']}" in str(exc.value)
+    # 反向：存量裸文本 → 新提案「##」前缀同拦
+    second = _seed_active_errata(vault_dir, ledger_conn, section="乙节")
+    with pytest.raises(ValueError) as exc2:
+        proposals.create(
+            ledger_conn, vault_dir, "errata", actor="proofreader",
+            run_id="r-dup9", source_refs=["notes/dup.md"],
+            justification="j", payload=_errata_payload(section="## 乙节"))
+    assert f"#{second['id']}" in str(exc2.value)
+
+
+def test_errata_duplicate_cross_actor_blocked(vault_dir, ledger_conn):
+    """跨 actor 也拦：proofreader 的活跃勘误挡住 mcp/consolidator 的同节
+    新提案（硬闸不看 actor——#141/#143 类跨通道重复由此兜底）。"""
+    first = _seed_active_errata(vault_dir, ledger_conn, actor="proofreader")
+    for actor in ("mcp", "consolidator"):
+        with pytest.raises(ValueError) as exc:
+            proposals.create(
+                ledger_conn, vault_dir, "errata", actor=actor,
+                run_id=f"r-dup-{actor}", source_refs=["notes/dup.md"],
+                justification="j", payload=_errata_payload())
+        assert f"#{first['id']}" in str(exc.value)
+
+
+def test_errata_different_section_allowed(vault_dir, ledger_conn):
+    """不同 section → 放行（查重键 = (target, section) 二元组）。"""
+    _seed_active_errata(vault_dir, ledger_conn, section="## A")
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup10", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload(section="## B"))
+    assert rec["status"] == "pending"
+
+
+def test_errata_different_target_allowed(vault_dir, ledger_conn):
+    """同 target 不同 section 与不同 target 同 section 均放行（精确匹配）。"""
+    _seed_active_errata(vault_dir, ledger_conn, target="notes/dup.md",
+                        section="## A")
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup11", source_refs=["notes/other.md"], justification="j",
+        payload=_errata_payload(target="notes/other.md", section="## A"))
+    assert rec["status"] == "pending"
+
+
+def test_errata_dedup_defensive_no_locator(vault_dir, ledger_conn):
+    """防御形态：无 target/section 定位符的载荷（直调 create 的 legacy
+    形态）两侧都跳过闸——存量无定位符记录不拦新提案，新提案无定位符不
+    误拦不崩溃。"""
+    proposals.create(
+        ledger_conn, vault_dir, "errata", actor="x", run_id="r-dup12",
+        source_refs=["notes/a.md"], justification="j",
+        payload={"contradiction": "c"})
+    rec = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup13", source_refs=["notes/dup.md"], justification="j",
+        payload=_errata_payload())
+    assert rec["status"] == "pending"
+    rec2 = proposals.create(
+        ledger_conn, vault_dir, "errata", actor="proofreader",
+        run_id="r-dup14", source_refs=["notes/dup.md"], justification="j",
+        payload=None)
+    assert rec2["status"] == "pending"
+
+
+def test_errata_duplicate_tool_channel_error_passthrough(vault_dir,
+                                                         ledger_conn):
+    """agent 工具通道透传钉：create() 的 ValueError 经 _ProposeToolBase.
+    _execute 既有路径变 Error 串（勿逐通道改——钉住透传不破）+ 零落盘。"""
+    (vault_dir / "notes" / "dup.md").write_bytes(
+        b"# Dup\n\n## A\n\nold body\n")
+    ctx = ToolContext(vault_dir=vault_dir, write_source="agent",
+                      run_id="r-dup-tool", ledger_conn=ledger_conn)
+    args = {"title": "dup", "payload": _errata_payload(),
+            "source_refs": ["notes/dup.md"], "justification": "j"}
+    out1 = ProposeErrataTool().call(args, ctx)
+    assert out1.startswith("proposal #")
+    first_id = proposals.scan(ledger_conn)[0]["id"]
+    out2 = ProposeErrataTool().call(
+        {**args, "title": "dup-2"}, ctx)
+    assert out2.startswith("Error:")
+    assert f"#{first_id}" in out2
+    assert len(proposals.scan(ledger_conn)) == 1  # 被拒零新增行

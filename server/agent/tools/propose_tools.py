@@ -110,7 +110,20 @@ class ProposeErrataArgs(_ProposeArgsBase):
             "supply section_current: the server extracts the current section "
             "text from the document at proposal time (any supplied value is "
             "overridden); the section must exist uniquely in the target or "
-            "the proposal is rejected"
+            "the proposal is rejected. "
+            "section_revised = 干净终稿 (clean final text): the full revised "
+            "section text exactly as it should read in the document — the "
+            "executor applies it verbatim on adopt, so it must contain NO "
+            "audit residue: no errata narration, no date stamps (日期戳), no "
+            "source disputes, no 「原记 X」-style traces of the correction "
+            "process. Route provenance by shape instead: verbatim passages "
+            "go to excerpts ({path, quote, label}); source narrative / "
+            "reconciliation conclusions go to justification (the top-level "
+            "parameter — the review body). contradiction = the contradiction "
+            "in one sentence; rationale = the judgment basis. Date stamps "
+            "and errata meta-narrative belong in NO field — the proposal "
+            "ledger (created_at + state transitions) carries the audit "
+            "itself."
         ),
     )
 

@@ -1,12 +1,13 @@
 # 勘误直改模型（Errata Direct Edit）设计
 
-- 状态：**已裁决（2026-12-10）· 返工裁决（2026-12-11）· 契约修订（2026-12-22）**——9 问全裁，详见 §9 裁决注记；2026-12-11 返工裁决（payload 冗余清理 + applied 并入 merged）见修订记录与 §3.1/§3.6；2026-12-22 替换处理契约修订（section_revised = 节正文）见 §3.3 修订记录；实施计划另起
+- 状态：**已裁决（2026-12-10）· 返工裁决（2026-12-11）· 契约修订（2026-12-22）· 修订（2026-12-26）**——9 问全裁，详见 §9 裁决注记；2026-12-11 返工裁决（payload 冗余清理 + applied 并入 merged）见修订记录与 §3.1/§3.6；2026-12-22 替换处理契约修订（section_revised = 节正文）见 §3.3 修订记录；2026-12-26 内容卫生 + 查重闸修订（section_revised 干净终稿 + (target, section) 活跃态查重）见 §3.1 修订记录；实施计划另起
   - v1→v2：并入 oracle 独立评审全部意见（全文见 `notes/2026-12-09-errata-direct-edit-review.md`）——must-fix 6 条、should-fix 7 条、nice-to-have 4 条。结构变化：§3.3 归一对齐 archive applier、§3.4 退役清单 10 项扩至 17 项、§3.5 迁移按磁盘实扫钉 + 新增期 0 drain、**新增 §3.6 状态机节**、§9 开放问 6→9。
   - v2→裁决：并入 9 条裁决（2026-12-10）——§3.5 按立即退役重写、§3.4-1 errata_index drop、§3.4-4 面板留壳改修订历史（设计在 §5）、§3.6 TTL 不走窗 / conflict 三动作全留、§3.1 服务端抽取 + 文档级拒裁定。
   - 裁决→返工（**2026-12-11 用户返工裁决**，引用户裁；返工计划 `plans/2026-12-11-errata-payload-state-rework.md` R1–R8）：§3.1 payload 冗余清理——删 `candidate`、`contradiction` 一句话阐述矛盾点（prompt 软约束，schema 不硬校验句数）、`excerpts[].label` 必填非空、`rationale` 留；§3.6 状态合并——`applied` 删除并入 `merged`（勘误直改结局落 merged，非 applied；merged 与 summary/reminder/auto 共用，审计靠 type+change_log 区分；by_status = 11 态）；§3.5 切换时删旧 merged 勘误账本行（vault 卡文件 `index/errata/*.md` 保留）。
   - 裁决→契约修订（**2026-12-22 用户裁定**，引用户裁；实例 = 提案 #138 吞标题）：`section_revised` = 节**正文**（按设计不含标题行——目标节 `section` 字段已锁定标题，不冗余）；替换保留标题行（带标题旧载荷兼容整换）；repo_pending 回流比对两侧剥标题行后比正文——详见 §3.3 修订记录（只加修订注记，不改写历史裁决正文）。
+  - 契约修订（**2026-12-26 用户裁定**，引用户裁；实例 = vault issue 2026-12-26：proofreader 就同一矛盾先后产出 #141/#143 两条近似重复 errata，双双被驳回「勘误痕迹不应进入正文」）：① `section_revised` 内容卫生 = **干净终稿**（审计痕迹禁入修订正文，溯源按形态分流 excerpts/justification）；② `(target, section)` **活跃态查重闸**（create() 单点 + readback 生成侧预防）——详见 §3.1 修订记录（只追加，不改写历史裁决正文）。
   - 证据链更正：v1 首报所引 `ec702c6` 实未落盘（工具输出伪造，评审取证抓获），重做落 `d1130a2`（详见 §1.3）。
-- 日期：2026-12-09 spec / 2026-12-10 裁决 / 2026-12-11 返工裁决 / 2026-12-22 契约修订
+- 日期：2026-12-09 spec / 2026-12-10 裁决 / 2026-12-11 返工裁决 / 2026-12-22 契约修订 / 2026-12-26 修订（内容卫生 + 查重闸）
 - 法源关系：**取代** `2026-12-04-doc-supersession-lifecycle-design.md` §6 勘误接线全部（6.1 载体与关联 / 6.2 注入与渲染 / 6.3 target 保鲜 / 6.4 勘误计数部分）；作废 errata 消费面三提交（`5a5795c` 注入接线 / `0a43bfd` grounded lift 窄面 / `49ba404` 链回显勘误计数）+ `27d16a9`（web 勘误面）+ 共享 verdict 底座。**不受影响**：同 spec §2–§5（取代边模型 / 生产三闸 / 链回显 / invalidated）——取代机制照旧运行。**连带改述**：supersession spec §4 闸②吸收核对义务与 sentinel.md:47 的勘误卡手段引用（义务存活、手段退役，见 §3.4-8）。
 - 动机一句话：卡模型七步链（提案 → 人审 → 物化卡 → 投影抽取 → 读时注入/面板 → 卡状态维护 → 重建面）每一步都是阻塞点，中间态期间读面读到错误信息；卡层重复提案账本已有的信息；维护操作（物化/关单/生命周期/命名治理）全部 ad hoc。直改模型把勘误收敛为「提案 → 人审 → 改文档」三步，落地即读面全通道见真。
 
@@ -61,6 +62,16 @@ D9 勘误处置 = 手工直改：仓库侧 spec §5.2 D9 定义修订（`d1130a2
 语义注记：一提案 = 一节修订（多节勘误 = 多提案，粒度同卡槽键时代）；应用文本以 `section_revised` 为准（`section_current` 服务端抽取，非 agent 提供）。`candidate` 已删（2026-12-11 返工裁决）——其「读时补丁内容 / agent 草案解法描述」语义随卡模型退役。
 
 payload 注记：整节双文（section_current + section_revised）→ list_proposals/回读注入膨胀——不可变审计源，接受；截断展示 = 演进位。
+
+**修订记录（2026-12-26 用户裁定——内容卫生 + 查重闸；实例 = vault issue 2026-12-26：proofreader 就同一矛盾（某笔记 §5 记 63.0 vs 库内官方口径 61.8）先后产出 #141、#143 两条近似重复 errata，双双被驳回「勘误痕迹不应进入正文」——暴露两个系统性 bug：同 (target, section) 活跃提案无查重拦截；section_revised 的「干净终稿」语义未在工具契约面约束，模型把审计痕迹写进了修订正文）**：落地两条（只追加此记录，上文历史裁决正文不改写）：
+
+- **`section_revised` 内容卫生 = 干净终稿（Bug B 修法）**：修订后目标节全文仅含通过即应用的终稿文本——不得含勘误叙述、日期戳、来源争论、「原记 X」类审计痕迹（adopt 期执行器直改的是用户正文，审计痕迹入正文即污染）。**溯源按形态分流**：逐字摘录进 `excerpts`（{path, quote, label}），来源叙述/对账结论进 `justification`（顶层参数，终审正文）；`contradiction` = 矛盾陈述一句话、`rationale` = 判断依据；日期戳与勘误元叙述不进任何字段——提案账本自带 created_at + 状态流转承载审计，字段不复述。**落点 = 工具契约面**（模型每请求必见，非角色提示词）：`server/agent/tools/propose_tools.py` ProposeErrataArgs.payload 描述 + `server/mcp_server.py` propose docstring 同款一句；proofreader.md 不动（其字段结构描述与工具契约不冲突，避免双源漂移）。边界备案：schema 不硬校验内容卫生（与「contradiction 一句话 = prompt 软约束」同一裁决口径）——契约面教学，人审兜底。
+- **`(target, section)` 活跃态查重闸（Bug A 修法，errata 专属，事前预防）**：
+  - **单点**：`server/services/proposals.py::create()`——type=="errata" 时扫非终态提案，(target, section) 相同 → `ValueError`（错误串含既有 #id + status + target + section，给出可行动出路：resolve（adopt/reject）或 wait for verdict）。MCP（`_mcp_propose`）/ agent（`_ProposeToolBase._execute`）双通道经既有 ValueError→Error 路径透传，**勿逐通道改**；实现 = 既有 `scan(conn)` 全量 + Python 过滤（ledger 小；「具名函数不裸 SQL」纪律，不加裸查询）。
+  - **判据**：`target` 精确字符串匹配（路径已规范）；`section` 经 `vault/orchestration/errata_span.py::norm_heading_text` 归一后比对——与命中校验同一单一源（「## 五、X」vs「五、X」判同节；前缀剥除，查重按文本不按级别）。层序：services→vault.orchestration 合法（architecture 钉只禁反向）；严禁 import agent/bgagent（services→agent 是禁止边）。
+  - **活跃集 vs 终态集**：拦 = 非终态 pending/processing/adopted/awaiting_review/conflict/repo_pending（单源常量 `ERRATA_DEDUP_BLOCKING_STATUSES`）；不拦 = 终态 merged/rejected/expired/failed/malformed——**驳回/终态化后再提放行**（否则 vault 侧修正永远进不来）。expired 虽有 revive 出边（→ awaiting_review），查重语义按终态对待：revive 是人审动作，过期件不锁同节新提案。
+  - **生成侧预防（readback 回读）**：`server/bgagent/readback.py::_build_proposal_section` 在既有 actor 过滤循环内逐条列出本角色开放态 errata——`- 未决勘误 #N [status]: <target> §<归一节> — 同节勿重提`（top N=READBACK_TOP_N + 截断标记，仿 failed/rejected 模式；活跃集与硬闸同单源）。consolidator 无 errata 动词 → 天然列不出、零噪音。跨 actor 重复由硬闸兜底（错误串点名既有 #id）。
+  - **与旧容器的关系**：§2-3/§3.6「repo_pending 路不做 adopt 期命中校验——同镜像节两提案可双双 pending」的容忍被本条在**创建闸**收紧（第一条活跃期间同节第二条提案不再成立）；adopt 期命中校验的缺席不动（原生路 conflict/TOCTOU 治理不变）。scan→insert 非原子窗口为已知边界（本闸是事前预防不是并发锁，跨进程双写同节仍由命中校验/人审兜底）——演进位。
 
 ### 3.2 通过时应用（executor adopt 分支，取代 `_merge_errata`）
 

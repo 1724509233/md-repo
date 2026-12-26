@@ -2,12 +2,14 @@
 spec 2026-11-14-bgagent-readback-encapsulation).
 
 At the context head of each bgagent run, the role is told its own proposal
-backlog (pending counts + failed + rejected with their reject_reason), its
-live machine relatedness edges + ignored-pair telemetry, and the global
-click telemetry (v3: the ungrounded-feedback segment is withdrawn with the
-rating surface, spec 2026-12-03 §4.2). Encapsulated here (not in runner.py):
-the runner declares ``ReadbackSystemReminder`` in ``AgentSpec.system_reminders``;
-the gate + section builders live in this module.
+backlog (pending counts + the role's OPEN errata item-by-item as the
+2026-12-26 查重闸生成侧预防 — 同节勿重提 + failed + rejected with their
+reject_reason), its live machine relatedness edges + ignored-pair telemetry,
+and the global click telemetry (v3: the ungrounded-feedback segment is
+withdrawn with the rating surface, spec 2026-12-03 §4.2). Encapsulated here
+(not in runner.py): the runner declares ``ReadbackSystemReminder`` in
+``AgentSpec.system_reminders``; the gate + section builders live in this
+module.
 
 Gate (R1): block-level ``has_propose`` — a role whose effective tool surface
 lacks the propose family (``propose_*`` members / alias) gets no readback at
@@ -63,10 +65,14 @@ def has_propose(ctx: RoleCtx) -> bool:
 
 def _build_proposal_section(ctx: RoleCtx) -> list[str] | None:
     """Section 1: the role's own proposal backlog — open counts (status +
-    type breakdown), failed proposals, and rejected proposals (R5) with their
+    type breakdown), the role's OPEN errata item-by-item (2026-12-26 查重闸
+    生成侧预防：#id + status + target + 归一节 +「同节勿重提」——与硬闸
+    同单源 ERRATA_DEDUP_BLOCKING_STATUSES；跨 actor 重复由硬闸兜底，不
+    在此列), failed proposals, and rejected proposals (R5) with their
     reject_reason (the trust-escalation feedback). Newest-first, top N +
     marker. Ledger conn; silent when unavailable or the role has nothing."""
     from ..services import proposals
+    from ..vault.orchestration.errata_span import norm_heading_text
 
     conn = ctx.ledger_conn
     if conn is None:
@@ -81,7 +87,19 @@ def _build_proposal_section(ctx: RoleCtx) -> list[str] | None:
     open_types: dict[str, int] = {}
     failed: list[dict] = []
     rejected: list[dict] = []
+    open_errata: list[dict] = []
     for r in mine:
+        # 开放态勘误（生成侧预防）：与 create() 硬闸同活跃集。无定位符的
+        # 存量形态（payload 缺 target/section）不可比对、列了也无「同节」
+        # 可言——跳过（与闸的防御分支同口径）。
+        if (r["type"] == "errata"
+                and r["status"] in proposals.ERRATA_DEDUP_BLOCKING_STATUSES):
+            p = r["payload"]
+            if (isinstance(p, dict)
+                    and isinstance(p.get("target"), str)
+                    and isinstance(p.get("section"), str)
+                    and p["section"].strip()):
+                open_errata.append(r)
         if r["status"] in ("pending", "processing", "adopted", "awaiting_review"):
             open_counts[r["status"]] = open_counts.get(r["status"], 0) + 1
             open_types[r["type"]] = open_types.get(r["type"], 0) + 1
@@ -91,12 +109,27 @@ def _build_proposal_section(ctx: RoleCtx) -> list[str] | None:
             rejected.append(r)
 
     lines: list[str] = []
-    if open_counts or failed or rejected:
+    # 段头条件含 open_errata：角色仅有 conflict/repo_pending 勘误（不在
+    # open_counts 四态内）时清单照旧要出——「同节勿重提」不可因计数
+    # 口径缺席。
+    if open_counts or open_errata or failed or rejected:
         lines.append("## 你的提案回读（未决积压 / 失败 / 驳回）")
         if open_counts:
             states = " / ".join(f"{n} {s}" for s, n in open_counts.items())
             types = ", ".join(f"{n} {t}" for t, n in sorted(open_types.items()))
             lines.append(f"- 未决 {sum(open_counts.values())} 条（{states}；类型：{types}）")
+        if open_errata:
+            # Newest first (updated_at desc) + top N + 截断标记——仿
+            # failed/rejected 模式；节展示用归一形（与查重判据同口径）。
+            open_errata.sort(key=lambda r: r["updated_at"], reverse=True)
+            for r in open_errata[:READBACK_TOP_N]:
+                p = r["payload"]
+                lines.append(
+                    f"- 未决勘误 #{r['id']} [{r['status']}]: "
+                    f"{p['target']} §{norm_heading_text(p['section'])} — 同节勿重提")
+            if len(open_errata) > READBACK_TOP_N:
+                lines.append(
+                    f"- …另有 {len(open_errata) - READBACK_TOP_N} 条未决勘误未列出")
         if failed:
             # Newest first (updated_at desc): the LATEST failure must be in the
             # next run's context (spec §5.3); id order would hide it past top N.

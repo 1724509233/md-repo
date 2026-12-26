@@ -126,3 +126,40 @@ def test_prompts_free_of_ghost_phrase_patterns():
                 if pat in line:
                     hits.append(f"{p.name}:{i} [{pat}] {line.strip()}")
     assert not hits, "提示词含判据病句：\n" + "\n".join(hits)
+
+
+# ── 工具契约面钉（2026-12-26 内容卫生修订，spec 2026-12-09 §3.1 修订记录）──
+#
+# 实例 = vault issue 2026-12-26（#141/#143 近似重复勘误双双被驳回「勘误
+# 痕迹不应进入正文」）：section_revised 的「干净终稿」语义未在工具契约面
+# 约束——模型把审计痕迹写进了修订正文。约束落点 = 模型每请求必见的工具
+# 描述（propose_tools.py payload 描述 + mcp_server.py propose docstring
+# 同款一句）；proofreader.md 不动（角色提示词与工具契约不冲突，避免双源
+# 漂移——勿钉它）。
+
+def test_propose_errata_payload_description_clean_final():
+    """ProposeErrataArgs.payload 描述含内容卫生条款：干净终稿
+    （干净终稿/clean final text）+ 溯源形态分流（excerpts/justification）
+    + 审计痕迹禁令（日期戳/勘误元叙述不进任何字段，账本自带审计）。"""
+    from server.agent.tools.propose_tools import ProposeErrataArgs
+    desc = ProposeErrataArgs.model_fields["payload"].description or ""
+    assert "干净终稿" in desc
+    assert "clean final text" in desc
+    assert "excerpts" in desc and "justification" in desc
+    # 审计痕迹禁令标记
+    assert "date stamp" in desc.lower()      # 日期戳不进任何字段
+    assert "原记" in desc                     # 「原记 X」类审计痕迹禁入正文
+
+
+def test_mcp_propose_docstring_clean_final():
+    """MCP propose docstring 含同款内容卫生句（外部仓库 agent 也走这条
+    通道——契约面双通道对齐）。AST 取 docstring（行号无关）。"""
+    import ast
+    tree = ast.parse(read("server/mcp_server.py"))
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and n.name == "propose")
+    doc = ast.get_docstring(fn) or ""
+    assert "干净终稿" in doc
+    assert "clean final text" in doc
+    assert "excerpts" in doc and "justification" in doc
