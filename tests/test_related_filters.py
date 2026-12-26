@@ -135,6 +135,29 @@ def test_direction_in_privacy_backlink_excluded(vault_dir, db_conn, ledger_conn,
     assert "No related documents" in out  # 唯一入边被剔 → 空态文案
 
 
+def test_empty_msg_filter_aware(vault_dir, db_conn, ledger_conn):
+    """空态文案过滤感知（vault 管家实测瑕疵 #1，2026-12-26 备案）：
+    wikilink-only 文档上 types=relatedness 空 → 不得声称全文无链（报过滤
+    条件 + 指路去过滤）；direction 过滤空同款；无过滤真空态保持原文案。"""
+    _write(vault_dir, "notes/a.md")
+    _write(vault_dir, "notes/b.md")
+    _write(vault_dir, "notes/c.md")
+    _mk_edge(db_conn, "notes/a.md", "notes/b.md")  # a 仅一条 out 边（wikilink）
+    ctx = ToolContext(vault_dir=vault_dir, db_conn=db_conn, ledger_conn=ledger_conn)
+    # types 过滤空：报条件、不谎称全文无链
+    out = GetRelatedDocsTool().call({"path": "notes/a.md", "types": "relatedness"}, ctx)
+    assert "No related documents" in out
+    assert "under the filter" in out and "relatedness" in out
+    assert "no [[wikilinks]] or #tags" not in out
+    # direction 过滤空：同款感知
+    out4 = GetRelatedDocsTool().call({"path": "notes/c.md", "direction": "in"}, ctx)
+    assert "under the filter" in out4 and "direction: in" in out4
+    assert "no [[wikilinks]] or #tags" not in out4
+    # 无过滤真空态：原文案不变（防过度改写）
+    out3 = GetRelatedDocsTool().call({"path": "notes/c.md"}, ctx)
+    assert "no [[wikilinks]] or #tags" in out3
+
+
 def test_graph_get_related_unknown_direction_raises(db_conn):
     """查询面防御钉：未知 direction 值 raise（工具面先校验，图面不静默吞）。"""
     with pytest.raises(ValueError):

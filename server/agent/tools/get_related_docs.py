@@ -41,9 +41,24 @@ class GetRelatedDocsTool(Tool):
         return f"Error: file not found: {path}. Use list_files to find the correct path."
 
     @staticmethod
-    def related_no_links(path: str) -> str:
-        return (f"No related documents for {path}. The file has no [[wikilinks]] or #tags and "
-                f"no machine-suggested relations. "
+    def related_no_links(path: str, direction: str | None = None,
+                         types: frozenset[str] | None = None) -> str:
+        """空态文案唯一构建源（agent _execute + MCP handler 共用）。
+
+        过滤感知（vault 管家实测瑕疵 #1，2026-12-26 备案）：过滤激活而空时
+        不得声称全文无链接——该文档可能恰有被滤掉的其它类型/方向边（实测
+        types=relatedness 空时文档实有 9 条 wikilink/tag 边，旧文案误判全文
+        无链）；报过滤条件 + 指路去过滤重试。无过滤真空态保持原文案。"""
+        if direction is None and types is None:
+            return (f"No related documents for {path}. The file has no [[wikilinks]] or #tags and "
+                    f"no machine-suggested relations. "
+                    f"Tip: use search_docs to find related content by keyword.")
+        cond = [f"direction: {direction or 'both'}"]
+        if types is not None:
+            cond.append("types: " + ", ".join(sorted(types)))
+        return (f"No related documents for {path} under the filter ({'; '.join(cond)}). "
+                f"The filter kept zero edges — links of other types or directions may still "
+                f"exist; retry without the filter to see everything. "
                 f"Tip: use search_docs to find related content by keyword.")
 
     @staticmethod
@@ -98,7 +113,7 @@ class GetRelatedDocsTool(Tool):
             # meta.paths = surfaced paths (citation grounding, spec 2026-11-13
             # §5.2 D9); empty on no links.
             ctx.last_meta = {"count": 0, "paths": []}
-            return self.related_no_links(args.path)
+            return self.related_no_links(args.path, direction, types)
 
         # meta.paths = every surfaced path (user + machine layers) — the runtime
         # lifts them into the session citation-grounding set (spec §5.2 D9).

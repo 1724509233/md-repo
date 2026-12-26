@@ -699,7 +699,7 @@ def main():
             db_conn, get_ledger_conn(), vault_dir, path, hops=hops,
             privacy_dirs=privacy.dirs, direction=direction, types=types)
         if not results:
-            return related_no_links(path)
+            return related_no_links(path, direction, types)
         # Two-layer output via the shared formatter (唯一构建源 — agent 工具
         # _execute 同款, 防文案漂移; spec §6.3-② layer order = demotion).
         return format_two_layer(path, results)
