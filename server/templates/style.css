@@ -3123,6 +3123,12 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 .pp-md code { font-family: var(--mono); font-size: 11.5px; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .pp-md pre { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
 .pp-md blockquote { border-left: 3px solid var(--brass); margin: 8px 0; padding: 2px 10px; color: var(--ink-soft); }
+/* .pp-md 表格样式（对齐文档 #preview / 聊天 .turn-text 的表格语言：黄铜 th 底 + line 描边 + 内距 + hover；
+   字号继承 .pp-md 13px）——补此前缺失：提案渲染视图表格落浏览器默认样式、与文档/聊天窗不一致 */
+.pp-md table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.pp-md th { background: color-mix(in srgb, var(--brass) 8%, transparent); font-weight: 600; text-align: left; }
+.pp-md th, .pp-md td { border: 1px solid var(--line); padding: .375rem .625rem; }
+.pp-md tr:hover td { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 @media (min-width: 1280px) {
   .pp-src-col.inpage { display: flex; flex-direction: column; width: 380px; flex-shrink: 0;
     border-left: 1px solid var(--line); background: var(--paper); min-height: 0; }
