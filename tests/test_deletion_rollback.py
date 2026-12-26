@@ -20,8 +20,9 @@ Covers:
   to_delete; recreate still to_push after the 30-day window — pre_hash is
   unbounded; latest row per path wins).
 - refs liveness check: target on disk → 0 files modified.
-- GC expiry boundary: remove_dead_links with liveness check (live target →
-  zero strip) + per-run cap.
+- GC expiry boundary: liveness check (live target → zero strip) + batch
+  single-pass cleanup (adjudication 2026-12-26 confirm-lag: one vault pass
+  cleans every expired target; per-row equivalence pinned byte-for-byte).
 - rollback delete-restore re-extracts referrer graph edges (G1).
 - rollback route books op "restore" (NOT "created"; arm regression).
 
@@ -465,11 +466,16 @@ def test_gc_deadlink_live_target_strips_nothing(vault_dir, db_conn, ledger_conn)
     assert b"[[notes/t]]" in (vault_dir / "notes" / "ref.md").read_bytes()
 
 
-def test_gc_deadlink_cap_respected(vault_dir, db_conn, ledger_conn):
-    """Cost cap (spec §5): at most GC_DEADLINK_CAP expired delete paths are
-    cleaned per GC run — the rest wait for the next GC."""
+def test_gc_deadlink_batch_cleans_all_expired_in_one_run(vault_dir, db_conn,
+                                                         ledger_conn):
+    """Batch single-pass (adjudication 2026-12-26 confirm-lag): EVERY expired
+    delete path's dead links are cleaned in ONE sweep. The old per-run cap
+    (GC_DEADLINK_CAP — at most 5 cleaned, the rest waiting for the next GC)
+    is retired: its cost-bounding purpose is now structural (one vault pass
+    per sweep, not O(paths × vault)). Backlog effectiveness pinned here:
+    more targets than the retired cap all clean without a second run."""
     now = time.time()
-    for i in range(6):
+    for i in range(6):  # 6 > the retired cap of 5
         (vault_dir / f"g{i}.md").write_bytes(f"content {i}".encode())
     ref = b"".join(f"[[g{i}]] ".encode() for i in range(6))
     (vault_dir / "ref.md").write_bytes(ref)
@@ -480,18 +486,190 @@ def test_gc_deadlink_cap_respected(vault_dir, db_conn, ledger_conn):
         (vault_dir / f"g{i}.md").unlink()
         snapshots.finalize(ledger_conn, snap, "")
         # The GC cleanup path set derives from change_log (persistent —
-        # the snapshot rows are reclaimed by the first sweep, so the
-        # second sweep must rediscover the remainder from here).
+        # the snapshot rows are reclaimed by the sweep, cleanup rediscovers
+        # from here).
         log_change(db_conn, f"g{i}.md", "deleted", source="mcp", ts=now)
     assert snapshots.gc(ledger_conn, vault_dir, now=now + 31 * 86400) == 6
     content = (vault_dir / "ref.md").read_bytes().decode()
-    stripped = sum(1 for i in range(6) if f"[[g{i}]]" not in content)
-    assert stripped == snapshots.GC_DEADLINK_CAP  # 5 of 6 this run
-    # The next GC cleans the remainder (change_log rediscovery; the
-    # already-clean paths re-scan to a no-op and consume no cap slot).
-    assert snapshots.gc(ledger_conn, vault_dir, now=now + 31 * 86400) == 0
-    content = (vault_dir / "ref.md").read_bytes().decode()
+    # ALL six stripped in the single run — no cap truncation, no remainder.
     assert all(f"[[g{i}]]" not in content for i in range(6))
+
+
+# ── GC batch single-pass: equivalence + single-scan pins (confirm-lag) ────
+
+
+def _build_deadlink_fixture(vault: Path) -> None:
+    """Identical layout for both equivalence vaults (A: batch via gc(),
+    B: per-row reference). Files written in binary mode (Windows newline
+    discipline, AGENTS.md). Covers every link form the per-target rules
+    know: full path, no-.md, alias, unique short name, duplicate short name
+    (must NOT strip), empty-alias edge (must NOT strip), one file linking
+    two targets, liveness skip, workbench-source skip, non-UTF-8 referrer.
+    """
+    (vault / "notes").mkdir(parents=True, exist_ok=True)
+    (vault / "dirA").mkdir(parents=True, exist_ok=True)
+    (vault / "dirB").mkdir(parents=True, exist_ok=True)
+    # t1: full-path + alias links in r1 (edge extracted → edges-hit branch)
+    (vault / "notes" / "t1.md").write_bytes(b"target one")
+    (vault / "r1.md").write_bytes(b"see [[notes/t1]] and [[notes/t1|alias]] end")
+    # t2: unique short name in r2 (no edges for t2 → content-fallback branch)
+    (vault / "notes" / "t2.md").write_bytes(b"target two")
+    (vault / "r2.md").write_bytes(b"[[t2]]")
+    # t3: duplicate filename (dirB/same.md LIVE) → short name NOT unique:
+    # [[same]] must survive, [[dirA/same]] (no_ext form) must strip.
+    (vault / "dirA" / "same.md").write_bytes(b"target three")
+    (vault / "dirB" / "same.md").write_bytes(b"live twin")
+    (vault / "r3.md").write_bytes(b"[[same]] [[dirA/same]]")
+    # t4: empty-alias edge case — [[t4|]] must NOT strip (regex needs 1+ chars)
+    (vault / "notes" / "t4.md").write_bytes(b"target four")
+    (vault / "r4.md").write_bytes(b"[[t4|]]")
+    # t5+t6: ONE referrer linking two targets (multi-target file)
+    (vault / "notes" / "t5.md").write_bytes(b"target five")
+    (vault / "notes" / "t6.md").write_bytes(b"target six")
+    (vault / "r5.md").write_bytes(b"[[notes/t5]] [[t6]]")
+    # t9+t10: past the retired cap — backlog effectiveness (7 strippable
+    # targets total: t1,t2,t3,t5,t6,t9,t10 > 5)
+    (vault / "notes" / "t9.md").write_bytes(b"target nine")
+    (vault / "r10.md").write_bytes(b"[[notes/t9]]")
+    (vault / "notes" / "t10.md").write_bytes(b"target ten")
+    (vault / "r11.md").write_bytes(b"[[t10]]")
+    # t7: deleted then RECREATED (live at GC time → liveness skip)
+    (vault / "notes" / "t7.md").write_bytes(b"target seven")
+    (vault / "r7.md").write_bytes(b"[[notes/t7]]")
+    # t8: workbench-source deletion (actor separation → not a GC candidate)
+    (vault / "notes" / "t8.md").write_bytes(b"target eight")
+    (vault / "r8.md").write_bytes(b"[[notes/t8]]")
+    # r9: non-UTF-8 referrer linking t1 (discovery flags it, strip skips F10b)
+    (vault / "r9.md").write_bytes(b"\xff\xfe[[notes/t1]]")
+
+
+def _per_row_reference_cleanup(index_conn, vault_dir: Path,
+                               targets: list[str]) -> None:
+    """The pre-batch per-target semantics (remove_dead_links + _referrers,
+    edges-first) — the equivalence reference. The retired cap is excluded:
+    the adjudication cleans every target per sweep; this pins per-target
+    equivalence (source selection, pattern forms, strip rules)."""
+    for t in targets:
+        if (vault_dir / t).exists():
+            continue
+        try:
+            remove_dead_links(index_conn, vault_dir, t,
+                              src_paths=snapshots._referrers(index_conn,
+                                                             vault_dir, t))
+        except Exception:  # noqa: BLE001 — reference mirrors best-effort
+            pass
+
+
+def test_gc_deadlink_batch_equivalence_with_per_row(vault_dir, db_conn,
+                                                    ledger_conn, tmp_path):
+    """Batch single-pass == per-row semantics (adjudication 2026-12-26 A):
+    identical fixture vaults, one cleaned by gc() (batch), one by the
+    per-target reference — every file byte-identical afterwards, plus the
+    per-form strip/no-strip facts pinned individually."""
+    now = time.time()
+    old = now - 40 * 86400
+    _build_deadlink_fixture(vault_dir)
+    vault_b = tmp_path / "vaultB"
+    vault_b.mkdir()
+    _build_deadlink_fixture(vault_b)
+    # the vault_dir fixture ships notes/test.md — mirror it so both vaults
+    # are fully identical (the byte comparison covers every file)
+    (vault_b / "notes" / "test.md").write_bytes(
+        (vault_dir / "notes" / "test.md").read_bytes())
+
+    # edges: extract r1's links while t1 is on disk → t1 takes the edges-hit
+    # branch (exclusive source); everything else falls back.
+    graph_extract_file(db_conn, vault_dir, "r1.md")
+
+    # deletions (manual unlink + change_log rows; no snapshot capture needed —
+    # the cleanup half reads change_log only)
+    deleted_mcp = ["notes/t1.md", "notes/t2.md", "dirA/same.md",
+                   "notes/t4.md", "notes/t5.md", "notes/t6.md",
+                   "notes/t9.md", "notes/t10.md"]
+    for p in deleted_mcp:
+        (vault_dir / p).unlink()
+        (vault_b / p).unlink()
+        log_change(db_conn, p, "deleted", source="mcp", ts=old)
+    # t7: deleted then recreated → live at GC time (liveness skip)
+    (vault_dir / "notes" / "t7.md").unlink()
+    (vault_b / "notes" / "t7.md").unlink()
+    log_change(db_conn, "notes/t7.md", "deleted", source="mcp", ts=old)
+    (vault_dir / "notes" / "t7.md").write_bytes(b"rebuilt seven")
+    (vault_b / "notes" / "t7.md").write_bytes(b"rebuilt seven")
+    # t8: workbench deletion (excluded from GC candidates by source)
+    (vault_dir / "notes" / "t8.md").unlink()
+    (vault_b / "notes" / "t8.md").unlink()
+    log_change(db_conn, "notes/t8.md", "deleted", source="web", ts=old)
+
+    # A: batch via gc(); B: per-row reference (same expired candidate set).
+    snapshots.gc(ledger_conn, vault_dir, now=now)
+    _per_row_reference_cleanup(db_conn, vault_b, deleted_mcp + ["notes/t7.md"])
+
+    # byte-identical across the two vaults (every file, untouched ones too)
+    for fa in sorted(vault_dir.rglob("*")):
+        if not fa.is_file() or ".sync" in fa.parts:
+            continue
+        rel = fa.relative_to(vault_dir).as_posix()
+        fb = vault_b / rel
+        assert fb.is_file(), f"missing in B: {rel}"
+        assert fa.read_bytes() == fb.read_bytes(), f"diverged: {rel}"
+
+    # per-form facts (explicit, beyond the byte comparison)
+    assert (vault_dir / "r1.md").read_bytes() == b"see  and  end"   # full + alias
+    assert (vault_dir / "r2.md").read_bytes() == b""                 # unique short
+    assert (vault_dir / "r3.md").read_bytes() == b"[[same]] "        # dup short kept
+    assert (vault_dir / "r4.md").read_bytes() == b"[[t4|]]"          # empty alias kept
+    assert (vault_dir / "r5.md").read_bytes() == b" "                # two targets, one file
+    assert (vault_dir / "r10.md").read_bytes() == b""                # past-cap target
+    assert (vault_dir / "r11.md").read_bytes() == b""                # past-cap unique stem
+    assert (vault_dir / "r7.md").read_bytes() == b"[[notes/t7]]"     # liveness skip
+    assert (vault_dir / "r8.md").read_bytes() == b"[[notes/t8]]"     # workbench skip
+    assert (vault_dir / "r9.md").read_bytes() == b"\xff\xfe[[notes/t1]]"  # non-UTF-8 skip
+    # t1 took the EDGES branch exclusively: r9's content link was NOT
+    # discovered into t1's source set (a stale-edge divergence must not leak)
+    assert b"[[notes/t1]]" in (vault_dir / "r9.md").read_bytes()
+
+
+def test_gc_deadlink_batch_single_content_pass(vault_dir, db_conn,
+                                               ledger_conn, monkeypatch):
+    """The write path scans once per sweep, not once per expired path
+    (confirm-lag regression pin): with N>1 expired targets, the batch runs
+    ONE _iter_vault_md content pass and ZERO per-target _content_referrers
+    scans. The old per-target loop called _content_referrers once per
+    edge-miss target (each a full vault read)."""
+    now = time.time()
+    old = now - 40 * 86400
+    for i in range(6):
+        (vault_dir / f"b{i}.md").write_bytes(f"content {i}".encode())
+        (vault_dir / f"ref{i}.md").write_bytes(f"[[b{i}]]".encode())
+    # b0 takes the edges-hit branch (edge extracted while on disk); b1..b5
+    # exercise the content-fallback branch — one pass must cover all five.
+    graph_extract_file(db_conn, vault_dir, "ref0.md")
+    for i in range(6):
+        (vault_dir / f"b{i}.md").unlink()
+        log_change(db_conn, f"b{i}.md", "deleted", source="mcp", ts=old)
+
+    calls = {"iter": 0, "content": 0}
+    real_iter = snapshots._iter_vault_md
+    real_content = snapshots._content_referrers
+
+    def counting_iter(vd):
+        calls["iter"] += 1
+        return real_iter(vd)
+
+    def counting_content(vd, rel):
+        calls["content"] += 1
+        return real_content(vd, rel)
+
+    monkeypatch.setattr(snapshots, "_iter_vault_md", counting_iter)
+    monkeypatch.setattr(snapshots, "_content_referrers", counting_content)
+
+    snapshots.gc(ledger_conn, vault_dir, now=now)
+
+    assert calls["content"] == 0   # per-target scans retired
+    assert calls["iter"] == 1      # exactly one content pass per sweep
+    for i in range(6):
+        assert f"[[b{i}]]" not in (vault_dir / f"ref{i}.md").read_bytes().decode()
 
 
 # ── rollback: delete-restore re-extracts referrer edges (G1, spec §6) ─────

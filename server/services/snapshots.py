@@ -69,12 +69,6 @@ logger = logging.getLogger(__name__)
 # Delete-class snapshots are retained this long (spec §3.1: default 30 days).
 DELETION_RETENTION_S = 30 * 86400
 
-# Per-GC cap on the expiry-boundary dead-link cleanups (spec 2026-11-15
-# actor-separation §5): gc_after_capture fires on every capture, so each
-# sweep cleans at most this many expired delete paths — the rest wait for
-# the next GC.
-GC_DEADLINK_CAP = 5
-
 
 # ── Degraded telemetry (v2a, D19/#C2) ──────────────────────────────────────
 
@@ -311,6 +305,188 @@ def _referrers(conn, vault_dir: Path, rel: str) -> list[str]:
     return _content_referrers(vault_dir, rel)
 
 
+def _strip_expired_dead_links(index_conn, vault_dir: Path,
+                              targets: list[str]) -> int:
+    """Batch single-pass dead-link cleanup for expired delete targets.
+
+    Semantically equivalent to the per-target form this replaces —
+    ``remove_dead_links(..., src_paths=_referrers(...))`` per expired path
+    (edges-first source selection, same pattern forms: full path / no-.md /
+    unique short stem; same strip regexes; same liveness, non-UTF-8 skip
+    (F10b) and atomic-write rules) — but shares ONE metadata walk + ONE
+    content pass across all targets: O(vault) per sweep instead of
+    O(targets × vault). That is the 2026-12-26 confirm-lag fix: 462
+    backlogged expired rows (November-reorganisation deletions crossing the
+    30-day boundary) made every confirmed write stall the event loop ~18 s
+    in per-target full-vault scans.
+
+    The retired per-run cap (GC_DEADLINK_CAP, spec 2026-11-15 §5) is
+    superseded: every expired target is cleaned in the single pass, so no
+    path waits for a later sweep. Evolution slot (adjudication
+    2026-12-26): should the single-pass cost ever regrow, or the write
+    path need to stay pure, move this cleanup off the write path (watcher
+    worker idle reconcile — ``SnapshotWatcher._Worker._maybe_reconcile``);
+    the per-target semantics pinned by
+    ``tests/test_deletion_rollback.py`` are the contract to carry over.
+
+    Known scope boundary: malformed nested ``[[a[[b]]]`` inputs — the old
+    per-target regexes could match an inner sub-span; token discovery here
+    treats the outer token as one link. Obsidian does not render nested
+    wikilinks; the equivalence pins cover well-formed links only.
+
+    Returns the number of referrer files rewritten.
+    """
+    import re
+
+    # 1) Filename tally — one metadata walk feeding every target's
+    #    short-name rules (mirrors the per-target ``rglob(filename)``
+    #    uniqueness scans; same prunes, same is_file rule).
+    name_paths: dict[str, list[str]] = {}
+    for f in vault_dir.rglob("*"):
+        parts = f.parts
+        if ".sync" in parts or ".obsidian" in parts or ".trash" in parts:
+            continue
+        try:
+            if not f.is_file():
+                continue
+            rel = f.relative_to(vault_dir).as_posix()
+        except (OSError, ValueError):
+            continue
+        name_paths.setdefault(f.name, []).append(rel)
+
+    # 2) Per-target pattern forms + the discovery map (form → target).
+    #    A form collision across targets is harmless: the span matches the
+    #    literal pattern of whichever target owns it, and stripping is
+    #    idempotent — the end state equals the per-target runs.
+    target_forms: dict[str, list[str]] = {}
+    form_to_target: dict[str, str] = {}
+    for t in targets:
+        filename = Path(t).name
+        stem = Path(t).stem
+        no_ext = t[:-3] if t.endswith(".md") else t
+        # unique ⟺ no live file carries the filename (the per-target check
+        # excludes the target's own path — absent here by liveness).
+        short_unique = not any(p != t for p in name_paths.get(filename, ()))
+        pats = [t, no_ext]
+        if short_unique:
+            pats.append(stem)
+        target_forms[t] = pats
+        for p in pats:
+            form_to_target.setdefault(p, t)
+
+    # 3) Edges-first sources — candidate names per target (the same
+    #    construction as ``_find_referrers``), then ONE batched db-layer
+    #    query for the whole set (SQL stays in the db layer — R1). Edges
+    #    table empty → ``_find_referrers`` falls back to "every md file"
+    #    per target — mirrored with one ``_iter_vault_md`` pass (target
+    #    excluded, as ``_referrers`` does).
+    from ..vault.db.graph_sql import batched_edge_referrers
+
+    cand_to_targets: dict[str, list[str]] = {}
+    for t in targets:
+        cands: set[str] = set()
+        if t.endswith(".md"):
+            cands.add(t)
+            cands.add(t[:-3])
+        else:
+            cands.add(t + ".md")
+            cands.add(t)
+        tp = Path(t)
+        for name in {tp.name, tp.stem + ".md"}:
+            paths = name_paths.get(name, [])
+            if len(paths) == 1:
+                cands.add(paths[0])
+        for c in cands:
+            cand_to_targets.setdefault(c, []).append(t)
+
+    edge_count, pairs = batched_edge_referrers(index_conn,
+                                               list(cand_to_targets))
+    srcs_by_target: dict[str, list[str]] = {}
+    if edge_count == 0:
+        all_md = [f.relative_to(vault_dir).as_posix()
+                  for f in _iter_vault_md(vault_dir)]
+        for t in targets:
+            srcs_by_target[t] = [p for p in all_md if p != t]
+    else:
+        edge_srcs: dict[str, list[str]] = {t: [] for t in targets}
+        edge_seen: dict[str, set[str]] = {t: set() for t in targets}
+        for dst_name, src_name in pairs:
+            for t in cand_to_targets.get(dst_name, ()):
+                if src_name not in edge_seen[t]:
+                    edge_seen[t].add(src_name)
+                    edge_srcs[t].append(src_name)
+        srcs_by_target = edge_srcs
+
+    # 4) Content discovery for the targets the edges query missed — ONE
+    #    pass over the vault (same reader as ``_content_referrers``:
+    #    replace-decode, OSError skip). Token shape = the span a per-target
+    #    strip regex can match: ``[[inner]]`` with no ``]`` inside; the
+    #    per-target regex matches iff inner (no ``|``) or the part before
+    #    the first ``|`` (with ``|``: alias must be non-empty — ``[^\]]+``)
+    #    is one of the target's forms.
+    content_srcs: dict[str, set[str]] = {}
+    need_content = [t for t in targets if not srcs_by_target.get(t)]
+    if need_content:
+        token_re = re.compile(r"\[\[([^\]]*)\]\]")
+        for f in _iter_vault_md(vault_dir):
+            rel = f.relative_to(vault_dir).as_posix()
+            try:
+                content = f.read_bytes().decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            for m in token_re.finditer(content):
+                inner = m.group(1)
+                if "|" in inner:
+                    before, after = inner.split("|", 1)
+                    if not after:
+                        continue  # [[x|]] — empty alias: no per-target match
+                    t = form_to_target.get(before)
+                else:
+                    t = form_to_target.get(inner)
+                if t is not None:
+                    content_srcs.setdefault(t, set()).add(rel)
+
+    # 5) Strip — per target, exactly the ``remove_dead_links`` write rules
+    #    (sequential per-pattern sub, strict-UTF-8 read with F10b skip,
+    #    atomic write). An edges-hit target keeps its edge source
+    #    EXCLUSIVELY: a stale-edge divergence must not leak
+    #    content-discovered files into it (the per-target ``_referrers``
+    #    returns edges only when non-empty).
+    modified = 0
+    for t in targets:
+        srcs = srcs_by_target.get(t) or content_srcs.get(t) or ()
+        if not srcs:
+            continue
+        pats = [re.escape(p) for p in target_forms[t]]
+        try:
+            for rel in srcs:
+                if rel == t:
+                    continue
+                md_file = vault_dir / rel
+                try:
+                    content = md_file.read_bytes().decode("utf-8")
+                except UnicodeDecodeError:
+                    # F10b: non-UTF-8 referrer — skip entirely (no
+                    # write-back), same wording as remove_dead_links.
+                    logger.warning(
+                        "refs: skipping non-UTF-8 referrer %s — not rewritten",
+                        rel)
+                    continue
+                except OSError:
+                    continue
+                original = content
+                for pat in pats:
+                    # Remove [[target]] or [[target|alias]]
+                    content = re.sub(r"\[\[" + pat + r"(\|[^\]]+)?\]\]",
+                                     "", content)
+                if content != original:
+                    atomic_write_bytes(md_file, content.encode("utf-8"))
+                    modified += 1
+        except Exception as e:  # cleanup is best-effort (GC contract)
+            logger.warning("gc dead-link cleanup failed for %s: %s", t, e)
+    return modified
+
+
 # ── GC (retention policy, spec D18) ───────────────────────────────────────
 
 def gc(conn, vault_dir, now: float | None = None) -> int:
@@ -334,29 +510,31 @@ def gc(conn, vault_dir, now: float | None = None) -> int:
     Delete-class expiry boundary (spec 2026-11-15 actor-separation §5):
     when a delete-class row expires (blob + row gone, the file is
     permanently gone), the deferred dead-link cleanup runs here —
-    ``remove_dead_links`` with its liveness check (a recreated file →
-    zero strip, safe for any caller). This is the snapshot-side cleanup
-    half of the actor separation: workbench deletions (web/agent → trash)
-    are cleaned by the trash purge; snapshot deletions (bgagent/mcp →
-    unlink) are cleaned here, at the moment the file permanently
-    disappears. The path set derives from change_log (``op='delete' AND
-    ts < cutoff AND source NOT IN ('web', 'agent')``, newest first,
-    LIMIT-bounded) — NOT from the rows reclaimed above, which the same
-    sweep deleted: "the rest wait for the next GC" requires rediscovery,
-    and ``remove_dead_links`` is idempotent, so re-processing an
-    already-clean path is a no-op. The source filter is the channel split
-    made explicit: a workbench deletion's recovery channel (trash
-    restore) is CONTENT-reversible — the referrer's link text must
-    survive until the trash purge runs the cleanup, so GC must never
-    strip it first (stripped link text cannot be re-extracted on
-    restore; the file would come back with its backlinks permanently
-    lost). External deletions (source=watchdog, no recovery channel)
-    have no purge boundary — GC is their cleanup. A LIVE path
-    (recreated after the deletion) is skipped by a cheap stat pre-check
-    before the O(vault) referrer scan and consumes no cap slot. Cost cap:
-    ``gc_after_capture`` runs on EVERY capture, so at most
-    ``GC_DEADLINK_CAP`` paths are actually cleaned per sweep — the rest
-    wait for the next GC (the O(vault) scan cost stays purge-grade).
+    :func:`_strip_expired_dead_links`, a BATCH single pass with the same
+    per-target semantics as the ``remove_dead_links`` loop it replaced
+    (liveness pre-check: a recreated file → zero strip, safe for any
+    caller). This is the snapshot-side cleanup half of the actor
+    separation: workbench deletions (web/agent → trash) are cleaned by the
+    trash purge; snapshot deletions (bgagent/mcp → unlink) are cleaned
+    here, at the moment the file permanently disappears. The path set
+    derives from change_log (``op='delete' AND ts < cutoff AND source NOT
+    IN ('web', 'agent')``, newest first, LIMIT-bounded) — NOT from the
+    rows reclaimed above, which the same sweep deleted: rediscovery is by
+    design, and the strip is idempotent, so re-processing an already-clean
+    path is a no-op. The source filter is the channel split made explicit:
+    a workbench deletion's recovery channel (trash restore) is
+    CONTENT-reversible — the referrer's link text must survive until the
+    trash purge runs the cleanup, so GC must never strip it first (stripped
+    link text cannot be re-extracted on restore; the file would come back
+    with its backlinks permanently lost). External deletions
+    (source=watchdog, no recovery channel) have no purge boundary — GC is
+    their cleanup. A LIVE path (recreated after the deletion) is skipped by
+    a cheap stat pre-check before any scan. Cost (adjudication
+    2026-12-26 confirm-lag): the cleanup is ONE vault pass per sweep
+    covering every expired target — O(vault), not O(targets × vault); the
+    retired per-run cap (GC_DEADLINK_CAP) is superseded, no path waits for
+    a later sweep. Evolution slot: move the pass off the write path (watcher
+    idle reconcile) if its cost ever regrows — see the helper's docstring.
 
     The SELECT+DELETE compound runs under the shared lock inside
     ``snapshot_records.gc_sweep`` (card 5 — the row set and its deletion
@@ -372,30 +550,29 @@ def gc(conn, vault_dir, now: float | None = None) -> int:
     for r in rows:
         if r["blob_name"]:
             (sd / r["blob_name"]).unlink(missing_ok=True)
-    # Expiry-boundary dead-link cleanup (spec 2026-11-15 §5, capped — see
-    # docstring). The path set derives from change_log (PERSISTENT), not
-    # from the rows reclaimed above: the same sweep deleted them, so "the
-    # rest wait for the next GC" requires rediscovery; remove_dead_links is
-    # idempotent, so re-processing an already-clean path is a no-op. The
-    # referrer lookup needs the INDEX conn (edges live in index.db), not
-    # the ledger conn that owns the snapshots table — the module handle
-    # pair (lazy, same pattern as file_ops' move branch); None = no index
-    # registered (unit-test mode) → cleanup skipped, never a crash.
+    # Expiry-boundary dead-link cleanup (spec 2026-11-15 §5; batch
+    # single-pass, adjudication 2026-12-26 confirm-lag — see docstring).
+    # The path set derives from change_log (PERSISTENT), not from the rows
+    # reclaimed above: the same sweep deleted them, so rediscovery is by
+    # design; the strip is idempotent, so re-processing an already-clean
+    # path is a no-op. The referrer lookup needs the INDEX conn (edges live
+    # in index.db), not the ledger conn that owns the snapshots table — the
+    # module handle pair (lazy, same pattern as file_ops' move branch);
+    # None = no index registered (unit-test mode) → cleanup skipped, never
+    # a crash.
     from ..vault.db.conn import get_index_conn
 
     index_conn = get_index_conn()
     if index_conn is not None:
-        from ..vault.orchestration.refs import remove_dead_links
-
-        # Newest first; the LIMIT bounds the scan for a long-lived vault
-        # whose deletion history outgrows the retention window. Workbench
-        # sources (web/agent) are excluded: their link cleanup is the
-        # trash purge's boundary (a not-yet-purged trash batch must keep
+        # Newest first; the LIMIT bounds the candidate set for a long-lived
+        # vault whose deletion history outgrows the retention window.
+        # Workbench sources (web/agent) are excluded: their link cleanup is
+        # the trash purge's boundary (a not-yet-purged trash batch must keep
         # its referrers' link text intact — see docstring).
         expired_rows = snapshot_records.get_expired_delete_path_rows(
             index_conn, cutoff
         )
-        cleaned = 0
+        targets: list[str] = []
         seen: set[str] = set()
         for row in expired_rows:
             path = row[0]
@@ -403,24 +580,18 @@ def gc(conn, vault_dir, now: float | None = None) -> int:
                 continue  # one cleanup per path per run (idempotent anyway)
             seen.add(path)
             # Liveness pre-check: a recreated file must never lose its
-            # referrers' links, and the O(vault) referrer scan is skipped
-            # (no cap slot consumed). remove_dead_links re-checks inside
-            # (defense for any other caller).
+            # referrers' links — and never enters the target set at all.
             if (Path(vault_dir) / path).exists():
                 continue
-            try:
-                n = remove_dead_links(
-                    index_conn, vault_dir, path,
-                    src_paths=_referrers(index_conn, vault_dir, path),
-                )
-            except Exception as e:  # cleanup is best-effort (GC contract)
-                logger.warning("gc dead-link cleanup failed for %s: %s",
-                               path, e)
-                continue
-            if n > 0:
-                cleaned += 1
-                if cleaned >= GC_DEADLINK_CAP:
-                    break  # cost cap: the rest wait for the next GC
+            targets.append(path)
+        if targets:
+            # ONE vault pass for the whole set (the old per-target loop ran
+            # an O(vault) scan per path — 462 backlogged rows stalled every
+            # confirmed write ~18 s, confirm-lag 2026-12-26).
+            modified = _strip_expired_dead_links(index_conn, vault_dir,
+                                                 targets)
+            logger.debug("gc dead-link batch: %d targets, %d files stripped",
+                         len(targets), modified)
     return len(rows)
 
 

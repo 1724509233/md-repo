@@ -576,3 +576,38 @@ def _find_referrers(conn: sqlite3.Connection | None, vault_dir: Path, target_pat
     ).fetchall()
 
     return [row[0] for row in rows]
+
+
+def batched_edge_referrers(conn: sqlite3.Connection,
+                           candidate_names: list[str],
+                           ) -> tuple[int, list[tuple[str, str]]]:
+    """Batched form of ``_find_referrers``' edges JOIN (confirm-lag,
+    adjudication 2026-12-26).
+
+    ``_find_referrers`` resolves ONE target's referrers per call — the GC
+    expiry boundary ran it per expired delete path (each miss then fell
+    through to a full-vault content scan). The batch cleanup in
+    services/snapshots collects every target's candidate names first and
+    asks once: same JOIN, same ``dst.type = 'doc'`` filter, chunked IN
+    queries (param-limit safe).
+
+    Returns ``(edge_count, pairs)`` — ``pairs`` are ``(dst_name, src_name)``
+    rows the caller groups back to targets via its own candidate→target
+    map. ``edge_count == 0`` mirrors ``_find_referrers``' empty-graph
+    signal (its caller falls back to the all-md-files source set).
+    """
+    edge_count = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+    pairs: list[tuple[str, str]] = []
+    names = sorted(set(candidate_names))
+    for i in range(0, len(names), 500):
+        chunk = names[i:i + 500]
+        ph = ",".join("?" * len(chunk))
+        rows = conn.execute(
+            "SELECT DISTINCT dst.name, src.name FROM edges ed"
+            " JOIN entities dst ON dst.id = ed.dst_id"
+            " JOIN entities src ON src.id = ed.src_id"
+            " WHERE dst.name IN (" + ph + ") AND dst.type = 'doc'",
+            chunk,
+        ).fetchall()
+        pairs.extend((r[0], r[1]) for r in rows)
+    return edge_count, pairs
