@@ -3245,6 +3245,11 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
   text-decoration-thickness: 2px; }
 .pp-d-wins { background: rgba(64, 108, 158, .3); color: #24405f; border-radius: 3px; font-weight: 600;
   text-decoration: underline; text-underline-offset: 2px; }
+/* 聊天气泡上下文（2026-12-26 复用勘误「修订对比」到聊天窗 edit_doc 详情）：
+   diff 本体样式单一源 = 上方 .pp-diff 家族（顶层类选择器、全局可达——pp- 前缀是
+   命名非作用域，提案页外观零变化）；此处仅收窄内滚上限适配 400px 浮窗气泡
+   （提案侧 460px 不动），不夹带第二套样式本体。 */
+#ai-panel .pp-diff { max-height: 300px; }
 
 /* ============ AI 聊天 markdown 排版（.turn-text，2026-12-07）============
    病症：Tailwind preflight 把气泡内 h1-h6/列表/表格/引用压平成正文样——聊天 md 经

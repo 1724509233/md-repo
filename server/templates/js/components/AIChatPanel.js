@@ -8,6 +8,7 @@ import { mapHistory } from '../utils/chatRestore.js'
 import { fmtRel, fmtMD } from '../utils/format.js'
 import { applyEvent } from '../utils/chatEvents.js'
 import { onCodeCopyClick } from '../utils/codeCopy.js'
+import { renderDiffHtml } from '../utils/diff.js'
 import { api } from '../api.js'
 
 const toolShortNames = {
@@ -190,6 +191,27 @@ export const AIChatPanel = {
       const r = String(result == null ? '' : result)
       const f = r.split('\n')[0]
       return f.length > 80 ? f.slice(0, 77) + '…' : f
+    }
+
+    // edit_doc 详情 diff（2026-12-26 用户拍板：复用勘误「修订对比」diff.js 单一源）：
+    // args = {path, old_string, new_string}——old/new 为替换对（old_string 文件内唯一
+    // 匹配；new_string 空串 = 删除）。renderDiffHtml(old, new) → unified diff HTML
+    // （词级高亮、蓝琥珀配色）；path 已在摘要行、JSON 内容就是 path+old+new → diff
+    // 取代 args JSON pre（模板 v-if 守，'' 落回 JSON）。双空 → ''（不出空 diff 框）。
+    // 缓存：args 随 tool_call 块一次性装配不可变，按源文键缓存——重渲染（uiTick/
+    // blocksLen 变更）不重算（renderedHtml 的 _htmlSrc 同纪律；块为原始对象，
+    // 写缓存键不触发响应式）。
+    function editDocDiff(block) {
+      if (!block || block.name !== 'edit_doc') return ''
+      const a = block.args || {}
+      const oldS = a.old_string == null ? '' : String(a.old_string)
+      const newS = a.new_string == null ? '' : String(a.new_string)
+      if (!oldS && !newS) return ''
+      const key = oldS + '\u0000' + newS
+      if (block._diffSrc === key) return block._diffHtml
+      block._diffHtml = renderDiffHtml(oldS, newS)
+      block._diffSrc = key
+      return block._diffHtml
     }
 
     function addMsg(role, text) {
@@ -844,7 +866,7 @@ export const AIChatPanel = {
       citationSummary, citationWarn, toggleFeedback,
       autoApprove, toggleAutoApprove, ctxDocsMode,
       toggleInject, injectBody,
-      toolKeyParam, toolResultSummary,
+      toolKeyParam, toolResultSummary, editDocDiff,
       view, historyList, historyLoading, historyError, deletingId,
       toggleView, loadHistory, onHistoryKeydown, historyRowTime, onRowClick,
       askDelete, doDelete, cancelConfirm,
@@ -1047,7 +1069,14 @@ export const AIChatPanel = {
                 <!-- 详情展开 -->
                 <div class="tool-detail" :class="{ open: block.expanded }">
                   <div class="tool-detail-inner">
-                    <pre class="tool-pre">{{ JSON.stringify(block.args, null, 2) }}</pre>
+                    <!-- edit_doc 详情 = unified diff（复用勘误「修订对比」diff.js 单一源，
+                         2026-12-26 用户拍板）：old_string（删/琥珀）→ new_string（增/蓝），
+                         词级高亮。path 已在摘要行、JSON 内容就是 path+old+new → diff 取代
+                         args JSON pre（双空 diff → '' 落回 JSON；其他工具类型保持 JSON 现状）。
+                         样式：.pp-diff 家族全局可达（顶层类选择器），#ai-panel 上下文仅
+                         收窄内滚上限（style.css 勘误修订对比分节末）。result 槽不动。 -->
+                    <div v-if="block.name === 'edit_doc' && editDocDiff(block)" class="tool-diff" v-html="editDocDiff(block)"></div>
+                    <pre v-else class="tool-pre">{{ JSON.stringify(block.args, null, 2) }}</pre>
                     <div v-if="block.result" class="tool-result-slot">
                       <div class="tool-result-label">结果</div>
                       <pre class="tool-pre tool-result-pre">{{ block.result }}</pre>
