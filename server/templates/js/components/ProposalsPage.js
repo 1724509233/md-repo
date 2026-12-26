@@ -11,6 +11,7 @@ import { TYPE_ICONS, TYPE_ICON_DEFAULT, TYPE_ZH, TYPE_ZH_DEFAULT } from '../util
 import { fmtRel, fmtMD, fmtHM } from '../utils/format.js'
 import { showToast } from '../utils/toast.js'
 import { renderMarkdown } from '../utils/markdown.js'
+import { renderDiffHtml } from '../utils/diff.js'
 import { useSkeletonGate } from '../utils/skel.js'
 
 const { ref, reactive, computed, inject, onMounted, onBeforeUnmount, watch, nextTick } = Vue
@@ -601,13 +602,16 @@ export const ProposalsPage = {
       if (normHeadingText(first) !== normHeadingText(sec)) return text  // ①③ 归一不等 → 不剥
       return nl < 0 ? '' : text.slice(nl + 1)
     }
-    /* errata：定位（目标文档 target → 节 section）→ 现行文（section_current，
-       提案期服务端抽取、含标题行）→ 修订后全文（section_revised，ac55ca4 契约 =
-       节正文、设计常态不含标题行）→ 矛盾 → 摘录（字母位 A/B… + 路径 + 引文 +
-       label）→ 理由。
-       两块渲染值经 stripHeadingLine（判据同后端 revised_carries_heading）剥去
-       与「目标节」重复的首标题行后走 renderMarkdown（与来源浮层预览同口径：
-       marked + DOMPurify 净化 + pp-md 样式）；剥后空（仅标题行）→ 空节占位；
+    /* errata：定位（目标文档 target → 节 section）→ 修订对比（现行文 section_current /
+       修订后全文 section_revised，ac55ca4 契约 = 节正文、设计常态不含标题行；两侧经
+       stripHeadingLine——判据同后端 revised_carries_heading——剥去与「目标节」重复的
+       首标题行）→ 矛盾 → 摘录（字母位 A/B… + 路径 + 引文 + label）→ 理由。
+       剥后正文两出口（用户拍板 2026-12-26 合并为「修订对比」块）：
+       ① diffHtml = unified diff（diff.js 行级 LCS + 变更行词级高亮，蓝琥珀配色；
+          默认视图，源文本 = 执行器将逐字落地）；
+       ② section_current_html / section_revised_html = renderMarkdown 渲染值
+          （marked + DOMPurify 净化 + pp-md 样式；toggle 切回视图，保散文/表格质量）。
+       任一侧缺 → diffHtml=''（toggle 隐、落回渲染视图）；剥后空（仅标题行）→ 空节占位；
        其余块保持纯文本直出 */
     const errataView = computed(() => {
       if (renderKind.value !== 'errata') return null
@@ -632,6 +636,9 @@ export const ProposalsPage = {
         section_current_html: curBody ? renderMarkdown(curBody) : '',
         section_revised: rev,
         section_revised_html: revBody ? renderMarkdown(revBody) : '',
+        /* 修订对比（默认视图）：双侧剥标题正文 → unified diff HTML；任一侧缺 → ''
+           （模板落回渲染视图 + 三态占位，toggle 同隐）。 */
+        diffHtml: (cur && rev) ? renderDiffHtml(curBody, revBody) : '',
         contradiction: viewText(p.contradiction),
         excerpts,
         rationale: viewText(p.rationale),
@@ -639,6 +646,11 @@ export const ProposalsPage = {
     })
     const reminderBody = computed(() =>
       (renderKind.value === 'reminder' ? viewText((payloadObj.value || {}).body) : ''))
+
+    /* 修订对比视图模式（用户拍板 2026-12-26）：'diff' unified diff（默认，源文本 =
+       执行器将逐字落地）⇄ 'render' 两块渲染（散文/表格质量阅读）。观看偏好跨提案
+       切换驻留（换卡不重置）；diffHtml 缺时 toggle 隐、模板落回渲染视图。 */
+    const cmpMode = ref('diff')
 
     /* ── 裁决（即发即终，spec §4：无回退面；焦点停在当前提案——用户拍板 2026-11-27：
        adopt/reject 后停留当前详情页，只刷新详情；「焦点顺移下张」旧行为废除，
@@ -714,7 +726,7 @@ export const ProposalsPage = {
       filters, optTypes, optActors, optStatuses, toggleFilter, resetFilters, filterCount, shownCount,
       zhStatus: (s) => STATUS_LABEL[s] || s,
       detail, detailTitle, detailTime, justText, payloadText,
-      renderKind, entView, edgeView, sumView, errataView, reminderBody, refBase, openAssertRef,
+      renderKind, entView, edgeView, sumView, errataView, cmpMode, reminderBody, refBase, openAssertRef,
       trail, trailLoading, toggleTrail, trailTime,
       busy, adopt, openReject, cancelReject, confirmReject, rsnTa, rejectReason,
       srcList, activeS, activeSrcIdx, srcWide, srcW, l1, activeDocHtml, docErr,
@@ -920,14 +932,31 @@ export const ProposalsPage = {
               <div class="pp-block-t">目标节</div>
               <p class="pp-para" v-if="errataView.section">{{ errataView.section }}</p>
               <p class="pp-para pp-dim" v-else>（缺节标识）</p>
-              <div class="pp-block-t">现行文</div>
-              <div class="pp-md" v-if="errataView.section_current_html" v-html="errataView.section_current_html"></div>
-              <p class="pp-para pp-dim" v-else-if="errataView.section_current">（空节：仅标题行）</p>
-              <p class="pp-para pp-dim" v-else>（缺现行文）</p>
-              <div class="pp-block-t">修订后全文</div>
-              <div class="pp-md" v-if="errataView.section_revised_html" v-html="errataView.section_revised_html"></div>
-              <p class="pp-para pp-dim" v-else-if="errataView.section_revised">（空节：仅标题行）</p>
-              <p class="pp-para pp-dim" v-else>（缺修订后全文）</p>
+              <!-- 修订对比（用户拍板 2026-12-26）：现行文/修订后全文两块合并。默认 unified diff
+                   （diff.js 行级 LCS + 词级高亮，蓝琥珀配色；源文本 = 执行器将逐字落地），
+                   角上 toggle 切回两块渲染（保散文/表格质量阅读）。对比对象 = curBody/revBody
+                   （剥标题正文——诚实的「将落地」视图）。任一侧缺 → diffHtml='' → toggle 隐、
+                   落回渲染视图（三态占位随渲染视图原样保留）。 -->
+              <div class="pp-cmp-head">
+                <span class="pp-block-t">修订对比</span>
+                <span class="pp-cmp-toggle" v-if="errataView.diffHtml" role="group" aria-label="对比视图切换">
+                  <button type="button" :class="{ on: cmpMode === 'diff' }"
+                    :aria-pressed="cmpMode === 'diff' ? 'true' : 'false'" @click="cmpMode = 'diff'">diff</button>
+                  <button type="button" :class="{ on: cmpMode === 'render' }"
+                    :aria-pressed="cmpMode === 'render' ? 'true' : 'false'" @click="cmpMode = 'render'">渲染</button>
+                </span>
+              </div>
+              <div class="pp-diff" v-if="cmpMode === 'diff' && errataView.diffHtml" v-html="errataView.diffHtml"></div>
+              <template v-else>
+                <div class="pp-cmp-sub">现行文</div>
+                <div class="pp-md" v-if="errataView.section_current_html" v-html="errataView.section_current_html"></div>
+                <p class="pp-para pp-dim" v-else-if="errataView.section_current">（空节：仅标题行）</p>
+                <p class="pp-para pp-dim" v-else>（缺现行文）</p>
+                <div class="pp-cmp-sub">修订后全文</div>
+                <div class="pp-md" v-if="errataView.section_revised_html" v-html="errataView.section_revised_html"></div>
+                <p class="pp-para pp-dim" v-else-if="errataView.section_revised">（空节：仅标题行）</p>
+                <p class="pp-para pp-dim" v-else>（缺修订后全文）</p>
+              </template>
               <div class="pp-block-t">矛盾</div>
               <p class="pp-para" v-if="errataView.contradiction">{{ errataView.contradiction }}</p>
               <p class="pp-para pp-dim" v-else>（未写明矛盾）</p>

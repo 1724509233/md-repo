@@ -3199,6 +3199,44 @@ input.st-wrange.is-err::-moz-range-thumb { background: var(--st-error); }
 .pp-excp-q { margin: 6px 0 0; font-size: 13px; line-height: 1.7; color: var(--ink);
   white-space: pre-wrap; word-break: break-word; }
 
+/* ── 勘误修订对比（用户拍板 2026-12-26：unified diff 默认 + 渲染 toggle + 词级高亮，
+   蓝琥珀配色弃红绿）──
+   「现行文/修订后全文」两块合并为「修订对比」：默认单栏 unified diff（源文本等宽 =
+   执行器将逐字落地），角上 toggle 切回两块渲染。配色：增 = 柔蓝、删 = 柔琥珀
+   （色盲友好）；词级 del = 琥珀删除线、ins = 蓝粗下划线。长行折行（pre-wrap +
+   anywhere，不横向滚动）；盒 max-height + 内滚（循 .pp-payload 先例）。零影纪律不变。 */
+.pp-cmp-head { display: flex; align-items: center; gap: 8px; }
+.pp-cmp-head .pp-block-t { margin: 16px 0 0; }
+.pp-cmp-toggle { margin-left: auto; display: inline-flex; gap: 2px; padding: 2px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.pp-cmp-toggle button { border: none; background: transparent; border-radius: 5px; cursor: pointer;
+  font-size: 11px; line-height: 1; padding: 4px 9px; color: var(--ink-soft);
+  transition: color .15s ease, background-color .15s ease; }
+.pp-cmp-toggle button.on { color: var(--brass); font-weight: 600;
+  background: color-mix(in srgb, var(--brass) 8%, var(--surface)); }
+.pp-cmp-sub { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; color: var(--ink-soft);
+  margin: 13px 0 6px; }
+.pp-diff { font-family: var(--mono); font-size: 12px; line-height: 1.7; margin: 7px 0 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 9px;
+  padding: 8px 0; max-height: 460px; overflow-y: auto; }
+.pp-diff-row { display: flex; align-items: stretch; }
+.pp-diff-sign { flex: none; width: 2.2em; text-align: center; user-select: none;
+  color: color-mix(in srgb, var(--ink-soft) 55%, transparent); }
+.pp-diff-src { flex: 1; min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 上下文（未变行）= ink-soft 中性，让变更行出彩 */
+.pp-diff-ctx .pp-diff-src { color: var(--ink-soft); }
+/* 删 = 柔琥珀 */
+.pp-diff-del { background: rgba(193, 132, 46, .15); }
+.pp-diff-del .pp-diff-src, .pp-diff-del .pp-diff-sign { color: #7a5217; }
+/* 增 = 柔蓝 */
+.pp-diff-ins { background: rgba(64, 108, 158, .15); }
+.pp-diff-ins .pp-diff-src, .pp-diff-ins .pp-diff-sign { color: #2c4a6e; }
+/* 词级：del = 琥珀删除线、ins = 蓝粗下划线（比行底深一档，弃红绿） */
+.pp-d-wdel { background: rgba(193, 132, 46, .3); color: #6b4714; border-radius: 3px;
+  text-decoration: line-through; }
+.pp-d-wins { background: rgba(64, 108, 158, .3); color: #24405f; border-radius: 3px; font-weight: 600;
+  text-decoration: underline; text-underline-offset: 2px; }
+
 /* ============ AI 聊天 markdown 排版（.turn-text，2026-12-07）============
    病症：Tailwind preflight 把气泡内 h1-h6/列表/表格/引用压平成正文样——聊天 md 经
    marked 渲染进 .turn-text，与 #preview 同源却无整套救回规则。

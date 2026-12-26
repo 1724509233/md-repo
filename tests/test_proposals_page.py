@@ -436,10 +436,11 @@ def test_adopt_reject_stays_on_current_detail():
 
 def test_detail_payload_five_type_templates_exist():
     """五型模板分支存在且同链互斥；relatedness 双路径箭头；summary 双 form 徽标；
-    errata 按新契约字段集渲染（定位 目标文档→目标节 → 现行文→修订后全文
-    → 矛盾→摘录→理由，ErrataPayload + 服务端抽取的 section_current；
-    现行文/修订后全文经 revised_carries_heading 同款判据剥重复首标题行后
-    走 renderMarkdown 渲染，空节出占位；其余块纯文本）。"""
+    errata 按新契约字段集渲染（定位 目标文档→目标节 → 修订对比 → 矛盾→摘录→理由，
+    ErrataPayload + 服务端抽取的 section_current；修订对比 = 用户拍板 2026-12-26：
+    现行文/修订后全文两块合并，默认 unified diff（diff.js 行级 LCS + 词级高亮）+
+    角上 toggle 切回两块渲染，两出口均经 revised_carries_heading 同款判据剥重复首
+    标题行；空节出占位；其余块纯文本）。"""
     page = _comp("ProposalsPage.js")
     for t in ("entity_index", "relatedness", "summary", "errata", "reminder"):
         assert f'v-if="renderKind === \'{t}\'"' in page or \
@@ -448,10 +449,10 @@ def test_detail_payload_five_type_templates_exist():
     assert "pp-form-cache" in page and "pp-form-report" in page     # summary form 徽标
     for tok in ("摘要正文", "断言与依据"):                            # summary 区块
         assert tok in page, f"summary 模板缺 {tok}"
-    # errata 阅读顺序：定位（target→section）→ 现行文（section_current）→
-    # 修订后全文（section_revised）→ 矛盾 → 摘录 → 理由
+    # errata 阅读顺序：定位（target→section）→ 修订对比（diff/渲染两出口）→
+    # 矛盾 → 摘录 → 理由（现行文/修订后全文退居修订对比的渲染视图，pp-cmp-sub 子标签）
     i = -1
-    for tok in ("目标文档", "目标节", "现行文", "修订后全文", "矛盾", "摘录", "理由"):
+    for tok in ("目标文档", "目标节", "修订对比", "矛盾", "摘录", "理由"):
         i = page.index(f'pp-block-t">{tok}', i + 1)
     # errataView 取新字段集（经 viewText 同款处理），退役 candidate 不再读取
     for f in ("target", "section", "section_current", "section_revised"):
@@ -474,6 +475,17 @@ def test_detail_payload_five_type_templates_exist():
     assert 'v-html="errataView.section_current_html"' in page
     assert 'v-html="errataView.section_revised_html"' in page
     assert page.count('class="pp-md" v-if="errataView.') == 2
+    # 修订对比（用户拍板 2026-12-26）：合并块 + diff 默认 + toggle + diff.js 消费
+    assert 'pp-block-t">修订对比' in page                                     # 合并块标题（与目标文档/目标节同级）
+    assert 'pp-cmp-sub">现行文' in page and 'pp-cmp-sub">修订后全文' in page  # 渲染视图子标签
+    assert "from '../utils/diff.js'" in page and "renderDiffHtml(curBody, revBody)" in page
+    assert "diffHtml: (cur && rev) ? renderDiffHtml(curBody, revBody) : ''" in page  # 任一侧缺 → ''
+    assert "const cmpMode = ref('diff')" in page                              # diff 默认
+    assert 'pp-cmp-toggle' in page and '@click="cmpMode = ' in page           # 角上 toggle
+    assert 'v-html="errataView.diffHtml"' in page                             # diff 视图
+    assert 'v-if="errataView.diffHtml" role="group"' in page                  # diffHtml 缺 → toggle 隐
+    # diff 不可用回退：v-else 落渲染视图（三态占位随渲染视图原样保留，钉在下文）
+    assert 'v-if="cmpMode === \'diff\' && errataView.diffHtml"' in page
     # 空节（剥后空 = 仅标题行）→ pp-dim 占位不进渲染器；缺占位守卫仍基于原文字段
     assert page.count("（空节：仅标题行）") == 2
     assert 'v-else-if="errataView.section_current"' in page
