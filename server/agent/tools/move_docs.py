@@ -57,8 +57,7 @@ class MoveDocsTool(DocTool):
         return None
 
     def _execute(self, args, ctx: ToolContext) -> str:
-        from ...services.snapshots import (capture, discard, finalize,
-                                  hash_bytes, new_call_id)
+        from ...services.snapshots import capture, discard, finalize, hash_bytes, new_call_id
         from ...vault.orchestration.refs import (
             apply_reference_updates,
             prepare_reference_updates,
