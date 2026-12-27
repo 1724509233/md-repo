@@ -598,9 +598,13 @@ def gc(conn, vault_dir, now: float | None = None) -> int:
 def gc_after_capture(conn, vault_dir, now: float | None = None) -> int:
     """GC trigger: run one sweep after a capture batch completed.
 
-    Decision (spec silent on trigger points): GC runs eagerly on the write
-    path (after each capture batch) and at each executor cycle — no timer,
-    no cron, deterministic in tests via ``now``.
+    Trigger surfaces (spec 2026-12-27 gc-off-write-path rev2, 33c252e):
+    the write-confirmation path (4 agent tools + MCP writes) no longer
+    runs GC — it moved off the write path. This function's remaining
+    caller is the archive write (services/archive.py); GC also runs at
+    each bgagent executor cycle, on the dedicated cron loop
+    (services/gc_scheduler.py), and at startup (build_runtime scan).
+    Deterministic in tests via ``now``.
     """
     try:
         return gc(conn, vault_dir, now=now)

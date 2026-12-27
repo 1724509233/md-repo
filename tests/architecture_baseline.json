@@ -15,9 +15,9 @@
     "server/mcp_server.py:544:get_index_conn",
     "server/mcp_server.py:697:get_ledger_conn",
     "server/services/snapshots.py:565:get_index_conn",
-    "server/services/snapshots.py:701:get_index_conn",
-    "server/services/snapshots.py:722:get_index_conn",
-    "server/services/snapshots.py:723:get_ledger_conn",
+    "server/services/snapshots.py:705:get_index_conn",
+    "server/services/snapshots.py:726:get_index_conn",
+    "server/services/snapshots.py:727:get_ledger_conn",
     "server/vault/db/segments_sql.py:362:get_ledger_conn"
   ],
   "R6_identity_assignment": [],
