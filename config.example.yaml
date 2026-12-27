@@ -9,6 +9,12 @@ server:
   log_dir: .sync/logs  # 日志目录，相对 vault_dir 或绝对路径，默认 .sync/logs
   log_retention_days: 30  # 清理超过 N 天的 .log（每日 3am）
 
+# 维护定时任务（可选）— gc-off-write-path：GC（过期 pre-image 回收 + 守窗
+# 死链清理）已移出写确认路径，改由此 cron + 启动扫描执行。无热生效：
+# 改动需重启应用；非法表达式启动 fail-fast。缺省本节 = 默认 "0 3 * * *"。
+maintenance:
+  gc_cron: "0 3 * * *"  # 每天凌晨 3 点低峰（默认值，可省略本节）
+
 # AI 配置 (可选) — 支持 tool calling（agent 工具调用）
 ai:
   base_url: "https://api.deepseek.com/v1"  # or http://localhost:11434/v1 for Ollama

@@ -25,6 +25,10 @@ class ServerConfig:
     # 归档飞轮 API 门（spec 2026-12-01 §3.3.1）：server.archive.api_token；
     # 空 = /api/archive/* 三端点恒 404（默认保守，红线 6：写通道默认关）。
     archive_token: str = ""
+    # GC cron（gc-off-write-path §4.2/§5）：maintenance.gc_cron，默认每天
+    # 凌晨 3 点低峰；无热生效（重启应用）。校验不在 load（宽容惯例），
+    # fail-fast 在 build_runtime 首行（spec §4.2/§6）。
+    gc_cron: str = "0 3 * * *"
 
 
 def is_loopback(host: str) -> bool:
@@ -171,6 +175,15 @@ def load_server_config(config_path: str) -> ServerConfig:
     if isinstance(archive_raw, dict):
         archive_token = str(archive_raw.get("api_token", "") or "")
 
+    # GC cron（gc-off-write-path §4.2/§5）：顶层 `maintenance:` 段，同
+    # `mcp:`/`privacy:` 的宽容惯例——缺段/缺键 = 默认 "0 3 * * *"。
+    # **不在此校验**：非法表达式的 fail-fast 在 build_runtime 首行
+    # （spec §4.2/§6——加载器保持宽容，服务启动才拒病配置）。
+    maint_raw = data.get("maintenance")
+    gc_cron = "0 3 * * *"
+    if isinstance(maint_raw, dict) and maint_raw.get("gc_cron") is not None:
+        gc_cron = str(maint_raw["gc_cron"])
+
     return ServerConfig(
         host=server["host"],
         port=int(server["port"]),
@@ -181,4 +194,5 @@ def load_server_config(config_path: str) -> ServerConfig:
         lan_exposure=lan_raw,
         privacy_dirs=privacy_dirs,
         archive_token=archive_token,
+        gc_cron=gc_cron,
     )
