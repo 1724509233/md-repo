@@ -128,7 +128,7 @@ def _mcp_write(vault_dir: Path, db_conn, path: str, content: str) -> str:
     (source="watchdog") — the 2026-10-07 ledger convention (MCP 归入
     watchdog 兜底).
     """
-    from server.services.snapshots import capture, discard, finalize, gc_after_capture, hash_bytes
+    from server.services.snapshots import capture, discard, finalize, hash_bytes
     from server.vault.db.conn import get_ledger_conn
 
     fp = vault_dir / path
@@ -148,7 +148,6 @@ def _mcp_write(vault_dir: Path, db_conn, path: str, content: str) -> str:
     if snap is not None:
         try:
             finalize(conn, snap, hash_bytes(new_bytes))
-            gc_after_capture(conn, vault_dir)
         except Exception as e:  # fail-open (spec D19): the write already
             # succeeded — do not error the external MCP client. The
             # in-flight row (live=0, finalized=0) stays rollback-able via
@@ -167,7 +166,7 @@ def _mcp_edit(vault_dir: Path, db_conn, path: str, old_string: str, new_string: 
     captured before the edit; an errored edit (not-found/ambiguous) drops
     the capture so it never claims the file's live slot. Mirrors
     ``server/agent/tools/edit_doc.py`` (actor="mcp")."""
-    from server.services.snapshots import capture, discard, finalize, gc_after_capture, hash_bytes
+    from server.services.snapshots import capture, discard, finalize, hash_bytes
     from server.vault.db.conn import get_ledger_conn
     from server.vault.fs.vault_ops import edit_file
 
@@ -186,7 +185,6 @@ def _mcp_edit(vault_dir: Path, db_conn, path: str, old_string: str, new_string: 
             # Hash the post-edit content from disk (edit_file already wrote it).
             try:
                 finalize(conn, snap, hash_bytes(fp.read_bytes()))
-                gc_after_capture(conn, vault_dir)
             except Exception as e:  # fail-open (spec D19): the edit stands;
                 # the in-flight row stays rollback-able via by_call.
                 logging.getLogger("mcp_server").warning(

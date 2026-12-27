@@ -23,7 +23,7 @@ class WriteDocTool(Tool):
     permission = "ask"
 
     def _execute(self, args, ctx: ToolContext) -> str:
-        from ...services.snapshots import capture, finalize, gc_after_capture, hash_bytes
+        from ...services.snapshots import capture, finalize, hash_bytes
         from ...services import ledger
 
         fp = ctx.vault_dir / args.path
@@ -54,7 +54,6 @@ class WriteDocTool(Tool):
         digest = hash_bytes(new_bytes)
         if snap is not None:
             finalize(conn, snap, digest)
-            gc_after_capture(conn, ctx.vault_dir)
         # 新约定：change_log 行必须在 tool_result SSE 前入库（UI 快路径
         # loadDocs 得 200）；skip 标记使 watcher 事件记零行，恰好一行。
         index_conn = ctx.db_conn

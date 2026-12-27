@@ -58,7 +58,7 @@ class DeleteDocTool(DocTool):
         # the snapshot (the file is intact); a failed record leaves the
         # file gone but the snapshot still rollback-able.
         from ...services import ledger
-        from ...services.snapshots import capture, discard, finalize, gc_after_capture
+        from ...services.snapshots import capture, discard, finalize
 
         conn = ctx.ledger_conn
         index_conn = ctx.db_conn
@@ -78,5 +78,4 @@ class DeleteDocTool(DocTool):
                       remove_links=False, pre_hash=pre_hash)
         if snap is not None:
             finalize(conn, snap, "")  # post-state: file absent from original path
-            gc_after_capture(conn, ctx.vault_dir)
         return f"Deleted: {args.path} (restorable via rollback within 30 days)"

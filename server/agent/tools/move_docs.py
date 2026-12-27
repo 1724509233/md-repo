@@ -57,7 +57,7 @@ class MoveDocsTool(DocTool):
         return None
 
     def _execute(self, args, ctx: ToolContext) -> str:
-        from ...services.snapshots import (capture, discard, finalize, gc_after_capture,
+        from ...services.snapshots import (capture, discard, finalize,
                                   hash_bytes, new_call_id)
         from ...vault.orchestration.refs import (
             apply_reference_updates,
@@ -125,7 +125,6 @@ class MoveDocsTool(DocTool):
             for from_path, to_path, snap in pairs:
                 if snap is not None:
                     finalize(conn, snap, digests[to_path])
-            gc_after_capture(conn, ctx.vault_dir)
         # All renames (and their ledger rows/snapshots) succeeded → land the
         # prepared rewrites once; referrers that are themselves in the move
         # batch are redirected to their new paths.

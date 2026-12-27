@@ -33,7 +33,7 @@ class EditDocTool(DocTool):
         return DocTool.edit_not_found_deleted(path, DocTool._relative_time(value))
 
     def _execute(self, args, ctx: ToolContext) -> str:
-        from ...services.snapshots import capture, discard, finalize, gc_after_capture, hash_bytes
+        from ...services.snapshots import capture, discard, finalize, hash_bytes
         from ...vault.fs.vault_ops import edit_file
         from ...services import ledger
 
@@ -57,7 +57,6 @@ class EditDocTool(DocTool):
         digest = hash_bytes(fp.read_bytes())
         if conn is not None:
             finalize(conn, snap, digest)
-            gc_after_capture(conn, ctx.vault_dir)
         # 新约定：change_log 行必须在 tool_result SSE 前入库（UI 快路径
         # loadDocs 得 200）；skip 标记使 watcher 事件记零行，恰好一行。
         # index conn 与 ledger conn 独立解析（与 write/delete 同口径）。
